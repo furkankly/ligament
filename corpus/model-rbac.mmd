@@ -1,0 +1,20 @@
+flowchart LR
+  alice((alice)) --> admin
+  bob((bob)) --> editor
+  carol((carol)) --> viewer
+
+  subgraph roles [Roles]
+    admin[admin] -->|inherits| editor[editor]
+    editor -->|inherits| viewer[viewer]
+  end
+
+  viewer --> pRead[invoice:read]
+  editor --> pWrite[invoice:write]
+  admin --> pDelete[invoice:delete]
+  admin --> pUsers[user:manage]
+
+  pRead & pWrite & pDelete --> inv[(invoices)]
+  pUsers --> usr[(user accounts)]
+
+  %% admin: holds its own permissions plus everything editor and viewer hold
+  %% pRead: a permission is a single action on one type of resource

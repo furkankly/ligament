@@ -1,0 +1,29 @@
+flowchart TB
+  user((internet)) --> igw[internet gateway]
+  igw --> alb
+  subgraph vpc [VPC 10.0.0.0/16]
+    alb{{ALB}}
+    subgraph aza [AZ a]
+      pubA[public 10.0.0.0/24]
+      natA[NAT gw a]
+      appA[app 10.0.10.0/24]
+      dbA[(RDS primary)]
+    end
+    subgraph azb [AZ b]
+      pubB[public 10.0.1.0/24]
+      natB[NAT gw b]
+      appB[app 10.0.11.0/24]
+      dbB[(RDS replica)]
+    end
+  end
+  alb --- pubA & pubB
+  alb ==> appA & appB
+  appA -.->|egress| natA
+  appB -.->|egress| natB
+  natA & natB -.-> igw
+  appA & appB ==>|writes| dbA
+  appA & appB -->|reads| dbB
+  dbA -.->|async repl| dbB
+  %% alb: one ALB with a node in each public subnet; listeners on 443, targets in the app subnets
+  %% natA: each NAT gateway sits in its AZ's public subnet with an Elastic IP
+  %% dbA: in the 10.0.20.0/24 DB subnet; the replica is in 10.0.21.0/24

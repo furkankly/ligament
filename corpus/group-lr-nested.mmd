@@ -1,0 +1,10 @@
+flowchart LR
+  subgraph a [Outer]
+    subgraph b [Inner]
+      p --> q
+    end
+    r --> p
+    q --> t
+  end
+  in --> r
+  t --> out

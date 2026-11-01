@@ -1,0 +1,8 @@
+flowchart TB
+  app[App · bridge/clock.ts] -.-|skipped| remote[4 · Remote protocol]
+  app --> tree[2 · Tree computation]
+  app -->|hit test, input| engine[3 · Engine internals]
+  tree -->|uses| vocab[1 · Vocabulary]
+  tree -->|reads tree via| engine
+  engine --> tui[OpenTUI renderer]
+  app -.->|reads keymaps| tui

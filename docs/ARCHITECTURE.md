@@ -1,0 +1,732 @@
+# ligament Architecture
+
+Why the pieces are the shape they are, as they stand.
+
+A reference, not an argument. Each section covers one subsystem and gives that
+subsystem's own reasons, with the alternatives that do not work — a reader who
+does not know what was ruled out will propose it.
+
+Two rules recur and are named where they decide something: **format per
+boundary**, and **derive it, don't keep it**. They are not a theory the rest
+descends from, and most of what follows is not an instance of either.
+
+No account of how any of it came to be: what was tried, what was measured and
+what was rejected belong in `docs/DECISIONS.md`. How each part works, function
+by function, is `docs/INTERNALS.md`. Keep this file in the present tense.
+
+## The problem
+
+Node-link information moves badly between a person and an agent. The agent can
+describe a graph in prose and the person has to rebuild it in their head; the
+person can describe one back and the agent has to guess what they meant. Both
+directions lose the thing that matters, which is the shape.
+
+Rendering is the easy half, and it was mostly solved before this existed.
+ligament is aimed at two harder ones:
+
+- **Invocation.** A drawing that needs asking for does not happen. Something has
+  to put a graph into the conversation at the moment the conversation is about a
+  graph.
+- **Interaction.** A picture is a dead end. The person has to be able to move
+  it, rewire it, rename it, and hand it back as a statement about the work.
+
+Everything below follows from those two.
+
+## Layer Overview
+
+One format in the middle, one layout engine, four emitters, two seams.
+
+```
+                      mermaid text                    ← what agents write and read
+                           ↕
+                     Graph  (JSON)                     ← canonical: ids, titles,
+                           │                             detail, class, shape,
+                           │                             depends_on, direction
+                           ↓
+              to_flow + dagre  (rataflow)              ← geometry: positions and
+                           │                             dimensions assigned here
+            ┌──────────────┴──────────────┐
+            ↓                             ↓
+    FlowSnapshot (JSON)            rataflow render
+    ids, positions, sizes                 │
+            │                        Drawing  (cell buffer + the region with ink)
+            ↓                             │
+   any vector renderer          ┌─────────┴─────────┐
+   (React Flow, SVG)            ↓                   ↓
+   — not built                text::emit        cells::emit
+                              monospace rows    packed u32 triplets
+                              every surface     terminal only, in colour
+```
+
+| Module | What it is |
+| :- | :- |
+| `src/graph.rs` | the canonical format, and every choice a drawing is made with |
+| `src/mermaid.rs` | an importer and an exporter, because models emit mermaid unprompted |
+| `src/fence.rs` | which runs of a message are graph fences, for every caller |
+| `src/lineage.rs` | each version's hash and parent, and what a compaction carries |
+| `src/paint.rs` | the colours `classDef`, `style` and `linkStyle` ask for |
+| `src/route.rs` | edges routed around the nodes, from where the nodes are |
+| `src/render/` | geometry to pixels: `text` rows, a packed `cells` grid, `runs`, `svg` |
+| `src/render/mod.rs` | `natural` (crop to ink), `in_area`, `center`, the `Drawing` type |
+| `src/wire.rs` | the stateless protocol: `open` once, `apply` per gesture |
+| `src/canvas.rs` | the stateful one: a process that holds a live flow |
+| `src/main.rs` | the CLI: eight subcommands, and no logic of its own |
+| `mod/` | the Claude Code plugin |
+| `mod/skills/draw/` | when a graph is worth drawing, which is judgement, not code |
+
+`graph` is the format and `mermaid` sits in front of it. Nothing in `graph`
+knows what a diagram is *for*: see **Two open channels** in `CLAUDE.md`.
+
+### What crosses each boundary
+
+**Format per boundary**: there is no house format, and each boundary carries
+whatever its consumer reads best.
+
+| Boundary | Format |
+| :- | :- |
+| model ↔ transcript, `graph` tool, filled prompt | mermaid |
+| host ↔ engine, stateless | JSON (`Request` / `Response`) |
+| engine → another renderer | JSON (`FlowSnapshot`) |
+| engine → a surface | packed cells, or monospace rows |
+| host → canvas child | `<seq> <verb> [args]` lines |
+
+The two JSONs sit at different heights and are not interchangeable:
+
+| | Holds | Answers |
+| :- | :- | :- |
+| `Graph` | ids, titles, detail, class, shape, `depends_on` | what a graph *means* |
+| `FlowSnapshot` | ids, positions, dimensions | what it takes to *draw* it |
+
+Conflating them puts coordinates in the canonical format, which **Layout is
+derived** rejects.
+
+## Why mermaid is the agent-facing format
+
+Because a model has to *reason over* the graph, not just produce one — and in
+mermaid the relationships are stated, while in a picture they are implied by
+geometry.
+
+This is not a question of what a model can emit. A model can write SVG, and it
+can write box drawing. The question is what survives the trip *back*, because
+the graph travels in both directions: the model writes one, the person edits it,
+and it returns to the model — through the `graph` tool, through the prompt after
+a canvas edit, through the model's own earlier message still in context. In that
+direction, only a symbolic encoding keeps the relationships recoverable without
+inference.
+
+One graph, to compare encodings against:
+
+```
+flowchart TB
+  parse[parse the file] --> check{valid?}
+  check -->|yes| build[build the graph]
+  check -->|no| fail[report the error]
+  build --> cache[(cache)]
+```
+
+| Encoding | An edge is | To know `a → b`, a reader must |
+| :- | :- | :- |
+| mermaid | `a --> b` | read one line |
+| adjacency JSON | `{"from":"a","to":"b"}` | read one object |
+| SVG | `<path d="M240,72 C240,120 240,120 240,168"/>` | match endpoint coordinates against two rectangles |
+| our own drawing | `╰───┬──▶` spread over several rows | recover the topology from a raster |
+
+That `path` is the first edge of it, `parse --> check`, as an SVG generated
+from the real layout. Nothing in it says so: its identity lives in the agreement
+between four numbers and the bounds of two rectangles elsewhere in the document,
+and every step of that agreement is a place to be wrong. Box drawing is worse:
+the same edge is a run of glyphs across several rows, and reading it means
+parsing a picture.
+
+**So the two ends get two projections of one artifact, and the model's is the
+symbolic one.** The `graph` tool answers mermaid and never the drawing. The
+person gets the projection with coordinates in it, because a picture is what a
+person reads faster than a list; the model gets the projection with relations in
+it, for the same reason in reverse. Neither is a copy of the other — both are
+functions of the same source.
+
+It is also the cheap projection, which matters because hashes exist to keep
+context small and the dereference should not undo that. That graph, measured:
+
+```
+mermaid                161 bytes
+our ASCII drawing      729 bytes
+minimal SVG          1,063 bytes   ← unstyled, no markers, from the real layout
+```
+
+A real SVG with styling and markers is several times that, and box drawing
+tokenises badly on top of being long.
+
+And it makes an edit *local*. One line is one fact, so a model can change a
+graph by changing a line and compare two graphs by comparing lines. In any
+encoding carrying coordinates, the smallest change is a global re-layout — which
+is the same decision as **Layout is derived** seen from the other side.
+
+### Why not JSON, then
+
+The table above rates adjacency JSON as fine on the relational axis, and it is.
+`Graph` JSON is the canonical format and `ligament render` draws from it, so
+mermaid could be dropped from the agent-facing channel tomorrow and the picture
+would be identical. Nothing structural keeps it.
+
+**One root reason, and it is about fluency rather than syntax.** A model is
+fluent in mermaid: asked for a diagram it writes one with nothing in its
+instructions asking for it, and Claude Code draws ASCII diagrams unprompted on
+nothing but model disposition. That is stated as the observable behaviour, not
+as a claim about training corpora, which nothing here can verify.
+
+Two things follow from that one fact, and they are the whole case:
+
+- **Invocation comes free.** The model reaches for a graph at the moment the
+  conversation is about one. If the format were `ligament.json`, every graph in
+  existence would need a skill or a system prompt to exist, and the first of the
+  two problems above would have exactly one path instead of several. So: **the model keeps deciding *when*, a fence says *what*, and
+  ligament decides where every box and line goes.** A model is good at the
+  first and cannot do the third; a layout engine is the reverse.
+- **No schema in context.** `flowchart TB` needs nothing known in advance. JSON
+  needs field names and enum spellings, and a model writing them from memory
+  drifts — `title` or `label`, `from` or `source`, `TopToBottom` or
+  `top_to_bottom`. Familiarity with the codebase does not prevent it; the
+  spelling has to be in context or recalled exactly. The alternative is to carry
+  the schema in a system prompt or a tool definition, which is a cost paid every
+  turn.
+
+**Two smaller reasons that do not come from fluency**, and the credit for both
+belongs to the format's *shape* rather than to mermaid:
+
+- **Failure is line-scoped, not document-scoped.** That one wrong enum value
+  rejected the whole document. A malformed mermaid line costs its own line —
+  `Graph::edges` is explicit about it, a bad id costs its own edge and nothing
+  else. For output that sometimes drifts, the difference between losing an edge
+  and losing a graph is the difference between a correction and a retry.
+- **Density.** The graph above is 161 bytes as mermaid and 351 as `Graph` JSON,
+  and it is re-read from context every turn it stays relevant.
+
+Both of those are properties of being line-oriented and terse, not of being
+mermaid. A one-fact-per-line JSON would have the first and narrow the second.
+
+**So this choice is empirical and perishable, not principled.** It rests on what
+models are currently fluent in, and it would be re-decided by measuring emission
+reliability rather than by reasoning about syntax. Two things would change it: a
+different graph notation becoming the one models reach for, or tool-schema
+adherence becoming reliable enough that drift stops being the dominant cost. The
+replacement should still be line-oriented and terse, for the two reasons above.
+
+### Agent-to-agent
+
+Mermaid too. The reasons it wins at the model boundary — fluency, line-scoped
+failure, density — have nothing to do with a person being present, so they do
+not weaken when the person leaves. The exception is the envelope rather than the
+graph: provenance, which agent asserted what and how sure, are fields, and
+mermaid's answer to a field is a `%%` comment. So the graph stays mermaid and
+any envelope around it is JSON.
+
+### The format does not constrain the rendering
+
+Choosing mermaid for reasoning costs nothing in how a graph is drawn, and this
+is structural rather than lucky: **mermaid is parsed once, at the boundary, and
+nothing downstream of `src/mermaid.rs` knows it exists.** The whole render path
+consumes `Graph`, then `Flow`, then `Drawing` — never text. `src/render/` does
+not contain the word.
+
+Mermaid appears exactly twice in the engine, at the two ends of the same pipe:
+
+| Where | What it does |
+| :- | :- |
+| `mermaid::parse` | text in, at the boundary |
+| `Graph::to_mermaid` | text out, for the agent-facing channel and for a hash's identity |
+
+Everything between them is a graph, and a renderer attaches to whichever form
+suits it. So the terminal gets box drawing today because that is what a terminal
+can show; a desktop or a web surface can get SVG, or React Flow, or a canvas,
+and the agent-facing format does not move. The two decisions were never coupled:
+one is about what a model can reason over, the other about what a platform can
+display. See **Rendering: one layout, many emitters**.
+
+### What else followed
+
+- **It degrades to something readable.** Export the conversation, or open it
+  without the plugin, and the fence is still a graph — mermaid source, which
+  renders on GitHub and in the desktop app. This is a fallback, not a reason: in
+  normal use nobody reads it, because the whole job of the renderer is that they
+  do not have to. A private format would make the transcript useless the moment
+  the plugin is not there, which is a cost avoided rather than a benefit gained.
+- **It is the identity.** A graph's hash is computed from the mermaid text, so the text is
+  the name. See **Hashes name graphs; they do not carry them**.
+
+What it costs: every feature has to be sayable in mermaid or it goes one-way.
+`detail` is the live example — `%% id: text` round-trips, but a node added on
+the canvas has no detail, because the flow holds a `TextContent` and nothing
+more.
+
+## Why JSON underneath
+
+Mermaid is a notation for drawing graphs, not for holding them. Three things
+the interaction model needs that it cannot say:
+
+| Needed | Mermaid |
+| :- | :- |
+| the long form behind a short label | no syntax — carried as a `%% id:` comment by convention |
+| what each node waits for, as a property of the node | only edges, written in reading order |
+| a stable identity for a node across edits | ids exist, but nothing distinguishes an id from a label |
+
+So `Graph` is canonical and mermaid is an adapter in front of it. The practical
+difference shows in `depends_on`: asked for edges, a model narrates them in
+reading order and emits a chain where the truth is a fan. Asked instead what
+each step waits for, it answers each on its own terms and genuine parallelism
+survives. `Graph::edges()` folds those into the edge list, and a bad id costs
+its own edge and nothing else. A self-loop, which rataflow refuses, is kept in
+the graph and left out of the drawing.
+
+A mermaid statement the reader cannot read costs itself the same way. Mermaid
+reaches the engine unprompted, in a reply, where a refused drawing's error
+reaches nobody who can fix it; so the statement is left out whole, nothing of
+it behind, and `render --hash` names it on a `left` line that the mod draws
+beside the hash and under an open canvas. Only a source with nothing left to
+draw, or a diagram that is not a flowchart, is refused. The round trip is held
+to more: what `to_mermaid` writes must read back with nothing left out.
+
+An edge's stroke — `-.->` dotted, `==>` thick — is the one closed field. A
+shape or a class is a word mermaid carries whatever it is, but a stroke is
+spelled by the link itself, so a stroke mermaid has no link for could not be
+written back. `Graph::check` refuses one; the rest draw with rataflow's
+per-edge line characters.
+
+Mermaid is also where a person's words go back out, and a title is whatever
+someone typed into a node: `x --> y`, `a[b]`, a quote. `to_mermaid` writes any
+title holding syntax in `"…"` (a quote inside as `#quot;` and a `#` as
+`#35;`, mermaid's own entities), and the reader skips quoted text when it looks
+for links, labels, classes and metadata. Ids, classes and shapes cannot be
+quoted, so `Graph::check` refuses one that would not read back. So `to_mermaid`
+then `parse` is the identity for every graph that passes it — a proptest says
+so — and an ordinary title is written bare, keeping the spelling — and the
+hash — it always had.
+
+The JSON is also what a non-agent caller writes. `ligament render` takes either:
+a source starting with `{` is JSON, anything else is mermaid.
+
+## Layout is derived, not stored
+
+`Graph` has no position field, and `to_mermaid` never writes a coordinate.
+Every render runs the layout again.
+
+This is **derive it, don't keep it** applied to geometry, and it is the reason
+one mermaid source draws the same everywhere. The graph is the artifact; the
+arrangement is a function of it. Three things fall out:
+
+- **A drawing is reproducible from its text alone.** Anyone with the source gets
+  the same picture, in a transcript, in a pane, in a pipe, next year.
+- **A hash of the text is a complete identity.** Nothing about a graph lives
+  outside what is hashed.
+- **A canvas edit that only drags nodes changes nothing.** The harvested graph
+  is byte-identical, `changes_since` returns `"same nodes, names, states and links"`,
+  and the hash is the same — which is correct, because it is the same graph.
+  That holds because the canvas keeps titles as data beside the flow: a drawn
+  label is the title after `wrap`, which cuts long words, and reading it back
+  would rename nodes nobody touched.
+
+Dragging is therefore for reading, not for recording: you pull a node aside to
+see what it connects to, and the arrangement lasts as long as the canvas is
+open. What the canvas *records* is topology and naming — connect, reconnect,
+rename, delete — because those are statements about the work rather than about
+the view.
+
+Storing positions is the obvious alternative and it does not work. It means a
+`%% pos: id x y` line or a JSON-only field, which then has to answer what
+happens when a stored layout meets a graph that gained a node: either the new
+node has nowhere to go, or the layout is re-run and the stored positions were a
+lie. Keeping the layout derived means that question never arises.
+
+## Rendering: one layout, many emitters
+
+The agent-facing format is settled and it does not reach here. What a platform
+can show is a separate question with a separate answer per platform, and the
+only thing every answer shares is the layout.
+
+Two seams, and they are at different heights on purpose.
+
+**Below the raster.** `Drawing` is a rataflow `Buffer` plus the region that has
+ink in it. Anything that wants a grid of characters branches here, and two
+things do:
+
+| Emitter | Output | Where it goes |
+| :- | :- | :- |
+| `render::text` | monospace rows | `Code` — every surface, a pipe, a README |
+| `render::cells` | `<cols> <rows> <base64>` of little-endian u32 triplets `[codePoint, fg, bg]` | `Raster` — terminal only, in colour |
+| `render::runs` | rows of same-coloured runs, as JSON | the desktop canvas, as text |
+| `render::svg` | one `<svg>`, a text element per run of cells | `Svg` — desktop, in colour, projected from the cell grid so a click lands on the cell it looks like |
+
+Two drawings of one layout, because the element tables differ by surface.
+`Raster` is the terminal's alone; everywhere else the same graph goes into
+`Code`, which keeps the box drawing and loses the colour.
+
+**Above the raster.** A vector renderer does not want a cell buffer — it wants
+the geometry. That is the second seam, and it already exists as data:
+rataflow's `FlowSnapshot` serialises ids, positions and dimensions, which is
+what `ligament open` answers with today:
+
+```json
+{"snapshot":{"nodes":[{"id":"parse","position":{"x":21.0,"y":3.0},
+  "width":18.0,"height":3.0, ...}],"edges":[...],"viewport":{...}}}
+```
+
+React Flow's own node shape is `{ id, position: {x, y}, data: { label } }` and
+its edge shape is `{ id, source, target }`. So a desktop renderer is a
+projection of a snapshot, not a second layout engine: `Graph` → `to_flow` →
+dagre → snapshot → JSON → whatever draws. The hard part — ranking, ordering,
+routing — is already done and shared, which is the only way two renderers stay
+honest about being the same graph.
+
+An SVG emitter from the snapshot is the same move with a different consumer.
+Neither is built: `render::svg` is below the raster, a picture of the cells,
+not a vector drawing of the geometry.
+What matters architecturally is that neither needs the format, the importer, or
+the layout to change, and that the seam they attach to is above `Drawing`
+rather than below it.
+
+**Every emitter here is for a person.** None of them is what the model reads —
+that is the mermaid, and adding a renderer does not change it. So the question
+"why not hand the model the SVG instead" belongs to **Why mermaid is the
+agent-facing format**, and the question "are we stuck with box drawing because
+we chose a text format" answers itself: a renderer never sees the text.
+
+## The mod
+
+Fourteen hooks in `mod/hooks/register.tsx`, by job:
+
+| Hook | Job |
+| :- | :- |
+| `ui.render{UserMessage}`, `ui.render{AssistantMessage}` | draw a fence where it stands; unfurl a message that names a graph |
+| `ui.render{ToolResult}` | draw the graphs of a plan as it is presented |
+| `prompt.attachment{plan_mode}` | tell plan mode a plan's diagram goes in a fence |
+| `session.append{response}` | write each version's hash and parent into a reply before it is stored |
+| `prompt.submit` | correct the `hash=` of a graph changed by hand in the prompt box |
+| `session.compact` | carry each end and its history into what the conversation becomes |
+| `ui.render{Pane, requestId=ligament}` | the canvas pane, and the only place a real pane size exists |
+| `ui.message`, `ui.scroll` | pointer and key events from the pane into control lines |
+| `command.run{graph}` | `/graph`, `/graph list`, `/graph <hash>`, `/graph <path>`, `/graph close` |
+| `tool.call{mcp__ligament__graph}` | the model fetching a graph by hash |
+| `session.start` | resolve the theme, register the tool and the command |
+| `ui.close` | tell the canvas child to quit |
+
+The mod declares no `$.state` and touches no `$.store`.
+
+**Why a binary and a protocol rather than a library.** The mod sandbox has no
+`WebAssembly`, deliberately — compiled code runs in a process of its own
+through `$.process.run`. So the engine is a CLI and the plugin is a client.
+This is a better split than it is a constraint: the same binary serves a
+terminal pane, a pipe, a test, and any other host.
+
+**Theming is one bit.** The plugin reads `theme` from the host's own settings
+and passes light or dark. The API exposes the theme's *name*, not the colours
+behind it, and nothing in a mod can see a terminal's background — so one bit is
+all there is to pass, and `auto` resolves to the host's own default with the
+`theme` option as the override.
+
+**Two caches, both keyed by content.** `frames` holds rendered frames under
+`"<emitter>:<source>"`, so scrolling past a drawing does not re-run the binary.
+`described` holds what the engine said about each source — its hash and a
+one-line summary — keyed by the source text. Neither can hold a stale entry,
+because a changed graph is a different key — so there is no invalidation to get
+right. Both are module-level and emptied by a reload, and
+neither holds anything that cannot be computed again.
+
+**What is mutable and cannot be derived** is short: the running child process
+and its private directory, the control file's sequence number, the pane's last
+known size, and the last error. Everything else the mod needs, it computes.
+
+## The canvas is a process
+
+A gesture cannot be replayed from a snapshot. The snapshot carries nodes, edges,
+viewport and per-node selection; it does not carry drag state, the edge preview
+being pulled, a box selection in progress, or undo. A stateless protocol —
+`open` once, `apply` per gesture — cannot express a drag.
+
+So `ligament canvas` holds a live `Flow` for as long as the pane is open. Two
+pipes, because a child's stdin is written once and closed:
+
+- **In: a control file**, in a directory `mktemp -d` makes private to the
+  user and the host removes when the child exits. The host rewrites a rolling
+  64-line log; the child polls it every 16 ms while input arrives, every 48 ms
+  after a second without, and applies each line once, by sequence number. Lines are
+  `<seq> <verb> [args]`. A trailing line with no newline is ignored, because a
+  write is not atomic and a half-written line must not be read as a command.
+  That non-atomicity is also why this is the one boundary carrying lines rather
+  than JSON — **format per boundary**, decided here by what a partial write
+  leaves behind: an unparseable object, or a line to skip.
+- **Out: frames on stdout.** `<cols> <rows> <mode> <base64 cells>`, emitted only
+  when the drawing changed — the host repaints in place, so an unchanged frame
+  is a wasted write and a wasted blit. `mode` is `graph` or `editing`, which is
+  how the host knows a title is being typed into. And, answering `emit`, one
+  line `emitted {"changes": …, "graph": …}`: the diff line and the mermaid,
+  JSON-encoded so a multi-line graph fits one line. Nothing is written to disk
+  on the way out, so no control line can name a path for the child to write.
+
+`src/wire.rs` keeps the stateless protocol for hosts that cannot hold a
+process. The Claude Code mod does not use it.
+
+**First-frame sizing.** The pane's real size is known only once it has drawn, so
+`/graph` opens the pane and holds the graph; the pane's render hook records the
+body size it drew at, and a watcher starts the child once a real size exists and
+turns any later change into a `resize`. The obvious home for this — the render
+hook itself — cannot have it: a render hook that writes a file invalidates the
+drawing, re-enters the hook, and writes again. Centring is rataflow's deferred
+fit-view, requested and applied after `set_canvas_area`, with zoom pinned to 1.0
+at both ends so a fit becomes a centring.
+
+## Hashes name graphs; they do not carry them
+
+A graph's hash is `g` plus six hex characters of FNV-1a over its canonical
+mermaid source: `g49107b`. The `g` keeps it from ever passing for a
+repository's commit hash. **Derive it, don't keep it**: a name computed from
+the thing it names needs no store, so there is nothing to invalidate, nothing to
+reset, and no second copy to disagree with the first.
+
+A hash is an address, not a compression scheme. The graph it names travels in
+the message, both when a model writes one and when a person sends one back from
+the canvas; the hash is how either side points at it afterwards.
+
+A hash alone on a send costs *more* than the graph — the line, plus the tool
+call, plus the result, which is a transcript row like any other — and it only
+pays off if the model chooses not to fetch, which for a graph someone just
+deliberately edited is the wrong outcome. A graph in the conversation is not
+overhead: it is what both sides are reasoning about, and they would each pay
+for it anyway.
+
+So the rule, applied when the canvas fills the prompt:
+
+| Sent | Prompt carries | Because |
+| :- | :- | :- |
+| a graph the conversation has not seen | the sentence **and** the graph | nobody has the content, and the message is its only durable copy |
+| a graph it has already seen | the sentence alone | the content is already in the conversation, and the hash resolves from the message that carried it |
+
+Telling those apart needs the name to be computed from the content: a counter
+would mint a new name for identical content and a repeat would be
+indistinguishable from a change.
+
+### The diff line is a receipt, not a transport
+
+The sentence beside the hash says what the person just did: `renamed …;
+connected `dim source` to `cells``. It is not how the graph travels, and it does
+a job the graph cannot — the graph is the *state*, the sentence is *which part
+they touched*. Recovering that from the state alone means finding the parent
+version and diffing it, which is derivable in principle and unreliable in
+practice, because the cost falls on a reader's attention.
+
+So it is a pointer into the graph, not a summary of it. Which licenses it to be
+**incomplete, never wrong**.
+
+That permission matters, because the alternative is a second notation with a
+maintenance bill. `Graph::changes_since` compares ids, titles, classes and edge
+endpoints. The format also carries `shape`, `detail`, `directed`, `two_way`, edge
+labels, colours and direction, and the diff can see none of them. Today that is
+complete, because the canvas can only change titles, classes, edges and whether
+a node exists — the same four things. It is complete by coincidence.
+
+Marking a plan step done showed it: until `class` got its clause, the canvas
+could mark a node and the diff reported the graph unchanged. Not an error:
+silent under-reporting, arriving because a feature was added somewhere else,
+with nothing to connect the two. Every field the canvas learns to edit needs a
+clause here or the summary quietly lies.
+
+Carrying the graph removes that liability rather than managing it. The diff can
+omit a kind of change forever and nothing breaks, because the graph it points
+into is in the same message. One notation stays load-bearing — the graph, which
+is lossless and costs nothing to maintain.
+
+The one rule that follows: it must never *assert* completeness. An unchanged
+graph therefore reports `same nodes, names, states and links` and not `nothing
+changed` — a statement about what was compared, which stays true as the format
+grows, rather than a claim about everything, which a new field would silently
+falsify.
+
+### No size threshold
+
+An obvious optimisation is to inline only up to some size and fall back to a
+hash beyond it. It is not here, and the reasons are worth keeping:
+
+- **Nothing about the engine needs it.** rataflow renders orders of magnitude
+  more than anyone draws by hand, and a canvas pans, so size is not a
+  rendering limit. The only limit is how much a reader takes in at once, which
+  is an editorial question the `draw` skill handles.
+- **The cost is already visible where the decision is made.** A graph enters
+  the conversation when someone commits one from the canvas. That makes the
+  price explicit at the moment of the act, which regulates better than a
+  threshold nobody sees.
+- **A threshold is a second mechanism** with its own boundary conditions,
+  bought against a case that has not appeared. A graph large enough to matter
+  is already a graph too large to be explaining anything.
+
+If a real one turns up, the shape of the fix is a size check and a status line
+saying which path ran — not a summary that tries to stand in for content.
+
+Pointing is free and looking costs once. Mentioning `g49107b` is seven
+characters; resolving one through the `graph` tool is a fetch, which is the
+right price for an old version that turned out to matter. Most never do, and the
+tool's traffic should be close to nothing.
+
+**What is hashed** is the graph's canonical spelling, which the engine decides.
+A hash of the text as typed names *spellings*, not graphs: `a[A] --> b[B]` and
+the three lines that say the same thing are one graph and two texts, so a canvas
+round trip would rename a graph nobody had changed. Telling which texts mean one
+graph takes the parser, so `ligament normalize` answers with `to_mermaid`'s
+output — declarations, then edges, then comments — and the hash goes over that.
+Normalising is idempotent, or every round trip would mint a new name.
+
+The engine computes it — `Graph::hash_of` over `to_mermaid`'s output — and
+`render --hash` answers with the name beside the picture, because that call has
+already parsed the text and the parse is the work. A host that hashed the text
+it was handed would be naming spellings, and would need a parser of its own to
+stop. So nothing outside the engine hashes: the host keeps a cache of
+source-to-name and never computes one. `ligament hash` covers the single case a
+drawing cannot, a canvas send, where a name is needed before any message
+carries the graph.
+
+**Within that spelling, what is hashed** is the graph, not the fence: not the
+markers, not the language word, not the info string. `hash_of` trims every line
+of the canonical text and drops the blank ones. So:
+
+```
+g49107b    baseline
+g49107b    ```graph instead of ```mermaid
+g49107b    reindented, blank lines added
+g6f3618    a title changed
+g721d2b    a class added
+g85fd10    a %% detail comment added
+g880eb7    direction LR instead of TB
+```
+
+Everything the format carries in text is in the hash; everything that is
+presentation *of the text* is out. That is what makes two copies of one graph
+agree across a seam: the transcript holds a message's raw text while a render
+hook is handed the text as it will be drawn, and those are not promised to be
+the same string.
+
+**Why not a counter.** A counter needs somewhere to keep the count and there is
+nowhere right. `$.state` is the session's, and `/clear`, `/resume` and
+`/branch` reset it *without* firing `session.start` again. `$.store` outlives
+the session but is documented as one store that every session on the machine
+shares, so the key has to be the project's directory — too wide: two sessions
+in one repo both read the list, both mint `g3`, and the second write replaces
+the first, because a `get` followed by a `set` is not atomic. What the key
+wanted to name was the *conversation*, and nothing stable does; the session id
+is the thing that changes on a resume.
+
+So the graph names itself. Stable, unique within a conversation, the same on
+both sides of a seam, with nothing to keep, nothing to reset and nothing to
+race. It also removes the need for a recorder: the label over a drawing is
+computed from the text being drawn rather than looked up, so it cannot be
+missing, and nothing has to observe messages to assign a name. That matters
+because the obvious place to assign one — a `ui.render` hook — cannot, since
+`state.set` is refused while one draws.
+
+**Resolution** reads the live conversation, which is the only record that
+belongs to this conversation alone and survives a resume. It is bounded because
+one path runs inside a render hook: a scan caches every graph it passes rather
+than the one it was asked for, and a hash no scan can find is remembered as
+missing.
+Measured — the hot path is two substring scans and no I/O at 0.31 µs, a full
+scan is 0.17 ms at 200 messages and 3.4 ms at the 4,096 the API caps it to.
+
+**A hash is scoped to a conversation, and a compaction decides what the
+conversation still holds.** A compaction replaces the messages before it with
+a summary: they leave the model's context *and* the list the interface draws
+from, so scrolling back does not reach them either. The carry puts back each
+end, its parent and its first version, in a message after the summary
+(see **Versions**), and those resolve as before. Any
+other version is gone: its history row says what it was, and its hash
+resolves to nothing. Nothing dangles — the message that drew it is gone too.
+
+This is the behaviour and not a gap, and durability is the alternative that
+does not work. A `$.store` keyed by `graph:<cwd>:<hash>` would survive
+compaction, and a content hash needs no coordination so it would even be
+race-free — but the key has to be the project, and then `g49107b` from an
+unrelated session in the same directory resolves. The model would receive a
+graph with none of the reasoning
+around it and nothing marking it as foreign, which is worse than a denial:
+confidently answering with out-of-scope data rather than saying it does not have
+it. The tool's own description promises "a graph *this conversation* drew", and
+denying is that promise being kept.
+
+So the conversation is the index. If the conversation forgot, so did we — and
+every path says so in the same sentence, naming compaction because that is the
+surprising half.
+
+**The collision story.** Twenty-four bits is about seven in a hundred thousand
+for a conversation with fifty graphs, which is not worth more characters. It is
+worth detecting, because a collision would be a confident wrong answer: if two
+different sources in one conversation hash alike, the `graph` tool says so
+instead of answering.
+
+## Versions
+
+A hash names one graph. History is a second fact beside it: which version a
+graph was edited from. It works like git's commits, without branch names:
+
+| Word | In git | Means | In a fence |
+| :- | :- | :- | :- |
+| version | commit | one graph as a fence draws it | |
+| hash | commit hash | computed from the graph, naming that version and no other | `hash=` |
+| parent | parent | the version edited to get this one | `parent=` |
+| first version | root commit | a graph drawn from scratch, with no parent | |
+| end | branch tip | a version nothing was built on yet | |
+| history | `git log` | a version and its parents, back to its first version | |
+
+"Commit" is not taken: in a coding agent it is the repository's verb. Nor are
+branch names. A name would save the model copying a hash on a plain revision
+and nothing else, and it brings naming, conflicts, a version shared by two
+names, and versions with no name. A version that points at its parent is the
+whole of lineage, and a graph's history is its chain of parents.
+
+**The model chooses; the engine writes.** Whether a graph continues another is
+intent, so it is the model's call, as whether to draw at all is. It writes
+`parent=<hash>`, copied from the opening line of the version it edited, and
+that one act covers continuing, going back and starting a variant. A version
+that combines two names both, the one built on first
+(`parent=g8afebc,g199fd2`), as a git merge does. A graph may also carry a
+title, mermaid's own frontmatter `title:`, which labels it across its versions
+for both sides and identifies nothing. When a
+reply is stored, `lineage --freeze` writes every version's own hash into the
+fence's info string, outside the body the hash is computed from, and keeps a
+`parent=` only if it is the hash of a version in the conversation: a parent
+that points at nothing is false, and the model reads it back as a fact. From
+then on the transcript holds every parent exactly and nothing is looked up
+again. A canvas send carries its hash and the version opened as its parent,
+so the person's edit is a version like any other.
+
+**Which graphs count as versions.** What the model wrote, and anything else
+only by a `hash=` its body still hashes to: a canvas send, a carried version.
+A summary retelling a graph, an instruction or a pasted document does not.
+
+**Across a compaction.** `session.compact` hands a hook the conversation it is
+about to become, and the hook puts one message after the summary, written by
+`lineage --carry`. It lists the history, a row per version, each once, oldest
+first: its hash, its parent, who made it (`by the assistant`, `by the user`)
+and what changed from its parent in the one change grammar. Below it each end
+is drawn with its parent and its first version, which says what the graph was
+about however much of the middle is folded. Past eight rows an end's history
+folds its middle into one counted row. Within 12 KB, the newest end goes in
+whole whatever it costs; every other end goes in with its three versions if
+they fit, newest first, and is named as left out if not; then the middle rows.
+The next compaction reads the rows back, so a history is relayed by the
+conversation alone: there is no archive and no store.
+
+## What is deliberately absent
+
+- **No positions in the format.** See **Layout is derived**.
+- **No style beyond colour.** `shape` and `class` name meaning and a table
+  decides what that draws. Colour is the one exception, because a model that
+  writes `classDef done fill:#9f9` then says in prose that green means done:
+  dropping it would draw a picture the text does not describe. It is carried as
+  the CSS mermaid wrote and read as colours only when drawn.
+- **No implicit mutation.** A completed connection is reported, not applied —
+  the canvas acts on it because a canvas should, and a library caller decides
+  for itself.
+- **No second transport.** A sent canvas fills the prompt with the graph and a
+  sentence, the same way a drawn graph arrives in a message — one artifact and
+  one path in both directions. Hashes name graphs; they do not carry them.
+- **No node renderer of our own.** rataflow takes a custom `NodeContent`, so
+  real outlines — a diamond, a cylinder — are available and not taken: a
+  diamond needs six rows for a six-character label against three for a bordered
+  box, and both break the fixed three-row node that handle hit-testing depends
+  on. Border weight is the right channel for anything interactive.

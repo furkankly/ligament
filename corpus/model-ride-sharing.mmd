@@ -1,0 +1,24 @@
+flowchart LR
+  rider[rider app] --> gw[api gateway]
+  driver[driver app] --> gw
+  gw --> pricing[pricing]
+  gw --> trips[trips]
+  gw --> loc[location]
+  trips --> matching[matching]
+  matching --> loc
+  matching --> pricing
+  loc --- geo[(geo index)]
+  trips --- tdb[(trips db)]
+  trips -.->|events| bus[(event bus)]
+  bus -.-> payments[payments]
+  bus -.-> notify[notifications]
+  bus -.-> pricing
+  payments -.->|events| bus
+  notify -.->|push| rider
+  notify -.->|push| driver
+  %% gw: auth, rate limiting, routing; holds WebSocket connections for live updates
+  %% loc: ingests driver GPS pings every few seconds into a geospatial index (Redis GEO, H3 cells)
+  %% matching: finds nearby available drivers, ranks by ETA, offers the ride, handles accept or timeout and moves to the next driver
+  %% pricing: quotes fares; surge multiplier comes from supply/demand per area, fed by location and trip events
+  %% trips: the source of truth for trip state, a state machine
+  %% payments: pre-authorizes at request time and captures at trip end; idempotent and retried

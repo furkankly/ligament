@@ -1,0 +1,9 @@
+flowchart TB
+  start --> lint
+  subgraph ci [CI]
+    subgraph inner [checks]
+      lint --> test
+    end
+    build
+  end
+  ci --> ship

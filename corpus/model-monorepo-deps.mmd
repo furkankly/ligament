@@ -1,0 +1,12 @@
+flowchart TB
+  web[apps/web] --> ui[packages/ui]
+  web --> api[packages/api]
+  web --> types[(packages/types)]
+  admin[apps/admin] --> ui
+  admin --> api
+  admin --> types
+  ui --> types
+  api --> types
+  %% types: leaf package. Domain types and zod schemas. Imports no other workspace package.
+  %% api: server logic and a typed client. Never imports ui.
+  %% ui: presentational components. Never imports api.

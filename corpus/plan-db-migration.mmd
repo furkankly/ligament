@@ -1,0 +1,14 @@
+flowchart TB
+  P0[Phase 0: Inventory and DAL] --> P1[Phase 1: Schema port]
+  P0 --> V0[Build verifier and diff tooling]
+  P1 --> P2[Phase 2: Dual writes, MySQL primary]
+  P2 --> P3[Phase 3: Backfill]
+  V0 --> P4
+  P3 --> P4[Phase 4: Verification and repair]
+  P4 --> G1{Diff rate ~0 for 7 days?}
+  G1 -- no --> P4
+  G1 -- yes --> P5[Phase 5: Read cutover]
+  P5 --> P6[Phase 6: Write cutover, PG primary]
+  P6 --> G2{Soak 2-4 weeks clean?}
+  G2 -- no, roll back --> P5
+  G2 -- yes --> P7[Phase 7: Decommission MySQL]

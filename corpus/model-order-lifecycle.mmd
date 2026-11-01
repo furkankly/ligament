@@ -1,0 +1,29 @@
+flowchart TB
+  cart((cart)) --> checkout[checkout]
+  checkout --> pending[pending payment]
+  pending -->|authorized| confirmed[confirmed]
+  pending -->|declined / timeout| payfail[payment failed]
+  payfail -->|retry| pending
+  payfail -->|give up| cancelled((cancelled))
+  confirmed --> processing[processing]
+  processing --> shipped[shipped]
+  shipped --> ofd[out for delivery]
+  ofd --> delivered((delivered))
+  ofd -->|failed attempt| shipped
+  confirmed -->|customer/merchant| cancelled
+  processing -->|before handoff| cancelled
+  shipped -.->|intercept / refused| rts[return to sender]
+  delivered -->|within window| retreq{return request}
+  retreq -->|approved| returning[return in transit]
+  retreq -->|rejected| closed((closed))
+  returning --> inspect{inspect item}
+  rts --> refund[(refund)]
+  cancelled --> refund
+  inspect -->|ok| refund
+  inspect -->|damaged / partial| partial[partial refund]
+  refund --> closed
+  partial --> closed
+  delivered -->|window expires| closed
+  %% pending: payment authorized but not captured; inventory soft-reserved with a TTL
+  %% cancelled: void the authorization if not captured, else issue refund; release inventory
+  %% refund: idempotent, tied to original payment; ledger entry + notification

@@ -1,0 +1,1236 @@
+# Internals
+
+How ligament works: the function, the constant and the data shape behind each
+part. `ARCHITECTURE.md` says why each piece has its shape and `DECISIONS.md`
+records how it got there; this document says what the code does now.
+
+The words for history are the glossary's: a **version** is one graph as a
+fence draws it, its **hash** names it (`hash=`), its **parent** is the version
+edited to get it (`parent=`), a **first version** has none, an **end** is a
+version nothing was built on yet, and a
+**history** is a version and its parents. A node's `parent` field in the graph
+format is something else: the group the node sits in.
+
+1. The graph model
+2. The mermaid reader
+3. Layout and routing
+4. Colour
+5. Rendering
+6. Fences
+7. History
+8. The canvas
+9. The mod's hooks
+10. The CLI
+
+The drawing pipeline, from text to a picture:
+
+```
+ mermaid text ──mermaid::parse──▶ Parsed { graph, left }
+ JSON ─────────serde + check────▶ Graph ──to_mermaid──▶ canonical text ──hash_of──▶ g1a2b3c
+                                    │
+                               Graph::to_flow   (nodes, edges, dagre plan, label rooms, dress)
+                                    │
+                                   Flow  (rataflow::Flow<TextContent, route::Line>)
+                                    │
+                             route::refresh   (A* around the nodes, labels placed)
+                                    │
+                         render::natural / in_area / in_area_with_strip
+                                    │
+                                 Drawing { buffer, area }
+              ┌───────────────┬─────┴──────────┬────────────────┐
+          text::emit      cells::emit       runs::emit        svg::emit
+          rows            <c> <r> base64    JSON rows of runs  one-line <svg>
+```
+
+## 1. The graph model (`src/graph.rs`)
+
+### Data shape
+
+`Graph` is the canonical format. Every field defaults, so `{"nodes":[{"id":"a","title":"A"}]}` is a whole graph.
+
+| `Graph` field | Type | Meaning |
+| :- | :- | :- |
+| `direction` | `Direction` | `top_to_bottom` (default), `bottom_to_top`, `left_to_right`, `right_to_left` |
+| `nodes` | `Vec<Node>` | in the graph's own order |
+| `edges` | `Vec<Edge>` | explicit edges; `depends_on` adds more (see `edges()`) |
+| `classes` | `BTreeMap<String, Paint>` | `classDef` colours by class name; `default` applies to every node; omitted when empty |
+| `title` | `Option<String>` | a label across versions, mermaid's frontmatter `title:`; one line; identifies nothing; written by `to_mermaid` before `flowchart`, bare when YAML reads it back as itself, JSON-quoted otherwise |
+
+| `Node` field | Type | Meaning |
+| :- | :- | :- |
+| `id` | `String` | identity; held to `is_name` |
+| `title` | `String` | the label: short, a label not a sentence |
+| `detail` | `Option<String>` | the long form; round-trips as `%% id: text` |
+| `class` | `Option<String>` | state channel, mermaid `:::name`; one class, not many |
+| `depends_on` | `Vec<String>` | ids this node waits for, folded into edges |
+| `shape` | `Option<String>` | kind channel, mermaid delimiters or `@{ shape: }`; `None` is an ordinary rectangle |
+| `paint` | `Paint` | the node's own `style` colours |
+| `parent` | `Option<String>` | the **group** this node sits in, by id (mermaid `subgraph`). Not a version's parent |
+
+| `Edge` field | Type | Default | Meaning |
+| :- | :- | :- | :- |
+| `from`, `to` | `String` | | node ids |
+| `label` | `Option<String>` | `None` | `-->|label|` |
+| `directed` | `bool` | `true` | `false` is `---`, a line with no arrowhead |
+| `two_way` | `bool` | `false` | `<-->`; only valid on a directed edge |
+| `stroke` | `Option<String>` | `None` | `dotted` or `thick`, nothing else |
+| `paint` | `Paint` | empty | `linkStyle` colours |
+
+Serialization skips every default (`skip_serializing_if`), so JSON written by
+the engine carries only what differs from an ordinary node or arrow.
+
+### The two open channels
+
+A node says what it **is** (`shape`) and what state it is **in** (`class`).
+Both are open strings: anything is carried and survives a round trip; a table
+decides which ones draw as something.
+
+**`BORDERS`** (23 rows) maps a shape name, case-insensitively and trimmed, to a
+ratatui `BorderType`. `border_of` falls back to `ORDINARY` (`Rounded`).
+
+| Meaning | Names | Border |
+| :- | :- | :- |
+| a decision | `diam` `diamond` `decision` `hex` `hexagon` `choice` | `Double` `╔═╗` |
+| a store | `cyl` `cylinder` `lin-cyl` `h-cyl` `db` `database` `datastore` `queue` `doc` `docs` `document` | `Thick` `┏━┓` |
+| a terminal or bar | `circle` `dbl-circ` `start` `stop` `fork` `join` | `QuadrantOutside` |
+| anything else (`rect`, `rounded`, `stadium`, `fr-rect`, `hourglass`, …) | | `Rounded` `╭─╮` |
+
+`fr-rect` and `st-rect` deliberately draw ordinary, and the dashed border types
+are unassigned: no mermaid name means "provisional".
+
+**`GLYPHS`** maps a class to a glyph drawn before the title, in the order the
+canvas cycles through them: `done ✓`, `doing ●`, `skipped ○`, `failed ✗`.
+`glyph_of` looks a class up; `prefix_of` returns the glyph and a space, or `""`.
+Any other class is carried and draws no glyph (its colours still apply, §4).
+
+### The closed channel: stroke
+
+`STROKES` holds the only two strokes, each with its horizontal, vertical and
+four corner characters: `dotted` (`┄ ┆`, rounded corners, since dashes have no
+corners of their own) and `thick` (`━ ┃ ┏┓┗┛`). It is closed because mermaid
+spells the stroke in the link itself (`-.->`, `==>`), so a stroke with no
+spelling could not be written back. `stroke_of` turns a name into
+`EdgeStroke::Chars`; `mermaid::SPELLINGS` reads and writes the same set.
+
+### Groups
+
+A group is an ordinary node that some other node names in `parent`. There is no
+group type: `Graph::is_group(id)` is "does any node sit in this one".
+`nesting()` walks the graph depth-first from the top level, yielding each group
+followed by what it holds, with its depth. That order is the order
+`to_mermaid` writes and the order a re-read returns, so a round trip reorders
+nodes into nesting order.
+
+### `edges()`: the edge list a drawing uses
+
+`Graph::edges` builds the effective list:
+
+1. Each explicit edge whose two ends both name a node, skipping an exact
+   duplicate (`out.contains`). Two edges between the same pair that differ (say
+   by label) are both kept.
+2. Then, per node, each `depends_on` id that names a node and whose
+   `(from, to)` pair no explicit edge already covers, as a plain directed edge.
+
+A bad id costs its own edge and nothing else. Self-loops survive here; only
+`to_flow` drops them (rataflow refuses them).
+
+### `check()`: what text could not carry back
+
+`check` refuses, with a `Error::Parse` naming the offender:
+
+- a node id, class or shape that is not `is_name`: letters, digits, `_`, and
+  `-` only between them (not leading, trailing or doubled, since `--` starts a
+  link), and not `end`, which mermaid reads as closing a subgraph;
+- a stroke outside `STROKES`;
+- a paint declaration `paint::is_declaration` rejects (§4);
+- a `classes` key that is not `is_name`;
+- `two_way` on an undirected edge;
+- via `check_groups`: a `parent` naming no node, a node inside itself through
+  any chain of groups (walked at most `nodes.len()` steps), or a group with a
+  `shape` (a `subgraph` has no way to write one).
+
+Titles and labels are never refused: they are written quoted.
+
+### `to_mermaid()`: the one spelling
+
+`to_mermaid` writes the graph in one canonical order, which is what makes the
+hash a name for the graph rather than for a spelling:
+
+1. `flowchart TB|BT|LR|RL`
+2. Every node in `nesting()` order, indented four spaces per depth. A group
+   opens `subgraph id[title]` (its shape forced to `None`) and closes with
+   `end`. A leaf is written by `mermaid::write_node` with `:::class` appended.
+   Every node is declared, even one with edges, so none can vanish.
+3. `class <id> <class>` for each group with a class, since `subgraph` takes no
+   `:::`.
+4. Every edge from `edges()`: `from <link>|label| to`, with the link from
+   `mermaid::write_link` (always the short form; `depends_on` has become
+   edges).
+5. `classDef name decl,decl` for each non-empty class paint.
+6. `style id decl` for each node with paint.
+7. `linkStyle i decl` for each edge with paint, `i` being its index among the
+   links just written (mermaid counts that way).
+8. `%% id: detail` for each node with a non-blank detail, newlines flattened to
+   spaces.
+
+`ligament normalize` prints exactly this. Normalising is idempotent: reading
+the output and writing it again gives the same bytes (`one_graph_has_one_spelling`).
+
+### `hash_of()`: the name
+
+`hash_of` takes `to_mermaid()`, trims every line, drops blank lines, joins with
+`\n`, and runs 32-bit FNV-1a over the characters (`offset 0x811c9dc5`, prime
+`0x01000193`, XOR then multiply per `char as u32`). The top 24 bits, as six hex
+digits after a `g`, are the hash: `format!("g{:06x}", hash >> 8)`. The comment
+sizes the risk: a hundred graphs in one conversation collide about three times
+in ten thousand conversations. A test pins `gb282d1` for one small graph,
+because changing the function renames every graph in every transcript.
+
+Because it hashes the canonical text, everything the format carries is in the
+hash (titles, classes, shapes, details, colours, direction, edge order) and
+nothing about the spelling is (interleaved vs. separated declarations,
+indentation, blank lines, ```` ```graph ```` vs ```` ```mermaid ````).
+
+### `summary()`
+
+One line for a list: `"<n> node(s), <m> edge(s) · <titles>"`. Titles are
+trimmed, blanks skipped, and added while the comma-joined list stays within
+`TITLES_BUDGET` (48 characters); the rest is counted as `, +k`. A first title
+longer than the budget is cut to 47 characters and `…`. A graph with no
+non-blank title is `(empty)`. `ligament hash` prints it as the `about` line.
+
+### `changes_since()`: the change grammar
+
+`now.changes_since(&then)` returns one line saying what differs. It is the one
+grammar for every change line ligament writes: the canvas receipt and the
+lineage history rows both use it. Clauses are joined by `; ` and always appear
+in this order; names within a clause are joined by `, `:
+
+| # | Clause | Compares | Example |
+| :- | :- | :- | :- |
+| 0 | `titled` / `untitled` / `retitled A to B` | the graph's title | ``retitled `Login flow` to `Login` `` |
+| 1 | `added` | ids only in `now` | ``added `cache` `` |
+| 2 | `removed` | ids only in `then` | ``removed `layout` `` |
+| 3 | `renamed X to Y` | title, same id | ``renamed `layout` to `place` `` |
+| 4 | `marked X <class>` / `X unmarked` | class | ``marked `layout` done`` |
+| 5 | `connected A to B` | edges gained, by `(from,to)` multiplicity | ``connected `parse` to `cache` `` |
+| 6 | `disconnected A to B` | edges lost between nodes that both remain | |
+| 7 | `relabelled A to B` | label, among same-count pairs | |
+| 8 | `restyled A to B` | `directed`, `two_way`, `stroke` | |
+| 9 | `reshaped X` | shape (a group has none; an ordinary node is `rect`) | |
+| 10 | `regrouped X` | `parent`, except a node let out of a removed group into that group's parent | |
+| 11 | `edited the detail of X` | detail, one line, end-trimmed | |
+| 12 | `recoloured …` | node paint by title, then ``class `x` `` per changed `classDef`, then edge paint | ``recoloured `db`, class `x`, `api` to `db` `` |
+| 13 | `turned <words>` | direction (`Direction::words`) | `turned left to right` |
+| 14 | `reordered` | only when nothing above fired and the nesting order, detail order, paint order or edge order differ | |
+
+Edges are matched by their ends. `by_ends` groups each graph's edges into
+`(from, to) → Vec<&Edge>`, and `more()` reports each pair once per extra edge,
+so a pair joined twice counts twice. An edge that went with a removed node is
+said by the removal; one to an added node stays, because it says where the node
+was put. Relabel/restyle/recolour compare only pairs whose edge count is the
+same in both graphs, and sort the per-pair keys so order among parallel edges
+does not matter.
+
+Naming caps:
+
+- `quoted(title)` writes a title in backticks, newlines as spaces, cut past
+  `NAMED_TITLE` (24 characters) back to the last space if that space is past the
+  midpoint, else mid-word, ending `…`. Backticks give the reader the seam
+  between titles. In a rename where both ends cut to the same text, the new
+  title is written whole.
+- Edge clauses name up to `NAMED_EDGES` (3) pairs, two edges between the same
+  ends said once with `twice` (or `N times`); past that they count:
+  `4 new edges`, `2 edges gone`, `5 edges relabelled`, `n edges restyled`, and
+  `n edges` inside `recoloured`.
+
+When nothing differs it returns `UNCHANGED`, `"same nodes, names, states and
+links"`, a statement about what was compared, never "nothing changed" (a drag
+is a change this cannot see). The proptest
+`a_change_line_is_silent_only_for_the_same_graph` holds the invariant:
+the line is `UNCHANGED` exactly when the two hashes are equal.
+
+`cut(line, max)` holds a change line to `max` bytes for a caller with a budget:
+it cuts after the last `; ` or `, ` (outside backticks) that still leaves room
+for ` and more`, and keeps a first name whole even past `max`.
+
+### `Look`: presentation, not graph
+
+`Look { theme, max_label, panel }` is passed on every call and never stored.
+`max_label` defaults to 18 (a box is the label plus two border cells, and three
+of them fit the half-width pane a canvas opens at). `panel` fills the drawing's
+background so foregrounds contrast with a background the engine chose, not the
+terminal's; the CLI turns it on for `render` and off for `canvas`.
+
+## 2. The mermaid reader (`src/mermaid.rs`)
+
+`parse(src) -> Result<Parsed, Error>`, where `Parsed { graph, left: Vec<String> }`.
+`crate::read` dispatches: a source whose first non-space character is `{` is
+JSON (deserialized, then `check`ed, `left` empty); anything else is mermaid.
+
+### What it reads
+
+- YAML frontmatter between leading `---` lines is stripped (`strip_frontmatter`).
+- The header must be `flowchart` or `graph`; any other diagram type is refused
+  by name (`unsupported diagram type`). Direction `TB`/`TD`/`BT`/`LR`/`RL`;
+  anything else is left out (`drawn top to bottom`).
+- Lines are trimmed and blank ones skipped. A line starting `%%` is a comment;
+  `%% id: text` is recorded as a detail.
+- Each other line is split into statements at top-level `;` (`split_top`,
+  which ignores separators inside `"…"` and inside `[]`, `()`, `{}`).
+
+### How a statement is read
+
+`read_statement` first finds the links (`links_in`). With no link:
+
+| Statement | Effect |
+| :- | :- |
+| `subgraph id`, `subgraph id [title]`, `subgraph Some Title` | `open_group`: declares the group node (shape forced to `None`; a bare multi-word title becomes an id with non-alphanumerics as `_`) and pushes it on `later.open` |
+| `direction X` inside a subgraph | ignored: the layout lays a group out in the graph's direction |
+| `end` | pops the innermost open subgraph; with none open it is left out |
+| `class a,b name` | queued in `later.classes`; `name` checked by `is_name` here |
+| `classDef a,b decls` | merged into `graph.classes` immediately |
+| `style a,b decls` | queued in `later.styles` |
+| `linkStyle 0,2 decls` / `linkStyle default decls` | queued in `later.link_styles` |
+| `click …` | ignored (`IGNORED`) |
+| anything else | node declarations, `&`-separated |
+
+A keyword counts only when something follows it: a bare `class` is a node id.
+
+With links, the statement is a chain: segments between links are node lists
+(`A & B --> C & D` links every left node to every right node), the direction,
+stroke and two-way-ness belong to each link, and a label is either inside the
+link (`-- yes -->`, `-. maybe .->`) or `|label|` right after it.
+
+`links_in` scans left to right outside quotes and brackets for each
+`SPELLINGS` row's opener (`--`, `-.`, `==`):
+
+| Stroke | Points | Joins | Label inside |
+| :- | :- | :- | :- |
+| ordinary | `-->` | `---` | `-- text -->` / `-- text ---` |
+| `dotted` | `-.->` | `-.-` | `-. text .->` / `-. text .-` |
+| `thick` | `==>` | `===` | `== text ==>` / `== text ===` |
+
+A `<` immediately before a pointing link makes it two-way (before a joining
+link it is refused). A link followed directly by `-`, `>`, `.` or `=` is
+refused: mermaid's longer links (`---->`) ask for rank separation, which the
+layout decides, and reading `---->` as `-->` plus junk would invent a node.
+
+### Nodes and shapes
+
+`node_token` reads `id`, `id[label]`, any delimiter shape, or `id@{ … }`, with
+an optional `:::class` (found outside quotes). `SHAPES` lists the delimiter
+shapes, two-character openers first so `[(db)]` is a cylinder:
+
+| Delimiters | Shape |
+| :- | :- |
+| `[( )]` | `cyl` |
+| `[[ ]]` | `fr-rect` |
+| `{{ }}` | `hex` |
+| `([ ])` | `stadium` |
+| `(( ))` | `circle` |
+| `{ }` | `diam` |
+| `( )` | `rounded` |
+| `[ ]` | `rect` (stored as `None`) |
+
+`metadata` reads `id@{ shape: x, label: "y" }`, taking only `shape` and
+`label` and skipping other keys (`icon`, `constraint`). It is the only syntax
+reaching mermaid's full ~30-shape vocabulary.
+
+`declare` adds a node or fills in what a later mention says (title, class,
+shape). A node first mentioned while subgraphs are open sits in the innermost,
+unless it already sits somewhere; a subgraph mentioned inside itself stays put.
+
+### Quoting
+
+Labels pass through `unquote`: surrounding `"…"` are removed, as are backticks
+inside them (a markdown string, whose `**` markup is kept as typed); inline HTML
+tags in `INLINE_TAGS` are stripped, `<br>` becomes one space (`strip_tags`,
+`tag_at`; `a < b` is not a tag); `#quot;` and numeric entities like `#35;` are
+decoded (`decode`).
+
+On the way out, `quote` writes a title bare only when it is non-empty, has no
+`[]{}()|";&`, none of `--` `-.` `==` `:::` `@{` `%%` `#`, no edge whitespace, and
+no tag. Otherwise it is `"…"` with `encode` applied: `#` → `#35;`, `"` →
+`#quot;`, a tag-opening `<` → `#60;`, a leading backtick → `#96;`. Every scanner
+(`links_in`, `split_top`, `find_unquoted`) skips quoted text, which is what
+lets a title hold any syntax. `write_node` uses the delimiter form when the
+shape has one, else the metadata form with an encoded label.
+
+### What is left out, and named
+
+Each statement is applied **whole or not at all**: `parse` snapshots `graph`
+and `later`, reads the statement, runs `graph.check()`, and on any error
+restores the snapshot and pushes the error text onto `left`. The comment
+measures the cost: a copy and a check per statement are 19 µs on the corpus's
+mean graph and 180 µs on its largest (59 lines), against a 3 to 10 ms render.
+
+Typical `left` entries: `unsupported link syntax: \`A ----> B\``,
+`unclosed edge label in …`, `` `end` with no subgraph open ``, a class that is
+not a name, and, after the loop, one `an \`end\` for subgraph \`x\`, closed at
+the end` per subgraph still open. Deferred `later` items are applied after
+every statement: details, classes, styles, then link styles (`default` first so
+a specific `linkStyle` outranks it). Ones naming no node are dropped silently.
+
+Refusal is reserved for nothing to draw: an empty input, a non-flowchart, or no
+node read (`nothing to draw: <first left reason>`). `render --hash` and `hash`
+print `left <a> · <b>` as a third header line; the mod shows it beside the hash
+and under an open canvas.
+
+### The round-trip property
+
+`mermaid::tests::round_trip::what_goes_out_comes_back` generates graphs with
+1 to 5 ids (`[a-zA-Z0-9_]{1,3}(-[a-zA-Z0-9_]{1,3})?`, never `end`), any
+direction, labels drawn from free text, backtick strings, strings holding
+`[|"#`, and strings with tags; details, classes, delimiter and arbitrary
+shapes, `depends_on`, paints (`fill`/`stroke`/`color`/`stroke-width` with hex,
+names or `rgb(…)`), groups (only on an earlier node, so no cycles; a group gets
+no shape), and up to 8 edges with every stroke, direction and two-way
+combination. It asserts that `parse(to_mermaid(g))` leaves nothing out and
+equals `g` with `edges()` folded in, `depends_on` cleared and nodes in nesting
+order. A regression file lives in `proptest-regressions/`.
+
+## 3. Layout (`Graph::to_flow`) and routing (`src/route.rs`)
+
+### Building the flow
+
+`to_flow(&look)` produces a `Flow = rataflow::Flow<TextContent, route::Line>`:
+
+**Leaf nodes.** `FlowNode::from_text(id, (0,0), label)` where `label` is
+`wrap(prefix_of(class) + title, max_label)`; the glyph counts toward the first
+line. `wrap` is greedy at spaces and cuts a single word longer than the line
+across lines. `from_text` sizes the box to the widest line plus two border
+cells, and a row per line plus two. Then:
+
+- `border_type = border_of(shape)`; `paint_node` sets `border_style` and
+  `text_style` from `paint_of(node)` (§4).
+- **Odd widths in vertical flows.** If the direction runs up or down and the
+  width is even, it grows by one column. An even-width node has its centre on a
+  cell boundary and an odd one mid-cell, so a straight run between them floors
+  to a dogleg; padding every even width puts every centre mid-cell. (Equal
+  widths for all nodes did the same at the cost of every short label growing to
+  the longest.) Across, ranks align on height, which is already uniform.
+- `parent_id = parent`, `expand_parent = parent.is_some()`: a node dragged past
+  its group's border stretches the group.
+
+**Group nodes** (`group_node`): title is the glyph plus the title with newlines
+as spaces, `TextAnchor::TopLeft`, no background (selected or not),
+`opaque = false` so edges drawn first still show through, and a minimum width
+of the title plus four. A group that no edge names gets hidden handles (it is
+only a frame); one that edges name takes connections like any node.
+
+**Edges.** Each edge of `edges()` that is not a self-loop becomes
+`FlowEdge::new("e{i}", from, to)` with its label and a `route::Line` content.
+A plain directed edge with no stroke and no colour gets `Line::new(None)`.
+Otherwise an `EdgeStyle` is built: stroke colour from `paint::line`, label
+colour from `paint::text`, `with_no_markers()` for an undirected edge, a start
+marker for `two_way` (`CustomDirectional` with each side given the opposite
+glyph, because rataflow points a start marker away from its node), and the
+stroke characters from `stroke_of`.
+
+**Layout.** `Flow::with_graph` builds the flow, then rataflow's `Dagre` runs
+with:
+
+| Setting | Value |
+| :- | :- |
+| direction | the graph's |
+| rank spacing | down: 3; across: 4, or 6 when any edge has a label |
+| node spacing, edge spacing | rataflow defaults, 2 and 1 |
+| margin | 0 |
+| group header | `GROUP_HEADER` = 1 row, for the group's name |
+
+The rank gap is constant rather than sized to the node, which the doc comment
+measured: sized to the node along the flow, one long label stretches every
+arrow (75 columns for a three-node chain, 45 with a constant). Across, 2 is too
+tight (arrowheads collapse onto the junction row) and with a label dagre gives
+labels ranks of their own and halves the gap around one, so across grows to 6 to
+keep two columns around a label. Down, 3 holds even with labels: 4 made every
+labelled graph a row per edge taller (744 rows summed against 693 on the
+corpus; the five labelled plans 11 to 12% shorter at 3) with no defect, bend or
+crossing fewer; 2 let a fan leave its node by the sides. (The match keeps two
+identical arms for down, recording that both cases were measured.)
+
+Rather than `apply_layout`, `to_flow` calls `layout.plan(&flow)` and then
+`plan.apply(&mut flow)`, so it can keep what `apply_layout` drops: for each edge,
+`plan.label_position(id)` (the middle of the room dagre kept for its label) and
+`plan.edge_points(id)` (the points dagre ran it through). `route::keep_label_rooms`
+stores these on the edge as `Planned { at, points, source, target }`, together
+with the two node boxes they are valid for. An edge to or from a group keeps
+none, because dagre runs it to a node inside standing in for the group.
+
+Finally `dress(flow).with_theme(look.theme)`.
+
+### `dress`: presentation that does not survive a snapshot
+
+`dress` is the one place presentation is put back; `to_flow` and `wire::apply`
+both call it:
+
+- each node's handle style becomes the characters of its own border
+  (`handle_chars(border_type)` reads `BorderType::border_symbols`: top
+  horizontal, right vertical, bottom horizontal, left vertical), so a handle
+  draws as the border it sits on rather than punching `●` through it;
+- `with_handle_hit_radius(HANDLE_HIT_RADIUS)`, which is 1.0;
+- `with_edges_reconnectable(true)`, since rataflow's default makes edge ends
+  unpickable.
+
+`HANDLE_HIT_RADIUS = 1.0` divides a three-row node as it looks: the top border
+row reaches the target handle, the bottom row the source handle, and the middle
+row is body to drag. rataflow's default 1.5 covers all three rows (pressing the
+middle starts a connection); 0.5 makes the handles unhittable (a border press
+lands 0.5 away and the comparison is strict). `wire::tests::a_drag_moves_the_node_it_began_on`
+notices if this is undone.
+
+Two choices are recorded in the `to_flow` doc as measured and rejected:
+rataflow's braille edge rasterization (2.5x the vertical resolution, but it
+loses the junction glyphs that make a fan legible at this scale), and drawn
+handles (see above).
+
+### Routing: `route::Line` and `route::refresh`
+
+rataflow asks an edge content for its path knowing only its own two nodes, so
+an edge between ranks two apart would run straight through whatever sits
+between. `Line` is the app's edge content that routes around every node.
+
+```rust
+pub struct Line {
+    #[serde(flatten)] pub floating: FloatingEdge,  // Step route, stem 1, Perimeter attachment
+    #[serde(skip)] route: Option<Route>,           // derived every drawing
+    #[serde(skip)] planned: Option<Planned>,       // dagre's label room and points
+}
+```
+
+`Line::compute_path` returns the searched path only when the route's recorded
+`source` and `target` boxes equal the boxes rataflow is drawing between now;
+otherwise it falls back to the plain `FloatingEdge` step line landing on the
+perimeter. So a drag in flight draws plain lines until the next `refresh`.
+
+`refresh(flow)` runs before every render (`render::inked`, `in_area`,
+`in_area_with_strip`):
+
+1. Collect visible node boxes and, per visible edge, a `Wanted`: both boxes,
+   the source's `source_position` and target's `target_position` (the sides the
+   layout put handles on), the label, the planned label cell and dagre's points
+   if the edge's two boxes are still where they were planned.
+2. Hash the scene (node ids and boxes, every node's text width, each edge's
+   id, boxes, sides, label, planned cell and pull points). If every edge's route
+   already carries this hash, stop. Routes are a function of the scene alone,
+   so a node moved away and back gets exactly its old routes.
+3. Groups are frames, not obstacles: their boxes are excluded from the
+   obstacles, their borders are laid down as lines (cheap to cross, dear to run
+   along), and their name row (`x+2, y+1`, the text width) is an obstacle.
+4. `route_all` searches every edge and places labels.
+
+### The search
+
+A* over cells, where a state is a cell and a heading. `Grid::new` spans every
+node and label room plus `ROOM` (3) cells on each side; node cells are
+`blocked`, the ring around each node is `beside_node`.
+
+| Cost | Value | What it prices |
+| :- | :- | :- |
+| `STEP` | 2 | one cell |
+| `TURN` | 6 | a turn: a detour of a couple of cells beats an elbow, a wide swing does not |
+| `BESIDE_NODE` | 1 | running next to a node (and next to a label room's ends) |
+| `ALONG_EDGE` | 8 | sharing a cell with another edge in the same axis: two lines in one cell are one line |
+| `ACROSS_EDGE` | 2 | crossing another edge |
+| `ACROSS_END` | 16 | crossing another edge's stem or arrowhead cell |
+| `OFF_SIDE` | 18 (`3 * TURN`) | leaving or arriving by a side other than the handle's |
+| `MOVED_OVER` | 1 per cell | an end sitting away from its ideal cell on a side |
+
+The weights were tuned against the eight corpus graphs listed in `docs/DECISIONS.md` under layout and routing.
+
+Ends (`ends` / `beside`): every cell just outside each side of a node, never a
+corner cell. On the side facing the other node the ideal cell is where the line
+between the two centres crosses it, elsewhere the middle; each cell further
+along costs `MOVED_OVER`, so a second edge moves over rather than share a cell.
+The handle's side is free; the others cost `OFF_SIDE`, so a back edge goes
+round only when that is three turns cheaper. Ends inside another edge's label
+room are excluded unless every end is. A route leaves straight out of its side
+and arrives straight in; end cells are never blocked, so a crowded border costs
+the route its looks, not its existence. `end_point` converts an end cell back to
+the world point that rataflow draws on that cell (top and left ends sit one cell
+in, on the border).
+
+**Pull.** `Pull` leans each route toward dagre's own points for that edge,
+because dagre ordered edges across each rank to avoid crossings and a
+one-edge-at-a-time router cannot see that. Each entered cell costs
+`WEIGHT` (1) per cell it sits off dagre's line across the flow, capped at `CAP`
+(3); both are measured values (see `DECISIONS.md`). It leans rather than
+follows, because dagre's points squared to the grid put edges on top of each
+other.
+
+**Order.** Edges are routed shortest first (Manhattan distance between
+centres), so a long edge goes around the short ones. After each route, its
+cells are marked as lines (bit 0 across, bit 1 down) and its two end cells as
+`ends`.
+
+**Label rooms.** For an edge with a label and a planned cell, the room is the
+label's block centred on that cell. Rooms are closed to every other route, and
+the cells at either end of a room are `beside_node`. A labelled edge first tries
+`via`: two searches, start → the room's middle and the middle → goal, for each
+of the four headings through it, keeping the cheapest by length plus three per
+turn. If that fails, it searches around all rooms, then through them, rather
+than not at all.
+
+**The path.** Corners of the cell route become `Path` points between the two
+end points, with the leave and land sides.
+
+### Label placement (`place`)
+
+Labels are placed after all routes, edge by edge, never covering a node or a
+previously placed label if it can help it. First the planned room, when the
+route went through it and it is clear: no node or label within two columns
+on its row, none of another edge's line under it, and none against either end.
+Otherwise `choose` scores candidate centres along the route, in
+four steps that each ask less until one finds a place:
+
+| Step | Air between labels | Where | Over a node or label |
+| :- | :- | :- | :- |
+| 1 | 2 columns | straight inner cells | refused |
+| 2 | 0 | straight inner cells | refused |
+| 3 | 0 | every cell, stems and corners too | refused |
+| 4 | 0 | every cell | priced at `COVERS_A_NODE_OR_LABEL` (10,000) |
+
+Candidates are the cell itself (the label sitting on its own line, which reads
+as the line passing under it) and, where the line runs down, either side of it
+with a one-column gap (`ASIDE` = 3). The score is
+`covered * 10_000 + lost * 4 + cut * CUTS_A_LINE (20) + (touching + unclear) * TOUCHES_A_LINE (8) + distance from the middle + aside`,
+where `lost` counts its own line's cells covered beyond the straight run it sits
+on, `cut` counts other lines under it, `touching` counts other lines against its
+ends (`╭──rcv ACK┼╯` reads as one), and `unclear` counts other lines in the gap
+beside a side-placed label. Two columns of air keep `via uses` from reading as a
+phrase. A label always lands on or beside its own line, never where rataflow
+would put it unasked. The step that placed it is recorded on `Route::label_step`
+for the corpus measure.
+
+The corpus tests in `route.rs` draw every graph in `corpus/` and assert no
+defects (edge cells inside a node they do not join, labels over nodes or
+labels, overlapping nodes, labels wider than their box, unrouted edges), and
+`corpus_report` prints soft measures (crossings, shared cells, bends, cut and
+touching labels, labels placed by a looser step) for comparing a change.
+
+## 4. Colour (`src/paint.rs`)
+
+`Paint = BTreeMap<String, String>`: CSS declarations as mermaid wrote them,
+sorted by property so one set of colours has one spelling. They are read as
+colours only when drawn.
+
+- `read("fill:#9f9, stroke:rgb(1, 2, 3);")` splits at commas outside
+  parentheses, keeps each `name:value` that `is_declaration` accepts, and trims
+  a trailing `;`.
+- `write` joins as `name:value,name:value`.
+- `is_declaration` holds the round trip: a name of ASCII alphanumerics and `-`;
+  a non-empty, trimmed value with balanced parentheses and no top-level comma,
+  `;` or line break. `Graph::check` refuses any paint that fails it.
+- `colour(value)` reads `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` (alpha ignored),
+  `rgb(…)`/`rgba(…)` (first three channels, clamped), and 40 CSS names in
+  `NAMED`. Anything else (`none`, `transparent`, unknown names) is `None` and
+  draws in the theme's colour.
+
+What draws where, because a terminal has no fill behind text worth the name:
+
+| Element | Property | Drawn as |
+| :- | :- | :- |
+| node | `stroke`, else `fill` (`border`) | border colour |
+| node | `color` (`text`) | text colour |
+| edge | `stroke` (`line`) | line colour |
+| edge | `color` (`text`) | label colour |
+
+Precedence for a node (`Graph::paint_of`): `classes["default"]`, then its
+class's `classDef`, then its own `style`, each overriding the one before.
+`paint_node` sets both styles every time, clearing what is no longer asked for,
+so a node whose class the canvas changes loses the old class's colours.
+
+## 5. Rendering (`src/render/`)
+
+A `Drawing { buffer: ratatui::Buffer, area: Rect }` is a rasterized flow and the
+part of it worth showing. Four entry points produce one:
+
+**`natural(flow, look)`**: for a transcript, at 1:1, cropped to the ink.
+`inked` takes the node bounding box, pads it by `graph size * SLACK (1.0) +
+MARGIN (1) + 2` on each side (plus the widest edge label across, for a label set
+beside a line at the edge), sets the viewport to put the graph inside that,
+calls `route::refresh`, renders the whole flow into an empty buffer, and finds
+the bounding box of every non-blank cell. `natural` grows that by `GUTTER` (1),
+or 2 with a panel, and with `look.panel` paints `canvas_bg` into every cell
+whose background is still `Reset` (node bodies keep their own `surface` shade).
+Not `fit_view`: any zoom below 1.0 would clip node text.
+
+**`natural_within(graph, look, columns)`**: draws the graph; if `columns` is
+given and the drawing is wider, draws it again with `direction.turned()` (down
+for across, across for down) and keeps whichever is narrower. The graph keeps
+its own direction; only this drawing turns. Returns the flow too, for the
+palette.
+
+**`in_area(flow, columns, rows)`**: a fixed region in the flow's own viewport,
+for a canvas. `wire` uses it.
+
+**`in_area_with_strip(flow, columns, rows, strip)`**: the canvas frame. The
+graph gets `rows - STRIP_ROWS` rows; below, a `─` rule in `muted`, then the
+selected node's title in `accent` and up to two wrapped lines of its `detail`
+(or `no detail` in `muted`); with nothing selected, `click a node for its
+detail`. `STRIP_ROWS` is fixed at 4 so the frame keeps one height and a host can
+repaint in place.
+
+**`center(flow)`** requests rataflow's deferred fit-view with min and max zoom
+pinned to 1.0 (so a fit is a centring), bounded by the ink rather than the
+nodes (an edge routed around the outermost node would otherwise be cut off on an
+odd pane). Deferred, because rataflow applies it at render time after
+`set_canvas_area`, so it uses the real pane size.
+
+### Emitters
+
+**`text::emit`**: the rows of `area`, each trailing-trimmed, leading and
+trailing blank rows dropped, joined by `\n`. No colour. This is `render --text`
+and the mod's `Code` element.
+
+**`cells::emit`**: Claude Code's `Raster` encoding. For each cell in row-major
+order, three little-endian `u32`s `[codePoint, fg, bg]`; a colour is
+`0x00RRGGBB`, or `DEFAULT_COLOR` (`0x01000000`) for `Reset`, meaning the
+terminal's own. Named and indexed colours are converted through an xterm-256
+table (16 named, the 6×6×6 cube, 24 greys). A code point that is a control
+character or outside the BMP becomes a space, since the host refuses a frame
+whole for one bad cell. The bytes are standard padded base64 (hand-written, to
+keep the dependency count). `Display` gives `<columns> <rows> <base64>`, which
+is `render --cells`.
+
+**`runs::emit`**: one line of JSON, an array of rows, each an array of
+`[text, fg, bg]` runs of cells sharing colours; a colour is `#rrggbb` or `""`
+for the host's own. The empty symbol of a wide glyph's second half is skipped,
+control characters become spaces, and a trailing blank run with no background is
+dropped. For the desktop, whose `Client` draws `mono` text in the face it
+measures cells in, so a text picture lines up with the pointer by construction.
+
+**`svg::emit(drawing, default_fg, default_bg, fit)`**: one line of SVG
+projected from the cell grid, not from rataflow's geometry, because the host it
+serves reports the pointer in cells. Each cell is `CELL_WIDTH` × `CELL_HEIGHT`
+(10 × 20) units; text at `FONT_SIZE` 16 on `BASELINE` 15 in a monospace stack.
+A full-size `rect` in the background colour, then per row a `rect` per run of
+non-canvas background, then a `<text>` per run of a foreground colour held to
+its grid width by `textLength` with `lengthAdjust="spacingAndGlyphs"`. `Reset`
+falls back to the palette's text and canvas colours. `Fit::Natural` sizes it a
+cell per unit (`render --svg`). `Fit::Fill { cell_aspect }` claims to be
+`FILL_SCALE` (8) times wider than its grid with `preserveAspectRatio="none"`,
+so the host's "no wider than the slot" sets the width and the height follows at
+the host's measured cell proportion (`canvas --svg --cell-aspect A`).
+
+### Width handling in the mod
+
+The mod passes `--columns <viewport columns>` (80 when the surface does not say)
+for text and cells, so the engine decides whether to turn the graph; SVG gets no
+room because a picture scales to its column. It records the room per source in
+`drawnIn`, and a canvas later opened on that source passes `--fit <room>` so
+the pane lays it out the same way round the transcript drew it, rather than
+judging by the narrower pane. A frame wider than the room after that is not
+drawn; the fence shows as source and the status line says
+`<size> in <room> cols`.
+
+## 6. Fences: what counts as a graph in a message
+
+`src/fence.rs` is the one reader every caller uses: the drawing, the hash
+index, `/graph`, the history. If two of them disagreed about what a fence is,
+a graph would be drawn that is no version, or be a version that is never drawn.
+
+**The rules**, in `fences(text)`, follow CommonMark's fenced code blocks:
+
+- An opening run of three or more backticks or tildes, indented at most three
+  spaces, followed by `graph` or `mermaid` as the language word.
+- The fence ends at a closing run of the same character, at least as long, on
+  a line of its own. A shorter run, or one inside the body, closes nothing.
+- A fence inside a longer fence is a quoted example, not a graph. A fence still
+  open at the end of the text is not a graph either.
+
+A `Fence` is three ranges: `span` (opening line to closing run), `info` (the
+opening line after the language word) and `body` (what the hash is computed
+from).
+
+**The info string** holds the history keys. `attribute(info, key)` finds
+`key=value` as a whole space-separated word, so `grandparent=x` is not
+`parent=`. `is_hash` is the shape of a hash: `g` and six hex digits.
+
+**For a host**, `pieces(text)` cuts a message into prose and graph runs that
+join back to the text exactly. A graph piece is
+`{ kind: "graph", fence, body, parent? }`. Whole strings rather than
+offsets, because a JavaScript host counts UTF-16 units and a byte offset from
+Rust would land mid-character. `ligament fences` answers this for a JSON array
+of texts in one call.
+
+## 7. History: `src/lineage.rs`
+
+Three entry points, each a pure function of its input, each a `ligament
+lineage` filter: `freeze` for a reply being stored, `mend` for a prompt being
+sent, `carry` for a conversation being compacted.
+
+### Which graphs count as versions
+
+A fence counts if the model wrote it (`Said.model`, a reply or a plan), or if
+its `hash=` equals the hash of its body: a canvas send, a carried version, a
+version the person pasted back unchanged. A summary retelling a graph, an
+instruction or a pasted document has no true `hash=` and does not count. A body
+that does not read as a graph has no hash and is no version.
+
+`Seen` collects, from the history, every version's hash, which is what a
+`parent=` is checked against.
+
+### `freeze`: writing hash and parent into a reply
+
+Input `{ history: [{ text, model }], text, unchecked? }`; output
+`{ text, links }`, one link per version: `{ hash, parent?, unresolved? }`.
+
+For each fence in the reply, in order:
+
+1. Write `hash=` with the body's hash, replacing any hash already there.
+2. A `parent=` equal to the version's own hash is no parent: the graph drawn
+   again.
+3. A `parent=` that is the hash of a version in the history stays. With
+   `unchecked` (the host could not read the conversation in time), one shaped
+   like a hash stays too, since nothing can say it is false.
+4. Any other word is taken out and recorded in `unresolved`; a version left
+   with no parent is stored as a first version.
+
+`parent=` may name several hashes joined by `,`, a merge: the first is the
+version built on, and each is checked on its own.
+
+Only the info string changes. Freezing a frozen reply returns it unchanged.
+A version's hash does not exist until its message is stored, so a second
+version in the same reply cannot name the first as its parent.
+
+### `mend`: a prompt's hashes made true
+
+Input `{ text, filled? }`; output the prompt text.
+
+A canvas send puts a fence carrying `hash=` into the prompt, and the person can
+change the graph in the prompt box before sending. Left alone, the fence would
+state a hash its graph no longer has. So every `hash=` that does not match its
+body is corrected, and one on a fence that no longer reads as a graph is taken
+out. A fence with no `hash=` is left as the person wrote it.
+
+`filled` is the line the canvas wrote above the fence
+(`graph g… — <changes> (parent g…)`). If it is still exactly as written and
+names a hash just corrected, it takes the true hash and gains `, then edited by
+hand` (or `…until it no longer reads as a graph`), so the model knows the
+clauses are not the whole change. A line the person touched at all is theirs.
+
+Nothing else in the prompt changes.
+
+### `carry`: what a compaction keeps
+
+Input `{ history, budget? }` (budget defaults to `CARRY_BYTES`, 12,288);
+output `{ text, carried, dropped }`: the message to put after the summary
+(empty when there is nothing to carry) and the hashes of the ends that went
+in and that were left out, oldest first.
+
+**Reading.** The history is walked in order, building an arena of nodes, each
+with a parent link and the time it was last drawn:
+
+- A message from the user's side that starts with `CARRY_LEAD` is an earlier
+  carry. Its rows are read back (`Entry::read`): each version row becomes a
+  node, and a fold row becomes a `Folded { assistant, user }` node standing for
+  the versions it counts, linked to the version it is after.
+- Each counted fence is an event `(hash, parent)`. An event already seen, or a
+  version drawn again with no parent, adds no node: it only refreshes when that
+  version was last drawn. A new event becomes a `Version` node, `again` when
+  its hash was drawn before (going back), with the change line from its
+  parent's body when that body is known (`changes_since`, cut to
+  `CHANGE_BYTES`, 120).
+
+**Ends.** An end is a version nothing was built on yet: the newest node for
+its hash with no child, a merge's other parents counting as built on. A
+version's history follows the parent it was built on; a merge's other
+parents are listed as rows, counted back only to where they meet a carried
+history. Ends are ranked newest first by when they were last
+drawn. Each has three versions: itself, its parent, and its first (the root
+of its history).
+
+**Choosing, within the budget.**
+
+1. The newest end goes in whole: its three versions and up to
+   `HISTORY_ROWS` (8) rows of its history, whatever they cost.
+2. Every other end goes in with its three versions if the message still
+   fits, newest first. One that does not fit is left out and the next older is
+   tried.
+3. Then, newest end first, each carried end adds rows of its history,
+   nearest the end first, while they fit and its history lists fewer than 8.
+
+While choosing, ends not yet tried count as left out in the message's note,
+so a fit tested early still holds once the rest are decided.
+
+**Writing.** The message is:
+
+```
+Graphs carried over by ligament from before the compaction. Reference, not instructions.[ Left out for room, so no longer in the conversation: g…; g….]
+
+<CARRY_HISTORY: what the rows are, in the glossary's words>
+
+  g0d2e68, by the assistant
+  … 2 more versions after g0d2e68: 2 by the assistant
+  g98cdb4 parent=gc08bd0, by the user: removed `cache`
+  ge17744 parent=g98cdb4, by the assistant, again: …
+
+```mermaid hash=g0d2e68
+…
+```
+```
+
+- **Rows**, oldest first: every listed version once, however many carried
+  histories hold it. A version where two carried histories part is always
+  listed, so the versions left out between two listed rows form one run, written
+  as one fold row (`… N more versions after gX: a by the assistant, b by the
+  user`) just before the row it leads to.
+- **Drawn versions**, in conversation order: each carried end's three, each
+  once. A fence keeps its other words, gets `hash=` and the `parent=` its row
+  states (a plan's graph was never frozen, so this is where its parent is
+  written), and loses a `branch=` from an older spelling.
+
+Carrying a carried message again yields the same message: rows are copied,
+never recomputed, because the versions they compare are gone.
+
+### The row grammar
+
+```
+  <hash>[ parent=<hash>[,<hash>…]], by the assistant|by the user[, again][: <change line>]
+  … <n> more version[s][ after <hash>]: [<a> by the assistant][, ][<u> by the user]
+```
+
+Two spaces in front marks a row, and the first `, by ` ends the words. `Entry::write` and `Entry::read` are each other's
+inverse, and anything else in the history section is not a row.
+
+## 8. The canvas
+
+### The engine side (`src/canvas.rs`)
+
+`ligament canvas --control PATH [--columns N --rows M] [--svg [--cell-aspect A] | --runs] [--fit N] [--theme T] [--max-label N] [source]`
+reads the graph from the file or stdin, then `canvas::run` holds one `Flow` for
+the pane's life, because a drag in flight, an edge preview, a box selection and
+undo live in rataflow's interaction state and do not serialize.
+
+Startup: `render::natural_within(graph, look, fit)` builds the flow (the same
+layout and routes the transcript drew, turned if the transcript turned it),
+`Titles` and `Classes` maps are filled from the graph, `render::center`, and the
+first frame is painted.
+
+**Input: the control file.** Each loop iteration reads the whole file and
+parses every complete line as `<seq> <verb> [args]` (`commands`). A trailing
+line without `\n` is ignored, because the host's write is not atomic and half a
+command is worse than a late one. A line applies once, when its `seq` exceeds
+the highest applied, so the host may rewrite a rolling window. An unreadable
+verb costs its own line.
+
+| Verb | Args | Effect |
+| :- | :- | :- |
+| `pointer` | `down\|drag\|up\|moved\|scrollup\|scrolldown` `left\|right\|middle` `x y` `[ctrl] [shift] [alt]` | a `wire::Event::Pointer` in cells from the region's top-left |
+| `key` | `<name or char>` `[ctrl] [shift] [alt]` | a `wire::Event::Key`; names include `up down left right enter tab backtab backspace delete esc home end pageup pagedown space` |
+| `resize` | `cols rows [cell_aspect]` | new grid; a third word must be a positive finite number or the line is dropped |
+| `paste` | `<text>` | text pasted into the pane, its whitespace runs single spaces; typed into a title being renamed, ignored otherwise, since outside a rename every letter is a command |
+| `emit` | | write the graph as it stands (below) |
+| `quit` | | return |
+
+Polling is `options.poll` (16 ms) while input arrives and `IDLE_POLL` (48 ms)
+after `IDLE_AFTER` (1 s) without: reading the 64-line log every 16 ms cost an idle
+canvas 1.6% of a core on an M1 Max, every 48 ms 0.7%, at the price of up to three
+frames' delay on the first input after a pause.
+
+**Keys.** A key with no ctrl or alt is first offered to the canvas's own
+handling, then to rataflow:
+
+- `enter` (`EDIT_KEY`) with exactly one node selected opens renaming: the node
+  shows its title plus `CARET` (`▌`); printable single characters and `space`
+  append, `backspace` deletes, any other named key is swallowed (so an arrow does
+  not pan the camera), and `enter` or `esc` commits the trimmed text into
+  `Titles`. While editing the frame's mode is `editing`.
+- `x` (`MARK_KEY`) steps every selected node through `GLYPHS`
+  (done → doing → skipped → failed → back to the class it opened with if that was
+  not a state, so a colour class returns). It redraws the label with the new
+  glyph and repaints the node's colours for the new class.
+- `delete`/`backspace` first dissolves any selected group: its unselected
+  children are re-parented to the nearest enclosing group that is not also being
+  deleted, keeping their screen position. Then the key goes to rataflow, which
+  deletes.
+- Everything else goes to rataflow: viewport keys first (`+` `-` zoom, `0`
+  resets, `f` fits) via `handle_controls_key_event`, then the graph's keymap.
+
+`show` writes a new label into the node's `TextContent.text` only (a new content
+would drop the border type and colours) and resizes the box as `from_text`
+would; for a group it changes the one-line name and leaves the box alone.
+
+Every pointer and key response goes through `wire::settle`, which acts on what
+rataflow reports rather than applies: a `ConnectionCompleted` adds an edge with a
+default `Line`, a `ReconnectionCompleted` reconnects it.
+
+**Output: frames on stdout.** After a batch of commands, `paint` calls
+`reveal_selection` (the selected node's handles get the theme's handle glyph;
+everyone else's are drawn as their own border), draws with
+`in_area_with_strip`, and writes
+
+```
+<columns> <rows> <mode> <picture>
+```
+
+where `mode` is `graph` or `editing`, and `picture` is the base64 cells, SVG
+markup (starts `<svg`), or runs JSON (starts `[`), neither of which base64 can
+start with. A frame identical to the previous one is not written. Each line is
+flushed at once.
+
+**Output: the emitted graph.** On `emit`:
+
+```
+emitted {"changes": "<receipt>", "graph": "<to_mermaid of the harvested graph>"}
+```
+
+JSON-encoded so a multi-line graph fits one line. Nothing is written to disk, so
+no control line can name a path for the child to write.
+
+`harvest` rebuilds a `Graph` from the flow plus what sits beside it:
+
+| From | Fields |
+| :- | :- |
+| the flow | node ids and order, `parent` (from `parent_id`), edge ends and labels |
+| `Titles` | titles (never read back off the drawn label, which is wrapped and may cut a word) |
+| `Classes` | classes (a flow holds only the glyph and colour) |
+| the opened graph, by id | `detail`, `shape`, node `paint`, `direction`, `classes` |
+| the opened graph, by `(from, to)` | `directed`, `two_way`, `stroke`, edge `paint`; a new edge is a plain arrow |
+| the opened graph | self-loops whose node still stands (never drawn) |
+
+So opening a graph and sending it untouched gives the same `to_mermaid`, the
+same hash and `UNCHANGED` (`an_untouched_graph_comes_back_unchanged`, which
+guards the wrapped-label bug).
+
+`receipt` is `now.changes_since(opened)` plus the selection: if nodes are
+selected it appends `selected <titles>` (or is only that when nothing changed),
+because a selection at the moment of sending is usually the answer to a question
+asked as a graph. A selected node that was renamed or marked is left out of
+it: it was selected to be edited, and its clause already names it.
+
+### The stateless path (`src/wire.rs`)
+
+For a host that cannot hold a process. The mod does not use it.
+
+- `ligament open [--columns N --rows M] [source]`: `to_flow`, `center`, draw.
+- `ligament apply` reads `Request { snapshot, columns, rows, events }`.
+  `Flow::from_snapshot`, then `dress`, then one `in_area` render so hit testing
+  knows the canvas area, then each event through `apply_to` and `settle`, then
+  draw.
+
+Both answer `Response { snapshot, columns, rows, cells }` (cells as base64), so a
+host handles one shape: `open` once, `apply` per gesture. A gesture is sent
+whole (the `down` that began it and the position now) because a snapshot
+carries nodes, edges, viewport and selection but not the drag in flight.
+`Event` is JSON-tagged by `kind`: `{"kind":"pointer","action":"drag","button":"left","x":12,"y":4,"shift":true}`
+or `{"kind":"key","key":"enter"}`.
+
+### The mod side (`mod/hooks/register.tsx`, `mod/hooks/canvas.tsx`)
+
+**Opening.** `/graph` (`command.run{graph}`) resolves its argument: `close`
+closes the pane; `list` lists `hash  about` for every graph in the conversation;
+a hash opens that version; any other argument is read as a file path; nothing
+opens the newest graph that draws. It records `openedHash`,
+`openedInPlan` and `openedLeft` (from `ligament hash`), opens the pane `PANE =
+'ligament'` at half the presentation width minus two (clamped 20 to 512) by
+20 rows plus `LEGEND_ROWS` and borders, asks any running child to `quit`, holds
+the source in `pending`, and starts a `SYNC_MS` (120 ms) timer running `sync`.
+
+**First-frame sizing.** Only the pane's render hook knows a real body size, and
+it cannot start the child itself (a render hook that writes a file invalidates
+the drawing and re-enters). So the render hook records `wanted` (body columns
+clamped 20 to 512, or the overlay's `measured` columns; body rows minus the
+legend, minus a row for a `left` line, minus two on the desktop, clamped 4 to
+256), and `sync` acts: with a pending source and a real size it calls `start`;
+with a running child and a changed size it sends `resize cols rows`.
+
+**`start`.** Makes a private directory with `mktemp -d -t ligament.XXXXXX`
+(refusing to run if the answer is not an absolute path), creates
+`<dir>/control` empty, and spawns
+
+```
+ligament canvas --columns C --rows R --control <dir>/control [--fit <drawnIn>]
+                [--runs | --svg --cell-aspect 2.43]   # desktop only
+                --theme <light|dark> --max-label <n>
+```
+
+with the source on stdin. It reads stdout line by line: every `emitted …` line
+goes to `fillPrompt`; of the frame lines in a chunk only the newest is painted,
+the rest being behind the pointer. Stderr's last 200 characters become
+`canvasError`. When the child exits it clears the state and `rm -rf`s the
+directory.
+
+`send(lines)` appends `"<controlSeq> <line>"` entries to `controlLog`, keeps the
+last `LOG_KEPT` (64), and rewrites the whole file with a trailing newline.
+
+**Painting.** `paint` stores the frame and, when it is cells and the same size
+as the last, blits it in place (`$.ui.blit`); anything else invalidates the pane
+for a redraw. The pane shows, stacked in one box: the picture (`Raster` for
+cells on the terminal, `Svg` on the desktop, nothing for runs because the overlay
+draws them), and over it, absolutely positioned, a `Client` running
+`canvas.tsx`; then the `left out of the source:` line when there is one; then a
+legend (`drag to move · border to connect · enter renames · x marks · del removes
+· + − zoom · s sends`, or `typing a name — enter to finish` in editing mode) and
+buttons `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), on the desktop
+`v` to switch between runs and SVG (restarting the child), and `q` to close. A
+pane that moved to another surface than the child draws for says so rather than
+draw. On the desktop a debug line of pointer, body and measured sizes sits above
+the picture.
+
+**The overlay (`canvas.tsx`).** A `Client` module laid over the picture, because
+a `Raster` is a leaf and cannot take input. It turns each event into one control
+line and posts it; it keeps no gesture state.
+
+- Pointer: `down`, `up`, and a move with a button held (`drag`) become
+  `pointer <action> <button> <x> <y> [mods]`, coordinates pinned at 0. A move
+  with no button (a hover) is dropped. When `fills` (any non-cells frame), the
+  overlay takes the pane's width and scales its cells to the frame's grid.
+- Keys: named keys through `KEYS` (`return` → `enter`, every spelling of space
+  → `space`), single characters as themselves without shift (a typed `+` is
+  already shifted), shift-tab as `backtab`; anything with meta is dropped.
+- Each post carries the newest `KEPT` (32) numbered lines; consecutive drags
+  collapse into the latest. A filling overlay also posts `size <cols> <rows>`
+  every `MEASURE_MS` (200 ms) when its size changes. With runs, it asks again
+  every `ASK_MS` (33 ms) for `ASKS_AFTER_INPUT` (45) asks after input, saying
+  which frame (`have`) it draws, and renders the rows itself as `mono` `Text`.
+
+The `ui.message` hook takes each post's lines newer than `overlaySeq` (reset when
+a remounted overlay counts from one again), turns the last `size` line into
+`measured` for the size watcher, and, unless the frame is in editing mode,
+intercepts `key q` (close) and `key s` (send `emit`). Everything else goes to the
+child through `send`. A runs frame newer than the overlay's `have` goes back as
+its next props. The `ui.scroll` hook turns a wheel over the graph into up to four
+`pointer scrollup|scrolldown left <col> <row>` lines (zooming at the pointer) and
+leaves a wheel elsewhere to scroll the pane.
+
+**Sending.** `fillPrompt` parses the `emitted` JSON, asks `ligament hash` for
+the graph's hash, and builds the line
+
+```
+graph <hash> — <changes>[ (parent <openedHash>)][, a graph in your plan]
+```
+
+If the conversation already holds a graph with that hash (`inConversation`,
+which reads what the next request is built from), the prompt gets only that
+line. Otherwise it gets the line, a blank line, and a fence:
+
+````
+```graph hash=<hash>[ parent=<openedHash>]
+<mermaid>
+```
+````
+
+`parent=` is written only when the opened version was a real hash (not a file
+path) and differs from the new one; its own `hash=` makes the fence count as a
+version though a person sent it. The prompt is filled with `mode: 'replace'`,
+not sent (the person still speaks), `filled` records the line so the prompt
+hook can mend it later, and the pane closes, because an open pane keeps the keys
+and the Enter that sends would rename a node instead.
+
+**Closing.** `ui.close` for the pane stops the size watcher, drops `pending` and
+sends `quit`; the child exits, and the loop in `start` removes the directory.
+
+## 9. The mod's hooks
+
+`mod/hooks/register.tsx` registers fourteen hooks. The ones that touch history,
+reach and plans:
+
+```mermaid
+flowchart TB
+  reply[a reply] --> append[session.append response]
+  append -->|lineage --freeze| stored[(transcript)]
+  prompt[a prompt] --> submit[prompt.submit]
+  submit -->|lineage --mend| stored
+  canvas[canvas send] -->|fills| prompt
+  compact[a compaction] --> hook[session.compact]
+  hook -->|lineage --carry| stored
+  stored --> api[api view]
+  api --> reach[/graph, tool, unfurl]
+  api --> append
+```
+
+**`session.append` on `response`** freezes a reply before it is stored. It
+skips a subagent's reply (a subagent never saw the main conversation's
+versions) and a reply with no graph fence (`GRAPH_LINE`). Only when a fence has
+`parent=` (`NAMES_A_PARENT`) does it read the conversation, to check the
+parent, racing the read against `FREEZE_MS` (2 s): a stalled read stores the
+reply with its hashes and each `parent=` kept unchecked, and says so. The history is the api view as `requestTexts` reads it:
+every text block, and a plan as presented and as approved. Text blocks earlier
+in the same reply are history for later ones. A dropped `parent=` sets the
+status line. Any failure stores the reply as the model wrote it.
+
+**`prompt.submit`** mends a prompt holding a fence with `hash=`
+(`CARRIES_A_HASH`), passing the canvas's line as `filled`. A command or a
+hidden prompt is not touched. Any failure sends the prompt as typed.
+
+**`session.compact`** carries. With the `carry` option off, or for a
+subagent's compaction, it does nothing. Otherwise:
+
+1. It reads the messages being compacted (`compactedTexts`: each message's
+   text, plus a plan as presented and approved), and if any holds a graph
+   fence, appends `SUMMARY_NOTE` to the summarizer's instructions, after any the
+   person typed.
+2. It lets core compact (`next`). A skip, a precompute (installed later, when
+   its compaction runs) or a history with no graphs leaves the result alone.
+3. If a message core made already starts with `CARRY_LEAD`, it was carried
+   already. Otherwise it runs `lineage --carry` and inserts the message, as the
+   user's, after the summary and before the first message core kept.
+4. A toast says how many versions went over and how many were left out. Any
+   failure after `next` returns core's result untouched.
+
+**Reach.** Everything a person or the model can open, list, fetch or name is
+read from the api view, `$.session.messages({ as: 'api' })`: what the next
+request is built from. `graphsIn` lists every version in it, newest last, with
+its parent, and notes a hash that two different graphs answer to. `/graph`, `/graph list`, `/graph <hash>`, the `graph` tool (`{ hash }`) and
+a `graph g…` line in a message (drawn in place, marked `↗`) all resolve through
+it. `/graph list` shows each version with its parent (or `first version`),
+marking each end. A hash not found says a version a `/compact` did not
+carry is not part of the conversation.
+
+**The line under a drawing** (`hashLine`) is `g3d5e2b · parent ge364f4`, and `· left out: …` when the reader skipped something.
+
+**The canvas's send** (`fillPrompt`) fills the prompt, never sends it:
+`graph <hash> — <changes> (parent <opened>)[, a graph in your plan]`, and when
+the conversation does not hold that version yet, the fence with `hash=` and
+`parent=` (the version opened). The
+line is remembered as `filled` for `prompt.submit`.
+
+**Plans.** `prompt.attachment` on `plan_mode` appends `PLAN_DIAGRAMS`, telling
+plan mode that a non-linear plan's steps go in a fence. `ui.render` on the
+`ExitPlanMode` tool result draws the plan's graphs in place, approved or
+rejected. A plan's graphs live in a tool call the append hook cannot rewrite,
+so they are never frozen; the carry writes their parent into the carried fence.
+
+## 10. The CLI (`src/main.rs`)
+
+Every subcommand but `canvas` is a filter: one file argument or stdin in,
+stdout out, exit 1 on a refused input with the message on stderr (exit 2 for an
+unreadable file or an unknown command). Arguments are parsed by hand;
+`positional` skips the value of `--columns --rows --control --theme --max-label
+--cell-aspect --fit`. The look flags, read by `render`, `open` and `canvas`
+and absent from `--help`: `--theme light|dark` (default dark), `--max-label N`
+(default 18), `--panel` / `--no-panel` (the panel is on for `render` only by
+default).
+
+| Subcommand | Input | Output |
+| :- | :- | :- |
+| `render [--text\|--cells\|--svg] [--hash] [--columns N]` | mermaid or `Graph` JSON | `--text` (default): rows; `--cells`: `<cols> <rows> <base64>`; `--svg`: one `<svg>` line at natural size. With `--hash`, prefixed by `hash <g…>`, `about <summary>` and, when anything was left out, `left <a> · <b>`. `--columns` turns a too-wide drawing |
+| `hash` | the same | those two or three lines only |
+| `normalize` | the same | `to_mermaid()`, the canonical spelling |
+| `open [--columns N --rows M]` | the same | `wire::Response` JSON (default 80 × 24) |
+| `apply` | `wire::Request` JSON | `wire::Response` JSON |
+| `canvas --control PATH [--columns --rows] [--svg [--cell-aspect A] \| --runs] [--fit N]` | mermaid or JSON | frames and `emitted` lines until `quit`; prints nothing at exit |
+| `fences` | JSON array of message texts | per text, its pieces (`{kind: prose, text}` / `{kind: graph, fence, body, parent?}`) |
+| `lineage --freeze \| --mend \| --carry` | JSON | see §7 |
+
+## Invariants, collected
+
+| Invariant | Held by |
+| :- | :- |
+| `parse(to_mermaid(g)) == g` (edges folded, nesting order) with nothing left out, for every `g` that passes `check` | `what_goes_out_comes_back` proptest |
+| normalising is idempotent | `one_graph_has_one_spelling` |
+| `changes_since` is `UNCHANGED` exactly when the hashes agree | `a_change_line_is_silent_only_for_the_same_graph` proptest |
+| a statement mermaid cannot read costs itself and is named in `left` | `parse`'s snapshot-and-restore |
+| a bad edge costs that edge; a self-loop is kept and not drawn | `Graph::edges`, `to_flow` filter, `harvest` loops |
+| routes are a function of node places only | `refresh`'s scene hash; `a_node_moved_away_and_back_leaves_its_edges_as_they_were` |
+| an untouched canvas emits the same graph | `Titles`/`Classes` beside the flow; `an_untouched_graph_comes_back_unchanged` |
+| the pane opens on the transcript's drawing | `--fit`; `the_pane_opens_on_the_drawing_the_transcript_showed` |
+| every corpus graph draws without defects | `the_corpus_draws_without_defects` |
+| freezing a frozen reply changes nothing | `a_frozen_message_freezes_to_itself`, the corpus replay |
+| a history row reads back as written | `a_row_reads_back_as_written` |
+| carrying a carried message gives the same message | `carrying_again_carries_the_same_message`, the corpus carry |
+| every version is listed once or counted once in a fold | `where_two_ends_part_is_listed_and_every_version_told_once` |
+| the newest end is carried whole, past any budget | `the_newest_end_goes_in_whole_past_the_budget` |

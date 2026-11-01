@@ -1,0 +1,32 @@
+{
+  "name": "ligament",
+  "version": "0.1.0",
+  "description": "Draws fenced node-link graphs in the transcript instead of leaving them as source",
+  "userConfig": {
+    "binary": {
+      "type": "string",
+      "title": "ligament binary",
+      "description": "Path to the ligament binary, or its name if it is on PATH",
+      "default": "ligament"
+    },
+    "theme": {
+      "type": "string",
+      "title": "theme",
+      "description": "auto follows Claude Code's own theme; light or dark overrides it",
+      "default": "auto"
+    },
+    "maxLabel": {
+      "type": "number",
+      "title": "label width",
+      "description": "Characters a node's label may take before it wraps onto another line",
+      "default": 18
+    },
+    "carry": {
+      "type": "boolean",
+      "title": "carry graphs over a compaction",
+      "description": "After a compaction, add a message holding each graph's last versions and history, so they can still be opened and continued",
+      "default": true
+    }
+  },
+  "types": "./types/index.d.ts"
+}

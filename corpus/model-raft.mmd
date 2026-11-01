@@ -1,0 +1,10 @@
+flowchart LR
+  start((start)) --> F[follower]
+  F -->|election timeout| C{candidate}
+  C -->|election timeout| C
+  C -->|wins majority| L[leader]
+  C -->|sees current leader or higher term| F
+  L -->|sees higher term| F
+  %% F: passive; answers RPCs from leaders and candidates, resets its timer on each valid heartbeat
+  %% C: votes for itself, increments term, sends RequestVote to all peers
+  %% L: sends AppendEntries heartbeats, replicates the log, decides commits

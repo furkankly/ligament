@@ -1,0 +1,18 @@
+flowchart TB
+  client((client)) --> mw[middleware chain]
+  mw --> router[router]
+  router --> ctrl[controller]
+  ctrl --> svc[service layer]
+  svc --> repo[repository / query]
+  repo --> db[(Postgres)]
+  db -.->|rows| svc
+  svc -.->|result| ctrl
+  ctrl ==>|res.json| client
+  mw & ctrl & svc -->|next err| err{{error handler}}
+  err ==>|4xx / 5xx| client
+  %% mw: app.use() — helmet, cors, body parser, logging, auth/JWT check. Each calls next() or ends the response
+  %% router: express.Router() matches method + path, runs route-specific middleware like validation, then the handler
+  %% ctrl: reads req.params, query and body, calls the service, and turns the result into an HTTP status and JSON. It contains no business logic
+  %% svc: business rules, transactions, combining multiple queries. It knows nothing about HTTP
+  %% repo: parameterized SQL through a pg Pool, or an ORM like Prisma or Knex. Gets a connection from the pool, runs the query and returns it
+  %% err: the 4-argument (err, req, res, next) middleware registered last. It maps the error to a status code and logs it

@@ -1,0 +1,16 @@
+flowchart LR
+  browser[browser]
+  backend[your backend]
+  idp[identity provider]
+  store[(session store)]
+  browser -->|1 GET /login| backend
+  backend --- store
+  backend -->|2 302 to /authorize| browser
+  browser ==>|3 user logs in| idp
+  idp ==>|4 302 with code| browser
+  browser -->|5 GET /callback| backend
+  backend ==>|6 code + verifier| idp
+  idp ==>|7 tokens| backend
+  backend -->|8 session cookie| browser
+  %% store: holds state, nonce and code_verifier between steps 1 and 5
+  %% backend: the confidential client; tokens never reach the browser

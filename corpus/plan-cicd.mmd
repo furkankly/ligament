@@ -1,0 +1,16 @@
+flowchart TB
+    trigger[Push / PR] --> lint[Lint]
+    trigger --> unit[Unit tests]
+    trigger --> integ[Integration tests]
+    trigger --> build[Docker build]
+    lint --> gate{All green and on main?}
+    unit --> gate
+    integ --> gate
+    build --> gate
+    gate -->|PR: stop here| done[PR checks reported]
+    gate -->|main| push[Push image + scan]
+    push --> staging[Deploy to staging]
+    staging --> smoke[Smoke tests on staging]
+    smoke --> approval[Manual approval]
+    approval --> prod[Deploy to production]
+    prod --> verify[Prod health check / auto-rollback]

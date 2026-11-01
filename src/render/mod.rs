@@ -1,0 +1,368 @@
+//! Geometry to pixels, in the two shapes a host can take.
+//!
+//! rataflow separates path computation (world-space `f64` geometry) from path
+//! rendering (cells in a buffer), and this module sits on the second layer: it
+//! rasterizes a laid-out [`Flow`] into a [`Buffer`] and hands the result to an
+//! emitter: text rows, packed cells, or SVG drawn on the cell grid. [`svg`]
+//! projects cells rather than geometry because the desktop host reports the
+//! pointer in cells; an SVG drawn from `Path::points` and node rects would be
+//! a sibling of this module, and would need the pointer in pixels first.
+
+pub mod cells;
+pub mod runs;
+pub mod svg;
+pub mod text;
+
+use crate::graph::Flow;
+use crate::graph::Look;
+use rataflow::{FitViewOptions, Viewport};
+use ratatui::{buffer::Buffer, layout::Rect, style::Color, style::Style, widgets::Widget};
+
+/// Cells of slack between the ink and the edge of the drawing.
+const MARGIN: f64 = 1.0;
+
+/// Room to draw into before cropping, as a multiple of the node bounds.
+///
+/// Edges route outside the box the nodes occupy — a back edge swings wide
+/// around the ranks it skips — so node bounds are a lower bound on the drawing,
+/// not the drawing. Rather than ask the edge layer where it went, give it far
+/// more room than it can need and crop to whatever it inked.
+const SLACK: f64 = 1.0;
+
+/// Painted canvas kept around the ink, so a drawing reads as a panel rather
+/// than as glyphs floating on whatever is behind it.
+const GUTTER: u16 = 1;
+
+/// Rows a detail strip takes under the graph.
+///
+/// A rule, a title, and two lines of detail. Fixed rather than sized to its
+/// content so the frame keeps one height: a host repaints a same-sized frame in
+/// place and redraws only when it changes shape, and a strip that grew and
+/// shrank with the selection would force a redraw on every click.
+pub const STRIP_ROWS: u16 = 4;
+
+/// What a strip says: the selected node, and the long form behind its label.
+pub struct Strip<'a> {
+    pub title: &'a str,
+    pub detail: Option<&'a str>,
+}
+
+/// A rasterized graph: the buffer, and the part of it worth showing.
+pub struct Drawing {
+    pub buffer: Buffer,
+    pub area: Rect,
+}
+
+/// Draws the graph at 1:1 to fit `columns` if it can: as written, and, when
+/// that is wider, the other way round, keeping the narrower. Returns the
+/// flow it drew, which the emitters need for the palette.
+///
+/// Turned because a model writes `LR` for loops and pipelines whose ranks and
+/// back edges then run across: on 29 graphs a model drew unasked, nine were
+/// over 120 columns, all `LR`, and each was far narrower `TB` (207 to 83, 164
+/// to 71, 157 to 51 columns). The graph keeps the direction it was written
+/// in; only this drawing of it is turned, and only when it would not fit.
+pub fn natural_within(
+    graph: &crate::Graph,
+    look: &Look,
+    columns: Option<u16>,
+) -> Result<(Flow, Drawing), crate::Error> {
+    let draw = |graph: &crate::Graph| -> Result<Option<(Flow, Drawing)>, crate::Error> {
+        let mut flow = graph.to_flow(look)?;
+        Ok(natural(&mut flow, look).map(|drawing| (flow, drawing)))
+    };
+    let drawn = draw(graph)?.ok_or_else(|| crate::Error::Parse("the graph drew nothing".into()))?;
+    if columns.is_none_or(|c| drawn.1.area.width <= c) {
+        return Ok(drawn);
+    }
+    let turned = crate::Graph {
+        direction: graph.direction.turned(),
+        ..graph.clone()
+    };
+    Ok(match draw(&turned)? {
+        Some(other) if other.1.area.width < drawn.1.area.width => other,
+        _ => drawn,
+    })
+}
+
+/// Draws at 1:1 and crops to the ink, for a graph with no fixed room to fill.
+///
+/// Deliberately not `fit_view`: fitting scales to the canvas, and any zoom below
+/// 1.0 shrinks node bodies until their own text is clipped. A drawing bound for
+/// a transcript has no canvas to fit — it comes out at its natural size, and the
+/// caller decides whether that is too wide for the room it has.
+pub fn natural(flow: &mut Flow, look: &Look) -> Option<Drawing> {
+    let (mut buffer, whole, ink) = inked(flow)?;
+    // A panel wants a cell of air around the ink; without one the fill ends
+    // flush against the node borders and reads as a clipped box.
+    let gutter = if look.panel { GUTTER + 1 } else { GUTTER };
+    let area = grow(ink, whole, gutter);
+    if look.panel {
+        // Only where nothing has decided already. A node body is painted
+        // `surface`, a shade off the canvas, and filling over it would flatten
+        // the one depth cue the drawing has. So this fills the gaps the
+        // terminal would otherwise show through — the gutter, the space
+        // between boxes, the cells the edges run across.
+        let canvas = flow.theme.palette().canvas_bg;
+        for y in area.y..area.y + area.height {
+            for x in area.x..area.x + area.width {
+                if let Some(cell) = buffer.cell_mut((x, y))
+                    && cell.bg == Color::Reset
+                {
+                    cell.set_bg(canvas);
+                }
+            }
+        }
+    }
+    Some(Drawing { buffer, area })
+}
+
+/// Draws at 1:1 into room enough for anything the edges do, and finds the ink:
+/// the buffer, the room, and the cells inked, or `None` when nothing drew.
+fn inked(flow: &mut Flow) -> Option<(Buffer, Rect, Rect)> {
+    let (min_x, min_y, max_x, max_y) = bounds(flow)?;
+    let (graph_w, graph_h) = (max_x - min_x, max_y - min_y);
+    // Room for the slack, the margin, and a frame's gutter if one is coming,
+    // and across, for a label set beside a line at the graph's edge.
+    let label = flow
+        .edges()
+        .iter()
+        .filter_map(|e| e.label.as_deref())
+        .flat_map(str::lines)
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0) as f64;
+    let (pad_x, pad_y) = (
+        graph_w * SLACK + MARGIN + 2.0 + label,
+        graph_h * SLACK + MARGIN + 2.0,
+    );
+    let width = (graph_w + pad_x * 2.0).ceil() as u16;
+    let height = (graph_h + pad_y * 2.0).ceil() as u16;
+
+    flow.viewport = Viewport::new(pad_x - min_x, pad_y - min_y, 1.0);
+    crate::route::refresh(flow);
+    let whole = Rect::new(0, 0, width.max(1), height.max(1));
+    let mut buffer = Buffer::empty(whole);
+    (&mut *flow).render(whole, &mut buffer);
+
+    let ink = ink_bounds(&buffer, whole)?;
+    Some((buffer, whole, ink))
+}
+
+/// Draws into a fixed region with a strip beneath describing the selection.
+///
+/// The strip is where `detail` becomes visible. A node's label has to stay
+/// short — a box is eighteen characters wide — so everything that does not fit
+/// in one lives in `detail`, and this is the one place a person reads it.
+pub fn in_area_with_strip(
+    flow: &mut Flow,
+    columns: u16,
+    rows: u16,
+    strip: Option<Strip<'_>>,
+) -> Drawing {
+    let columns = columns.max(1);
+    let rows = rows.max(1);
+    let area = Rect::new(0, 0, columns, rows);
+    let graph_rows = rows.saturating_sub(STRIP_ROWS).max(1);
+    let palette = flow.theme.palette();
+
+    let mut buffer = Buffer::empty(area);
+    crate::route::refresh(flow);
+    (&mut *flow).render(Rect::new(0, 0, columns, graph_rows), &mut buffer);
+
+    if rows > graph_rows {
+        let muted = Style::default().fg(palette.muted);
+        buffer.set_string(0, graph_rows, "─".repeat(columns as usize), muted);
+        match strip {
+            Some(Strip { title, detail }) => {
+                buffer.set_stringn(
+                    0,
+                    graph_rows + 1,
+                    title,
+                    columns as usize,
+                    Style::default().fg(palette.accent),
+                );
+                let body = detail.unwrap_or("no detail");
+                let text = Style::default().fg(if detail.is_some() {
+                    palette.text
+                } else {
+                    palette.muted
+                });
+                for (i, line) in crate::graph::wrap(body, columns.max(1) as usize)
+                    .lines()
+                    .take((rows - graph_rows).saturating_sub(2) as usize)
+                    .enumerate()
+                {
+                    buffer.set_stringn(0, graph_rows + 2 + i as u16, line, columns as usize, text);
+                }
+            }
+            None => {
+                buffer.set_stringn(
+                    0,
+                    graph_rows + 1,
+                    "click a node for its detail",
+                    columns as usize,
+                    Style::default().fg(palette.muted),
+                );
+            }
+        }
+    }
+
+    Drawing { buffer, area }
+}
+
+/// Draws into a fixed region, for a canvas whose size the host decides.
+///
+/// Here the viewport is the graph's own: a pane has a width and a height, and
+/// panning and zooming inside it are the person's business, not the renderer's.
+pub fn in_area(flow: &mut Flow, columns: u16, rows: u16) -> Drawing {
+    let area = Rect::new(0, 0, columns.max(1), rows.max(1));
+    let mut buffer = Buffer::empty(area);
+    crate::route::refresh(flow);
+    (&mut *flow).render(area, &mut buffer);
+    Drawing { buffer, area }
+}
+
+/// Asks for the graph to be centred at 1:1, at the next render.
+///
+/// Deferred rather than computed here, which is rataflow's own mechanism: a fit
+/// requested now is applied at render time *after* `set_canvas_area`, so it uses
+/// the canvas it will actually be drawn in, and it re-applies until that size
+/// stops changing. Centring by hand would use whatever size the caller guessed,
+/// and a host can only guess until its pane has drawn once.
+///
+/// Zoom is pinned to 1.0 at both ends, which turns a fit into a centring: a
+/// graph smaller than the canvas is not magnified, and a larger one is not
+/// shrunk until its labels clip. What does not fit is panned to, not scaled.
+///
+/// What is centred is the ink, not the nodes: an edge routed around the
+/// outermost node draws past the nodes' box, and centring the box alone leaves
+/// the spare cell of an odd pane wherever the rounding puts it, cutting that
+/// edge off when it lands on the other side.
+pub fn center(flow: &mut Flow) {
+    let mut options = FitViewOptions::default()
+        .with_min_zoom(1.0)
+        .with_max_zoom(1.0);
+    if let Some((_, _, ink)) = inked(flow) {
+        // Drawn at 1:1, so a cell is a world unit, offset by the pan.
+        let vp = flow.viewport;
+        options = options.with_bounds(rataflow::Rect::from_coords(
+            ink.x as f64 - vp.x,
+            ink.y as f64 - vp.y,
+            ink.width as f64,
+            ink.height as f64,
+        ));
+    }
+    flow.request_fit_view_with_options(options);
+}
+
+/// The world-space box the nodes occupy, or `None` for an empty graph.
+fn bounds(flow: &Flow) -> Option<(f64, f64, f64, f64)> {
+    let mut seen = false;
+    let b = flow.nodes().fold(
+        (f64::MAX, f64::MAX, f64::MIN, f64::MIN),
+        |(lx, ty, rx, by), node| {
+            seen = true;
+            let (w, h) = (node.dimensions().width, node.dimensions().height);
+            (
+                lx.min(node.position.x),
+                ty.min(node.position.y),
+                rx.max(node.position.x + w),
+                by.max(node.position.y + h),
+            )
+        },
+    );
+    seen.then_some(b)
+}
+
+/// The smallest rect holding every inked cell, or `None` when nothing drew.
+fn ink_bounds(buffer: &Buffer, area: Rect) -> Option<Rect> {
+    let (mut left, mut top, mut right, mut bottom) = (u16::MAX, u16::MAX, 0u16, 0u16);
+    for y in 0..area.height {
+        for x in 0..area.width {
+            let is_ink = buffer
+                .cell((x, y))
+                .is_some_and(|c| !c.symbol().trim().is_empty());
+            if is_ink {
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x);
+                bottom = bottom.max(y);
+            }
+        }
+    }
+    (left != u16::MAX).then(|| Rect::new(left, top, right - left + 1, bottom - top + 1))
+}
+
+/// `rect` widened by `gutter` on every side, kept inside `bounds`.
+fn grow(rect: Rect, bounds: Rect, gutter: u16) -> Rect {
+    let x = rect.x.saturating_sub(gutter);
+    let y = rect.y.saturating_sub(gutter);
+    Rect::new(
+        x,
+        y,
+        (rect.width + (rect.x - x) + gutter).min(bounds.width - x),
+        (rect.height + (rect.y - y) + gutter).min(bounds.height - y),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A chain written across: far wider than it is tall.
+    const ACROSS: &str = "flowchart LR\n a[first step] --> b[second step] --> c[third step] --> d[fourth step] --> e[fifth step]";
+
+    #[test]
+    fn a_drawing_that_fits_is_drawn_as_written() {
+        let graph = crate::read(ACROSS).unwrap().graph;
+        let look = Look::default();
+        let (_, as_written) = natural_within(&graph, &look, None).unwrap();
+        let (_, roomy) = natural_within(&graph, &look, Some(500)).unwrap();
+        assert_eq!(roomy.area, as_written.area);
+    }
+
+    /// Too wide for its room, a graph is drawn the other way round, and the
+    /// graph itself keeps the way it was written.
+    #[test]
+    fn a_drawing_too_wide_is_turned_and_the_graph_is_not() {
+        let graph = crate::read(ACROSS).unwrap().graph;
+        let look = Look::default();
+        let (_, as_written) = natural_within(&graph, &look, None).unwrap();
+        let (_, fitted) = natural_within(&graph, &look, Some(40)).unwrap();
+        assert!(
+            fitted.area.width < as_written.area.width,
+            "{} is not narrower than {}",
+            fitted.area.width,
+            as_written.area.width
+        );
+        assert!(
+            fitted.area.height > as_written.area.height,
+            "it runs down now"
+        );
+        assert_eq!(graph.direction, crate::Direction::LeftToRight);
+    }
+
+    /// Centred in a pane exactly its size, a drawing loses nothing, though
+    /// some of its edges run past the box its nodes occupy.
+    #[test]
+    fn a_centred_drawing_its_pane_fits_is_whole() {
+        let graph = crate::read(
+            "flowchart TB\n app[app servers] ==> pool[connection pooler]\n \
+             pool ==>|writes + reads| primary[(primary)]\n pool -.->|reads| r1[(replica 1)]\n \
+             pool -.->|reads| r2[(replica 2)]\n primary -->|WAL stream| r1\n \
+             primary -->|WAL stream| r2\n mgr{failover manager} --- primary\n mgr --- r1\n \
+             mgr --- r2\n mgr -->|reroute on failover| pool\n dcs[(consensus store)] --- mgr\n",
+        )
+        .unwrap()
+        .graph;
+        let look = Look::default();
+        let (_, _, ink) = inked(&mut graph.to_flow(&look).unwrap()).unwrap();
+
+        let mut flow = graph.to_flow(&look).unwrap();
+        center(&mut flow);
+        let drawn = in_area(&mut flow, ink.width, ink.height);
+        let on_pane = ink_bounds(&drawn.buffer, drawn.area).unwrap();
+        assert_eq!((on_pane.width, on_pane.height), (ink.width, ink.height));
+    }
+}

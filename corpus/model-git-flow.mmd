@@ -1,0 +1,16 @@
+flowchart LR
+  main[(main)]
+  develop[(develop)]
+  feature[feature/*]
+  release[release/*]
+  hotfix[hotfix/*]
+  develop -->|branch off| feature
+  feature -->|merge| develop
+  develop -->|branch off| release
+  release ==>|merge + tag| main
+  release -->|merge back| develop
+  main -->|branch off| hotfix
+  hotfix ==>|merge + tag| main
+  hotfix -->|merge back| develop
+  %% main: every commit is a production release, tagged with a version
+  %% develop: integration branch holding the next release's finished work

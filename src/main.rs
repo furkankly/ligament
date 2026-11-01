@@ -1,0 +1,342 @@
+//! The CLI a host drives. Every subcommand but `canvas` is a filter, stdin or
+//! a file to stdout; `canvas` runs until told to stop. See `USAGE`.
+//!
+//! Arguments are parsed by hand: eight subcommands and a handful of flags do not
+//! justify a dependency, and the engine stays small enough to spawn per call.
+
+use std::io::Read;
+
+use ligament::{Parsed, canvas, fence, graph::Look, lineage, read, render, wire};
+
+const USAGE: &str = "\
+ligament — graphs as an interaction surface for coding agents
+
+usage:
+  ligament render [--text|--cells|--svg] [--hash] [--columns N] [f]
+                                            draw a graph (default --text)
+  ligament normalize [file]                 one graph's canonical mermaid
+  ligament hash [file]                      what one graph is called and is
+  ligament open [--columns N --rows M] [f]  start a canvas on a graph
+  ligament apply [file]                     replay a gesture, redraw
+  ligament fences [file]                    which parts of messages are graphs
+  ligament lineage --freeze [file]          write each version's hash and parent
+  ligament lineage --mend [file]            make each hash= a message carries true
+  ligament lineage --carry [file]           what a compaction keeps of every end
+  ligament canvas --control PATH [--svg [--cell-aspect A] | --runs] [--fit N] [f]
+                                            a canvas that stays alive:
+                                            input from PATH, frames to stdout
+
+reads stdin when no file is given.
+  render     takes the native JSON graph, or mermaid flowchart source
+  normalize  the same, and answers the one spelling that graph has
+  hash       the same, and answers two lines: `hash <g…>` and `about <line>`,
+             and a third, `left <what> · <what>`, when mermaid it could not
+             read was left out of the graph
+  --hash     prefixes render's output with those lines, so a caller that
+             draws a graph learns what it is without parsing it twice
+  --columns  the room the drawing has: one wider than that is drawn the
+             other way round as well, and the narrower kept
+  open    takes the same, and answers as apply does
+  apply   takes a JSON request: { snapshot, columns, rows, events }
+  fences  takes a JSON array of message texts; answers one array per text
+          of its pieces in order, { kind: prose, text } or { kind: graph,
+          fence, body, name?, from? }, which join back to the text
+  lineage --freeze takes { history, text }: the conversation, oldest first,
+          as [{ text, model }] (model: whether the model wrote it), and a
+          reply being stored; answers { text, links }, the reply with each
+          version's `hash=` written into its fence; a `parent=` that is not
+          the hash of a version in the history is taken out and named in
+          `links`
+  lineage --mend takes { text, filled? }: a prompt, and the line the canvas
+          wrote into it; answers the prompt as a JSON string with each
+          `hash=` corrected to its graph's hash, or taken out where the fence
+          no longer reads as a graph, and that line, if still exactly as
+          written, given the true hash; nothing else changes
+  lineage --carry takes { history, budget? }: the conversation a compaction
+          is about to replace, as for --freeze, and the bytes of message to
+          spend; answers { text, carried, dropped }, the message to put after
+          the summary (empty when there is nothing to carry): the history, a
+          row per version, each once, and each end (a version nothing was
+          built on) drawn with its parent and its first version; and the
+          hashes of the ends that went in and that did not fit, oldest first
+  canvas  takes the same source as render, and --columns/--rows for its size;
+          --fit N lays it out the way round render --columns N drew it";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "-h" || a == "--help") || args.is_empty() {
+        println!("{USAGE}");
+        return;
+    }
+
+    let command = args[0].clone();
+    let rest = &args[1..];
+    let wants_cells = rest.iter().any(|a| a == "--cells");
+    let wants_svg = rest.iter().any(|a| a == "--svg");
+    let wants_runs = rest.iter().any(|a| a == "--runs");
+    let path = positional(rest);
+
+    // How it looks, as against what it says: the host resolves its own theme and
+    // says so, because nothing in here can see a terminal's background.
+    //
+    // A panel is on for `render`, whose drawing lands among prose on whatever
+    // background the terminal has, and off for a canvas, where the pane is
+    // already a surface of its own.
+    let mut look = Look::default()
+        .with_theme_named(text(rest, "--theme").map(String::as_str).unwrap_or("dark"));
+    look.max_label = number(rest, "--max-label", look.max_label as u16) as usize;
+    look.panel = !rest.iter().any(|a| a == "--no-panel")
+        && (command == "render" || rest.iter().any(|a| a == "--panel"));
+
+    let source = match slurp(path.map(String::as_str)) {
+        Ok(source) => source,
+        Err(message) => fail(&message, 2),
+    };
+
+    let out = match command.as_str() {
+        "render" => render_command(
+            &source,
+            wants_cells,
+            wants_svg,
+            rest.iter().any(|a| a == "--hash"),
+            text(rest, "--columns").and_then(|c| c.parse().ok()),
+            &look,
+        ),
+        "open" => open_command(
+            &source,
+            number(rest, "--columns", 80),
+            number(rest, "--rows", 24),
+            &look,
+        ),
+        "normalize" => normalize_command(&source),
+        "hash" => read(&source).map(|g| about(&g)).map_err(|e| e.to_string()),
+        "apply" => apply_command(&source),
+        "fences" => fences_command(&source),
+        "lineage" if rest.iter().any(|a| a == "--mend") => mend_command(&source),
+        "lineage" if rest.iter().any(|a| a == "--carry") => carry_command(&source),
+        "lineage" => lineage_command(&source, rest.iter().any(|a| a == "--freeze")),
+        "canvas" => canvas_command(
+            &source,
+            text(rest, "--control"),
+            canvas::Options {
+                columns: number(rest, "--columns", 80),
+                rows: number(rest, "--rows", 24),
+                picture: match (wants_svg, wants_runs) {
+                    (true, _) => canvas::Picture::Svg,
+                    (_, true) => canvas::Picture::Runs,
+                    _ => canvas::Picture::Cells,
+                },
+                cell_aspect: number(rest, "--cell-aspect", 2.0),
+                fit: text(rest, "--fit").and_then(|c| c.parse().ok()),
+                look: look.clone(),
+                ..canvas::Options::default()
+            },
+        ),
+        other => fail(&format!("unknown command `{other}`\n\n{USAGE}"), 2),
+    };
+
+    match out {
+        Ok(text) if text.is_empty() => {}
+        Ok(text) => println!("{text}"),
+        Err(message) => fail(&message, 1),
+    }
+}
+
+/// What a graph is called and what it is, as two lines a caller can read off,
+/// and a third saying what was left out of it, when anything was.
+///
+/// All come from the parser, so all belong here: a caller computing any of
+/// them for itself would need a parser of its own. The name is the drawn
+/// graph's, so it names what the person sees.
+fn about(parsed: &Parsed) -> String {
+    let graph = &parsed.graph;
+    let mut out = format!("hash {}", graph.hash_of());
+    if let Some(title) = &graph.title {
+        out.push_str(&format!("\ntitle {title}"));
+    }
+    out.push_str(&format!("\nabout {}", graph.summary()));
+    if !parsed.left.is_empty() {
+        out.push_str(&format!("\nleft {}", parsed.left.join(" · ")));
+    }
+    out
+}
+
+/// The one spelling a graph has.
+///
+/// Two texts can mean the same graph — `a[A] --> b[B]` says what three lines
+/// say — and a hash of the text calls them different things. A host that names
+/// a graph by its content needs this first, because deciding which spellings
+/// mean the same graph takes the parser, and the parser lives here.
+fn normalize_command(source: &str) -> Result<String, String> {
+    let graph = read(source).map_err(|e| e.to_string())?.graph;
+    Ok(graph.to_mermaid())
+}
+
+fn render_command(
+    source: &str,
+    wants_cells: bool,
+    wants_svg: bool,
+    wants_hash: bool,
+    columns: Option<u16>,
+    look: &Look,
+) -> Result<String, String> {
+    let parsed = read(source).map_err(|e| e.to_string())?;
+    // The name costs nothing here and a second process everywhere else: this
+    // call has already parsed the text, which is the whole of the work.
+    let name = wants_hash.then(|| format!("{}\n", about(&parsed)));
+    let graph = parsed.graph;
+    let (flow, drawing) =
+        render::natural_within(&graph, look, columns).map_err(|e| e.to_string())?;
+    let picture = if wants_cells {
+        render::cells::emit(&drawing).to_string()
+    } else if wants_svg {
+        let palette = flow.theme.palette();
+        render::svg::emit(
+            &drawing,
+            palette.text,
+            palette.canvas_bg,
+            render::svg::Fit::Natural,
+        )
+    } else {
+        render::text::emit(&drawing)
+    };
+    Ok(match name {
+        Some(name) => name + &picture,
+        None => picture,
+    })
+}
+
+fn open_command(source: &str, columns: u16, rows: u16, look: &Look) -> Result<String, String> {
+    let graph = read(source).map_err(|e| e.to_string())?.graph;
+    let response = wire::open(&graph, columns, rows, look).map_err(|e| e.to_string())?;
+    serde_json::to_string(&response).map_err(|e| e.to_string())
+}
+
+fn apply_command(source: &str) -> Result<String, String> {
+    let request: wire::Request = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let response = wire::apply(request).map_err(|e| e.to_string())?;
+    serde_json::to_string(&response).map_err(|e| e.to_string())
+}
+
+fn fences_command(source: &str) -> Result<String, String> {
+    let texts: Vec<String> = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let pieces: Vec<_> = texts.iter().map(|t| fence::pieces(t)).collect();
+    serde_json::to_string(&pieces).map_err(|e| e.to_string())
+}
+
+/// JSON both ways, so the message comes back to the byte: printed raw, it
+/// would gain the line break every answer ends with.
+fn mend_command(source: &str) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Mend {
+        text: String,
+        filled: Option<String>,
+    }
+    let mend: Mend = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let mended = lineage::mend(&mend.text, mend.filled.as_deref());
+    serde_json::to_string(&mended).map_err(|e| e.to_string())
+}
+
+fn carry_command(source: &str) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Carry {
+        history: Vec<lineage::Said>,
+        budget: Option<usize>,
+    }
+    let carry: Carry = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let budget = carry.budget.unwrap_or(lineage::CARRY_BYTES);
+    serde_json::to_string(&lineage::carry(&carry.history, budget)).map_err(|e| e.to_string())
+}
+
+fn lineage_command(source: &str, freeze: bool) -> Result<String, String> {
+    if !freeze {
+        return Err("lineage needs --freeze, --mend or --carry".into());
+    }
+    let request: lineage::Request = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    serde_json::to_string(&lineage::freeze(&request)).map_err(|e| e.to_string())
+}
+
+/// The first argument that is neither a flag nor a flag's value.
+///
+/// Worth spelling out rather than filtering on a leading `--`: `--rows 16`
+/// would otherwise leave `16` looking exactly like a filename.
+fn positional(args: &[String]) -> Option<&String> {
+    const TAKES_VALUE: [&str; 7] = [
+        "--columns",
+        "--rows",
+        "--control",
+        "--theme",
+        "--max-label",
+        "--cell-aspect",
+        "--fit",
+    ];
+    let mut is_value = false;
+    for arg in args {
+        if is_value {
+            is_value = false;
+            continue;
+        }
+        if TAKES_VALUE.contains(&arg.as_str()) {
+            is_value = true;
+            continue;
+        }
+        if !arg.starts_with("--") {
+            return Some(arg);
+        }
+    }
+    None
+}
+
+/// The value after `flag`, as it was written.
+fn text<'a>(args: &'a [String], flag: &str) -> Option<&'a String> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+}
+
+/// The value after `flag`, or `fallback` when it is absent or unreadable.
+fn number<T: std::str::FromStr>(args: &[String], flag: &str, fallback: T) -> T {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(fallback)
+}
+
+/// Runs a canvas until its control file says to stop. Writes frames, not text,
+/// so it answers with nothing for the caller to print.
+fn canvas_command(
+    source: &str,
+    control: Option<&String>,
+    options: canvas::Options,
+) -> Result<String, String> {
+    let control = control.ok_or("canvas needs --control PATH")?;
+    let graph = read(source).map_err(|e| e.to_string())?.graph;
+    canvas::run(
+        &graph,
+        canvas::Options {
+            control: control.into(),
+            ..options
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(String::new())
+}
+
+fn slurp(path: Option<&str>) -> Result<String, String> {
+    match path {
+        Some(path) => std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}")),
+        None => {
+            let mut buf = String::new();
+            std::io::stdin()
+                .read_to_string(&mut buf)
+                .map(|_| buf)
+                .map_err(|e| format!("cannot read stdin: {e}"))
+        }
+    }
+}
+
+fn fail(message: &str, code: i32) -> ! {
+    eprintln!("{message}");
+    std::process::exit(code)
+}

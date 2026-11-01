@@ -1,0 +1,20 @@
+flowchart TB
+  alert((alert fires)) --> triage{real & impacting?}
+  triage -->|no| tune[tune the alert]
+  triage -->|yes| declare[declare + set SEV]
+  declare --> roles[assign IC & roles]
+  roles --> comms[open channel + status page]
+  roles --> diagnose[investigate]
+  diagnose --> mitigate[mitigate]
+  mitigate --> verify{impact gone?}
+  verify -->|no| diagnose
+  verify -->|yes| monitor[monitor & resolve]
+  comms -.-> monitor
+  monitor --> pm[blameless postmortem]
+  pm --> actions[action items]
+  actions -.-> tune
+  %% triage: on-call acks within the SLA; checks dashboards to confirm user impact vs. a flapping or misconfigured alert
+  %% declare: SEV1 = major outage/data loss, SEV2 = degraded core feature, SEV3 = minor/limited impact
+  %% roles: Incident Commander coordinates, Ops/Tech lead hands-on, Comms lead handles stakeholders, Scribe keeps the timeline
+  %% mitigate: rollback, feature flag off, failover, scale up, block traffic — stop the bleeding before root-causing
+  %% pm: within ~5 business days for SEV1/2; focuses on systems and process, not individuals

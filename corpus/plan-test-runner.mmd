@@ -1,0 +1,12 @@
+flowchart TB
+  A[Baseline on old version] --> B[Read migration guide]
+  B --> C{Runtime bump needed?}
+  C -- yes --> R[Bump runtime first] --> D
+  C -- no --> D[Bump runner + plugins]
+  D --> E[Fix config / run codemod]
+  E --> F{Test discovery matches baseline?}
+  F -- no --> E
+  F -- yes --> G[Run suite]
+  G --> H{Green?}
+  H -- no --> I[Fix largest failure group] --> G
+  H -- yes --> J[Cleanup + CI]

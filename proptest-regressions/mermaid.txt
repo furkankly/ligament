@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f6067b211e9530b830f204be2c3c0a2f26138e2ec68c73cd5e2373fc86ee45e9 # shrinks to graph = Graph { direction: TopToBottom, nodes: [Node { id: "A", title: "", detail: None, class: None, depends_on: [], shape: Some("cyl") }], edges: [] }
+cc 8177d58f32b92f69c57fa27413ed512fcca7ea5b77dd39f1f2698a92fd9ebf5d # shrinks to was = Graph { direction: TopToBottom, nodes: [Node { id: "0", title: "", detail: Some("¡"), class: None, depends_on: [], shape: None, paint: {}, parent: None }, Node { id: "a", title: "", detail: Some("\u{e000}"), class: None, depends_on: [], shape: None, paint: {}, parent: Some("0") }], edges: [], classes: {} }, other = Graph { direction: TopToBottom, nodes: [Node { id: "0", title: "", detail: None, class: None, depends_on: [], shape: None, paint: {}, parent: None }], edges: [], classes: {} }, pick = [8]
+cc 5500a49ff4c2d933ebdf1f9cc785e64a5b8280e5f7082712ce5aca3131516236 # shrinks to was = Graph { direction: TopToBottom, nodes: [Node { id: "_", title: "", detail: None, class: None, depends_on: [], shape: None, paint: {}, parent: None }, Node { id: "_-A", title: "", detail: None, class: None, depends_on: [], shape: None, paint: {}, parent: Some("_") }], edges: [], classes: {} }, other = Graph { direction: TopToBottom, nodes: [Node { id: "0", title: "", detail: None, class: None, depends_on: [], shape: None, paint: {}, parent: None }], edges: [], classes: {} }, pick = [8]

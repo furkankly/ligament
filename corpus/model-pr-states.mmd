@@ -1,0 +1,16 @@
+flowchart LR
+  start((created)) -->|create as draft| draft[Open: draft]
+  start -->|create normally| open[Open: ready]
+  draft -->|ready for review| open
+  open -->|convert to draft| draft
+  open -->|merge| merged((Merged))
+  open -->|close| closed[Closed]
+  draft -->|close| closed
+  closed -->|reopen| open
+  open -.->|auto-merge on| queued[Open: auto-merge]
+  queued -.->|checks pass| merged
+  queued -.->|disable / new push| open
+  %% draft: can't be merged; draft status hides it from CODEOWNERS review requests
+  %% closed: unmerged; reopen works only if the head branch still exists and the base hasn't been force-pushed past it
+  %% merged: final; can't be reopened. A revert is a new PR
+  %% queued: auto-merge or a merge queue waits for required checks and reviews

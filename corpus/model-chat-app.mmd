@@ -1,0 +1,24 @@
+flowchart LR
+  client((clients)) <--> lb[L4 load balancer]
+  client -.->|upload/download| cdn[CDN]
+  lb <--> gw[WebSocket gateways]
+  gw --> router[session router]
+  router --- reg[(connection registry)]
+  gw --> chat[chat service]
+  gw --> presence[presence service]
+  chat --> store[(message store)]
+  chat ==> bus[(event bus)]
+  presence --- pcache[(presence cache)]
+  presence -.-> bus
+  bus ==> router
+  bus -.-> push[push service]
+  push --> apns[APNs / FCM]
+  client --> media[media service]
+  media --> blob[(object storage)]
+  blob --- cdn
+  media -.-> bus
+  %% gw: terminates TLS + WS, authenticates on connect, heartbeats; holds no business logic
+  %% reg: Redis map of userId -> {gatewayId, deviceId}, written on connect, TTL refreshed by heartbeat
+  %% store: Cassandra/ScyllaDB partitioned by conversationId, clustered by message seq
+  %% bus: Kafka partitioned by conversationId to keep per-chat ordering
+  %% push: only fires for recipient devices with no live socket

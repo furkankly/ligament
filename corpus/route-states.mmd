@@ -1,0 +1,7 @@
+flowchart LR
+  idle -->|start| running
+  running -->|pause| paused
+  paused -->|resume| running
+  running -->|fail| failed
+  running -->|done| finished
+  failed -->|retry| idle

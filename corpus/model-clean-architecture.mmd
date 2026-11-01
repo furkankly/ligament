@@ -1,0 +1,30 @@
+flowchart TB
+  subgraph fw [Frameworks & drivers]
+    http[web framework]
+    orm[(DB / ORM)]
+    main((main / DI))
+  end
+  subgraph ad [Interface adapters]
+    ctrl[controller]
+    pres[presenter]
+    repo[SQL repository]
+  end
+  subgraph uc [Use cases]
+    place[PlaceOrder]
+    port{{OrderRepository port}}
+  end
+  subgraph en [Entities]
+    order[Order]
+  end
+  http --> ctrl
+  ctrl --> place
+  place --> pres
+  place --> port
+  place --> order
+  repo -.->|implements| port
+  repo --> orm
+  repo --> order
+  main --> repo
+  main --> place
+  %% port: interface owned by the use-case layer; the adapter conforms to it, so the arrow points inward
+  %% main: composition root — the only place that knows every concrete class

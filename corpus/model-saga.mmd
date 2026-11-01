@@ -1,0 +1,18 @@
+flowchart TB
+  start((booking request)) --> f[reserve flight]
+  f -->|ok| h[reserve hotel]
+  f -->|fail| abort((booking failed))
+  h -->|ok| c[reserve car]
+  h -->|fail| cf[cancel flight]
+  c -->|ok| p[charge payment]
+  c -->|fail| ch[cancel hotel]:::comp
+  p -->|ok| done((booking confirmed))
+  p -->|fail| cc[cancel car]
+  cc --> ch
+  ch --> cf:::comp
+  cf --> abort
+  c:::failed
+  classDef comp stroke:#d29922
+  classDef failed stroke:#f85149
+  %% cf: idempotent; releases the held seat in the flight service
+  %% ch: idempotent; releases the held room in the hotel service

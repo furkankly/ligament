@@ -1,0 +1,5 @@
+flowchart BT
+  api[api] --> cache[cache]
+  cache -->|miss: read through| db[(db)]
+  api --> db
+  api --> log[log]

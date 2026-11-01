@@ -1,0 +1,12 @@
+flowchart TB
+  API[REST poller] --> RAW[(raw.* topics)]
+  S3[S3 dump loader] --> RAW
+  KSRC[Existing Kafka topic] --> RAW
+  RAW --> NORM[Normalizer]
+  NORM -->|invalid| DLQ[(dlq topic)]
+  NORM --> DEDUP[Deduplicator]
+  DEDUP --> CLEAN[(records.clean compacted)]
+  CLEAN --> WH[Warehouse loader]
+  CLEAN --> IDX[Search indexer]
+  WH --> SNOW[(Snowflake)]
+  IDX --> OS[(OpenSearch)]

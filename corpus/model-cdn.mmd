@@ -1,0 +1,22 @@
+flowchart TB
+  user((client)) --> dns[DNS / anycast]
+  dns --> edge{edge cache hit?}
+  edge -->|fresh hit| serveE[serve from edge]
+  edge -->|stale| reval[conditional GET]
+  edge -->|miss| coal1[coalesce at edge]
+  reval --> shield
+  coal1 --> shield{shield cache hit?}
+  shield -->|hit| fillE[fill edge cache]
+  shield -->|miss| coal2[coalesce at shield]
+  coal2 --> origin[(origin)]
+  origin -->|200 / 304| fillS[fill shield cache]
+  fillS --> fillE
+  fillE --> serveE
+  serveE --> user
+  %% dns: anycast or geo-DNS sends the user to the nearest edge POP
+  %% edge: the cache key is usually host + path + query + any Vary headers
+  %% reval: stale object with an ETag or Last-Modified; sends If-None-Match or If-Modified-Since, and a 304 means "still valid, extend the TTL"
+  %% coal1: only one request per object goes upstream; other requests for it wait for that one
+  %% shield: one POP picked to be the only one that talks to origin
+  %% coal2: second collapse point; many edges asking at once become one origin request
+  %% fillE: the edge stores the object if Cache-Control allows it, then streams it to the client

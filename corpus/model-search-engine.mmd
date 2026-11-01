@@ -1,0 +1,23 @@
+flowchart TB
+  subgraph offline [Offline: build the index]
+    frontier[(URL frontier)] --> crawl[crawl]
+    crawl --> parse[parse]
+    parse --> tok[tokenize]
+    tok --> idx[build index]
+    parse --> links[(link graph)]
+  end
+  subgraph online [Online: answer a query]
+    q((query)) --> qp[parse query]
+    qp --> retr[retrieve]
+    retr --> rank[rank]
+    rank --> serve((serve))
+  end
+  idx --> inv[(inverted index)]
+  inv --> retr
+  links -.->|new URLs| frontier
+  links -.->|PageRank| rank
+  serve -.->|clicks| rank
+  %% frontier: priority queue of URLs, ordered by importance and freshness, with per-host politeness limits
+  %% inv: term → posting list of (docID, positions, frequency), split into shards across machines
+  %% retr: walks posting lists to find candidate docs; cheap and recall-oriented
+  %% rank: multi-stage: BM25 first, then learned/neural rerankers on the top-k

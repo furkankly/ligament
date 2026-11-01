@@ -1,0 +1,20 @@
+flowchart TB
+  start((flag created)) --> internal[internal / dogfood]
+  internal --> beta[beta allowlist]
+  beta --> canary[1% canary]
+  canary --> ramp[ramp 5→25→50%]
+  ramp --> full[100%]
+  full --> cleanup((remove flag))
+
+  canary & ramp --> gate{metrics gate}
+  gate -->|pass| ramp
+  gate -->|inconclusive| hold[hold & soak]
+  hold --> gate
+  gate ==>|fail| kill[kill switch → 0%]:::failed
+  internal & beta & full -.-> kill
+  kill --> fix[fix & re-arm]
+  fix -.-> canary
+
+  classDef failed stroke:#f85149
+  %% gate: compare treatment vs control on guardrail metrics after a minimum soak time and sample size
+  %% kill: flag evaluates to off everywhere within seconds; no deploy needed

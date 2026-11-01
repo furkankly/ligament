@@ -1,0 +1,1244 @@
+//! A canvas that stays alive, so rataflow keeps its own interaction state.
+//!
+//! A drag in flight, an edge preview following the cursor, a selection box and
+//! undo history are none of them in a snapshot, so the stateless `apply` path
+//! cannot carry them, and rebuilding them outside rataflow would be a worse
+//! state machine than the one already there. So the canvas is a process with a
+//! `Flow` in it, and the host does nothing but forward input and paint frames.
+//!
+//! # Input arrives in a file
+//!
+//! A host can write a child's stdin once and it closes, so input comes through
+//! a control file the host rewrites and this loop polls. Each line is
+//!
+//! ```text
+//! <seq> <verb> [args]
+//! ```
+//!
+//! and applies once, when its `seq` is higher than any seen — so the host may
+//! keep a rolling window and rewrite it whole. A final line with no newline is
+//! still being written and waits for the next read, since the host's write is
+//! not atomic.
+//!
+//! # Output is lines on stdout
+//!
+//! A frame, written only when the drawing changed:
+//!
+//! ```text
+//! <cols> <rows> <mode> <base64 cells>
+//! ```
+//!
+//! `mode` is `graph` or `editing`. The host needs it because focus is
+//! all-or-nothing: once a click gives the region the keyboard, every key goes
+//! there, so a host that wants `q` to close the pane has to know whether `q` is
+//! a command or a letter typed into a node's name. Only the flow knows that.
+//!
+//! And, answering `emit`, the graph as it now stands:
+//!
+//! ```text
+//! emitted {"changes": "<one line>", "graph": "<mermaid>"}
+//! ```
+
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// How long without input before the canvas polls at [`IDLE_POLL`].
+const IDLE_AFTER: Duration = Duration::from_secs(1);
+
+/// The poll once nothing has arrived for a while. Reading the 64-line log every
+/// 16ms costs an idle canvas 1.6% of a core on an M1 Max; every 48ms, 0.7%. The
+/// price is up to three frames before the first input after a pause is seen.
+const IDLE_POLL: Duration = Duration::from_millis(48);
+
+use crate::graph::Flow;
+use rataflow::{HandleStyle, TextContent};
+use ratatui::widgets::BorderType;
+
+use crate::graph::{Edge, Error, GLYPHS, Graph, Look, Node, UNCHANGED, prefix_of, quoted};
+use crate::render;
+use crate::wire::Event;
+
+/// How the canvas runs.
+pub struct Options {
+    pub columns: u16,
+    pub rows: u16,
+    pub look: Look,
+    pub control: PathBuf,
+    /// How often the control file is read while input is arriving: a frame,
+    /// so a drag tracks the pointer.
+    pub poll: Duration,
+    /// What a frame's picture is.
+    pub picture: Picture,
+    /// A cell's height over its width on that host, which an SVG frame is
+    /// drawn in proportion to. A terminal's is about two.
+    pub cell_aspect: f64,
+    /// The room the transcript drew this graph in, so the canvas lays it out
+    /// the way round the transcript did: a pane is narrower than the
+    /// transcript, and judged by its own width would turn graphs the person
+    /// saw drawn as written. `None` lays it out as written.
+    pub fit: Option<u16>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            columns: 80,
+            rows: 24,
+            look: Look::default(),
+            control: PathBuf::new(),
+            poll: Duration::from_millis(16),
+            picture: Picture::Cells,
+            cell_aspect: 2.0,
+            fit: None,
+        }
+    }
+}
+
+/// What a frame's picture is, for the host it goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picture {
+    /// Packed cells, for a terminal's `Raster`.
+    Cells,
+    /// SVG markup, for a host that draws markup.
+    Svg,
+    /// Rows of styled text, for a host that draws monospace text in cells.
+    Runs,
+}
+
+/// One line of the control file, parsed.
+#[derive(Debug, PartialEq)]
+enum Command {
+    /// Something the person did, handed straight to the flow.
+    Input(Event),
+    /// The host redrew at a different size.
+    /// A new grid, and for an SVG frame the host's cell proportions when they
+    /// have been measured again.
+    Resize {
+        columns: u16,
+        rows: u16,
+        cell_aspect: Option<f64>,
+    },
+    /// Text pasted into the pane: typed into a title being renamed, and
+    /// ignored otherwise, since outside a rename every letter is a command.
+    Paste(String),
+    /// Write the graph as it now stands to stdout.
+    Emit,
+    /// The host is done with this canvas.
+    Quit,
+}
+
+/// The key that starts and ends renaming the selected node.
+const EDIT_KEY: &str = "enter";
+
+/// The key that steps the selected nodes through the states [`GLYPHS`] draws.
+///
+/// One key that cycles rather than one per state: a plan step is marked done
+/// far more than anything else, and `done` comes first, so the common case is
+/// one press. Unbound in rataflow's keymap.
+const MARK_KEY: &str = "x";
+
+/// Drawn after the text being typed, so a node says it is being edited.
+const CARET: char = '▌';
+
+/// Renaming a node: whose title, and what it says so far.
+///
+/// rataflow draws whatever a node's content is and routes pointers and keys,
+/// but nothing in it types — so the mode, the caret and the resize are ours.
+struct Editing {
+    node_id: String,
+    text: String,
+}
+
+/// Every node's title, by id: what the person sees named, without the glyph,
+/// the wrapping or the caret the drawn label carries.
+///
+/// Kept beside the flow rather than read back off it, because a label is the
+/// title after `wrap`, and `wrap` cuts a long word across lines — reading it
+/// back would rename a node nobody touched.
+type Titles = HashMap<String, String>;
+
+/// Every node's class, by id, as the canvas has marked it. Kept beside the
+/// flow for the same reason as [`Titles`]: a flow holds what is drawn, and
+/// a class is drawn only as a glyph and a colour.
+type Classes = HashMap<String, Option<String>>;
+
+/// Runs until the control file says `quit` or the host goes away.
+pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
+    // The graph stays as written, `graph` below; only its layout is turned.
+    let (mut flow, _) = render::natural_within(graph, &options.look, options.fit)?;
+    let mut titles: Titles = graph
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.title.clone()))
+        .collect();
+    let mut classes = classes_of(graph);
+    let mut editing: Option<Editing> = None;
+    let mut columns = options.columns;
+    let mut rows = options.rows;
+    render::center(&mut flow);
+
+    let mut applied = 0u64;
+    let mut screen = Screen {
+        painted: String::new(),
+        picture: options.picture,
+        cell_aspect: options.cell_aspect,
+    };
+    paint(&mut flow, graph, &titles, columns, rows, false, &mut screen);
+
+    let mut last_input = Instant::now();
+    loop {
+        let was = applied;
+        let text = std::fs::read_to_string(&options.control).unwrap_or_default();
+        let mut is_dirty = false;
+        for (seq, command) in commands(&text) {
+            if seq <= applied {
+                continue;
+            }
+            applied = seq;
+            match command {
+                Command::Quit => return Ok(()),
+                Command::Emit => {
+                    let now = harvest(&flow, graph, &titles, &classes);
+                    let line = serde_json::json!({
+                        "changes": receipt(&now, graph, &flow, &titles),
+                        "graph": now.to_mermaid(),
+                    });
+                    let mut out = std::io::stdout().lock();
+                    let _ = writeln!(out, "emitted {line}");
+                    let _ = out.flush();
+                    continue;
+                }
+                Command::Resize {
+                    columns: c,
+                    rows: r,
+                    cell_aspect,
+                } => {
+                    columns = c.max(1);
+                    rows = r.max(1);
+                    screen.cell_aspect = cell_aspect.unwrap_or(screen.cell_aspect);
+                }
+                Command::Paste(text) => {
+                    if paste(&mut flow, &mut editing, &classes, &text, &options.look) {
+                        is_dirty = true;
+                    }
+                    continue;
+                }
+                Command::Input(event) => {
+                    // While renaming, keys are text and the graph does not see
+                    // them; the pointer still belongs to the canvas.
+                    if let Some(key) = typed(&event)
+                        && edit(
+                            &mut flow,
+                            &mut editing,
+                            &mut titles,
+                            &classes,
+                            &key,
+                            &options.look,
+                        )
+                    {
+                        is_dirty = true;
+                        continue;
+                    }
+                    if typed(&event).as_deref() == Some(MARK_KEY)
+                        && mark(&mut flow, &mut classes, &titles, graph, &options.look)
+                    {
+                        is_dirty = true;
+                        continue;
+                    }
+                    if matches!(typed(&event).as_deref(), Some("delete" | "backspace")) {
+                        dissolve_selected_groups(&mut flow);
+                    }
+                    let response = event.apply_to(&mut flow);
+                    crate::wire::settle(&mut flow, &response);
+                }
+            }
+            is_dirty = true;
+        }
+        if is_dirty {
+            paint(
+                &mut flow,
+                graph,
+                &titles,
+                columns,
+                rows,
+                editing.is_some(),
+                &mut screen,
+            );
+        }
+        if applied > was {
+            last_input = Instant::now();
+        }
+        let is_idle = last_input.elapsed() > IDLE_AFTER;
+        std::thread::sleep(if is_idle { IDLE_POLL } else { options.poll });
+    }
+}
+
+/// Draws, and writes the frame only when it differs from the one before.
+///
+/// The host repaints in place, so an unchanged frame is a wasted write and a
+/// wasted blit; a flow has no "has anything moved" to ask instead.
+/// What the host is sent frames as, and the last one sent.
+struct Screen {
+    painted: String,
+    picture: Picture,
+    cell_aspect: f64,
+}
+
+fn paint(
+    flow: &mut Flow,
+    opened: &Graph,
+    titles: &Titles,
+    columns: u16,
+    rows: u16,
+    is_editing: bool,
+    screen: &mut Screen,
+) {
+    reveal_selection(flow);
+    let selected = flow.nodes().find(|n| n.selected).map(|n| n.id.clone());
+    let title = selected.as_deref().and_then(|id| titles.get(id));
+    let detail = selected
+        .as_deref()
+        .and_then(|id| opened.nodes.iter().find(|n| n.id == id))
+        .and_then(|n| n.detail.as_deref());
+    let strip = title.map(|title| render::Strip { title, detail });
+    let drawing = render::in_area_with_strip(flow, columns, rows, strip);
+    let mode = if is_editing { "editing" } else { "graph" };
+    // `<columns> <rows> <mode> <picture>`: packed cells, markup starting
+    // `<svg`, or rows starting `[`, neither of which base64 can.
+    let picture = match screen.picture {
+        Picture::Svg => {
+            let palette = flow.theme.palette();
+            render::svg::emit(
+                &drawing,
+                palette.text,
+                palette.canvas_bg,
+                render::svg::Fit::Fill {
+                    cell_aspect: screen.cell_aspect,
+                },
+            )
+        }
+        Picture::Runs => render::runs::emit(&drawing),
+        Picture::Cells => render::cells::emit(&drawing).base64,
+    };
+    let area = drawing.area;
+    let frame = format!("{} {} {mode} {picture}", area.width, area.height);
+    if frame == screen.painted {
+        return;
+    }
+    screen.painted = frame;
+    let mut out = std::io::stdout().lock();
+    // A host reading lines wants each frame now, not when the pipe buffer fills.
+    let _ = writeln!(out, "{}", screen.painted);
+    let _ = out.flush();
+}
+
+/// The graph as it now stands, with what the flow cannot hold merged back in.
+///
+/// Topology comes off the flow, because that is where it was edited, and
+/// titles and classes from beside it. `detail` and `shape` do not live in a
+/// flow, so they come from the graph this canvas opened with, matched by id.
+/// Self-loops were never drawn, so they come from there too, for as long as
+/// their node stands.
+fn harvest(flow: &Flow, opened: &Graph, titles: &Titles, classes: &Classes) -> Graph {
+    let was: HashMap<&str, &Node> = opened.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let nodes = flow
+        .nodes()
+        .map(|n| {
+            let was = was.get(n.id.as_str());
+            Node {
+                id: n.id.clone(),
+                title: titles.get(&n.id).cloned().unwrap_or_else(|| n.id.clone()),
+                detail: was.and_then(|o| o.detail.clone()),
+                class: classes.get(&n.id).cloned().flatten(),
+                depends_on: Vec::new(),
+                shape: was.and_then(|o| o.shape.clone()),
+                paint: was.map(|o| o.paint.clone()).unwrap_or_default(),
+                parent: n.parent_id.clone(),
+            }
+        })
+        .collect::<Vec<_>>();
+    let opened_edges = opened.edges();
+    // Direction, a second arrowhead, stroke and colour are not something the canvas can be asked for, so
+    // they are carried across by endpoints. A connection dragged here is an
+    // ordinary arrow, which is the right default.
+    let was_edge: HashMap<(&str, &str), &Edge> = opened_edges
+        .iter()
+        .rev()
+        .map(|e| ((e.from.as_str(), e.to.as_str()), e))
+        .collect();
+    let drawn = flow.edges().iter().map(|e| {
+        let was = was_edge.get(&(e.source.as_str(), e.target.as_str()));
+        Edge {
+            from: e.source.clone(),
+            to: e.target.clone(),
+            label: e.label.clone(),
+            directed: was.is_none_or(|o| o.directed),
+            two_way: was.is_some_and(|o| o.two_way),
+            stroke: was.and_then(|o| o.stroke.clone()),
+            paint: was.map(|o| o.paint.clone()).unwrap_or_default(),
+        }
+    });
+    let kept: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
+    let loops = opened_edges
+        .iter()
+        .filter(|e| e.from == e.to && kept.contains(e.from.as_str()))
+        .cloned();
+    Graph {
+        direction: opened.direction,
+        edges: drawn.chain(loops).collect(),
+        nodes,
+        classes: opened.classes.clone(),
+        title: opened.title.clone(),
+    }
+}
+
+/// Every node's class as the graph has it.
+fn classes_of(graph: &Graph) -> Classes {
+    graph
+        .nodes
+        .iter()
+        .map(|n| (n.id.clone(), n.class.clone()))
+        .collect()
+}
+
+/// What the person did, and what they were pointing at when they sent it.
+///
+/// The selection is the answer when the model asked a question as a graph —
+/// "which of these?" — and is named whatever else changed, since a selection
+/// at the moment of sending is rarely an accident and costs one clause.
+fn receipt(now: &Graph, opened: &Graph, flow: &Flow, titles: &Titles) -> String {
+    let changes = now.changes_since(opened);
+    // A node renamed or marked was selected to be edited, not pointed at, and
+    // its clause already names it.
+    let edited = |id: &str| {
+        let was = opened.nodes.iter().find(|n| n.id == id);
+        let is = now.nodes.iter().find(|n| n.id == id);
+        matches!((was, is), (Some(was), Some(is)) if was.title != is.title || was.class != is.class)
+    };
+    let selected: Vec<String> = flow
+        .nodes()
+        .filter(|n| n.selected && !edited(&n.id))
+        .map(|n| quoted(titles.get(&n.id).map_or(n.id.as_str(), String::as_str)))
+        .collect();
+    match (selected.is_empty(), changes == UNCHANGED) {
+        (true, _) => changes,
+        (false, true) => format!("selected {}", selected.join(", ")),
+        (false, false) => format!("{changes}; selected {}", selected.join(", ")),
+    }
+}
+
+/// Steps every selected node to the next state, and says whether any was.
+///
+/// The states are [`GLYPHS`]'s, and the cycle returns to whatever class the
+/// node opened with when that was not a state, so a node classed `ours` for
+/// its colour gets it back rather than losing it to the first press.
+fn mark(
+    flow: &mut Flow,
+    classes: &mut Classes,
+    titles: &Titles,
+    opened: &Graph,
+    look: &Look,
+) -> bool {
+    let selected: Vec<String> = flow
+        .nodes()
+        .filter(|n| n.selected)
+        .map(|n| n.id.clone())
+        .collect();
+    for id in &selected {
+        let was = opened.nodes.iter().find(|n| &n.id == id);
+        let own = was
+            .and_then(|n| n.class.clone())
+            .filter(|c| !GLYPHS.iter().any(|(state, _)| state == c));
+        let now = classes.get(id).cloned().flatten();
+        let next = next_state(now.as_deref(), own);
+        let title = titles.get(id).cloned().unwrap_or_default();
+        let prefix = prefix_of(next.as_deref());
+        show(flow, id, &title, &prefix, look);
+        if let (Some(was), Some(content)) = (was, flow.node_content_mut(id)) {
+            let node = Node {
+                class: next.clone(),
+                ..was.clone()
+            };
+            crate::graph::paint_node(content, &opened.paint_of(&node));
+        }
+        classes.insert(id.clone(), next);
+    }
+    !selected.is_empty()
+}
+
+/// The state after `now`: through [`GLYPHS`] in order, then back to `own`.
+fn next_state(now: Option<&str>, own: Option<String>) -> Option<String> {
+    let at = now.and_then(|c| GLYPHS.iter().position(|(state, _)| *state == c));
+    match at {
+        None => Some(GLYPHS[0].0.to_string()),
+        Some(i) if i + 1 < GLYPHS.len() => Some(GLYPHS[i + 1].0.to_string()),
+        Some(_) => own,
+    }
+}
+
+/// The key an event carries, if it could be text.
+/// Readies a delete that takes a group: what the group holds stays where it
+/// is on screen, in the nearest group around it that is not going too.
+///
+/// A group is a box drawn around some nodes, and removing the box is not
+/// removing them. Done before the delete, because a node is placed relative
+/// to its group and keeping it still needs the group's place.
+fn dissolve_selected_groups(flow: &mut Flow) {
+    let selected: HashSet<String> = flow
+        .nodes()
+        .filter(|n| n.selected)
+        .map(|n| n.id.clone())
+        .collect();
+    let parent_of = |flow: &Flow, id: &str| {
+        flow.nodes()
+            .find(|n| n.id == id)
+            .and_then(|n| n.parent_id.clone())
+    };
+    for group in &selected {
+        let held: Vec<String> = flow
+            .nodes()
+            .filter(|n| n.parent_id.as_deref() == Some(group.as_str()) && !n.selected)
+            .map(|n| n.id.clone())
+            .collect();
+        if held.is_empty() {
+            continue;
+        }
+        let mut up = parent_of(flow, group);
+        while let Some(id) = up.clone().filter(|id| selected.contains(id)) {
+            up = parent_of(flow, &id);
+        }
+        for id in held {
+            // A refusal names a node that is not there or a cycle, and moving
+            // up through groups that exist can make neither.
+            let _ = flow.set_node_parent(&id, up.as_deref());
+        }
+    }
+}
+
+fn typed(event: &Event) -> Option<String> {
+    match event {
+        Event::Key { key, mods } if !mods.ctrl && !mods.alt => Some(key.clone()),
+        _ => None,
+    }
+}
+
+/// Handles a key as text, and says whether it was taken.
+///
+/// [`EDIT_KEY`] with exactly one node selected starts; it or Escape commits.
+/// In between, every printable key and Backspace is text, which is why the
+/// graph's own keymap is unreachable while a title is open — the alternative
+/// being that typing `o` in a name jumps the camera.
+///
+/// A host that keeps Escape for itself never delivers it; Enter commits there.
+fn edit(
+    flow: &mut Flow,
+    editing: &mut Option<Editing>,
+    titles: &mut Titles,
+    classes: &Classes,
+    key: &str,
+    look: &Look,
+) -> bool {
+    let Some(open) = editing.as_mut() else {
+        if key != EDIT_KEY {
+            return false;
+        }
+        let selected: Vec<String> = flow
+            .nodes()
+            .filter(|n| n.selected)
+            .map(|n| n.id.clone())
+            .collect();
+        let [node_id] = selected.as_slice() else {
+            return false;
+        };
+        // The caret opens where the name ends, so pressing the edit key by
+        // accident costs a keystroke rather than a label.
+        let text = titles.get(node_id).cloned().unwrap_or_default();
+        let prefix = prefix_for(classes, node_id);
+        show(flow, node_id, &format!("{text}{CARET}"), &prefix, look);
+        *editing = Some(Editing {
+            node_id: node_id.clone(),
+            text,
+        });
+        return true;
+    };
+    let prefix = prefix_for(classes, &open.node_id);
+    match key {
+        "esc" | EDIT_KEY => {
+            let title = open.text.trim().to_string();
+            show(flow, &open.node_id, &title, &prefix, look);
+            titles.insert(open.node_id.clone(), title);
+            *editing = None;
+            return true;
+        }
+        "backspace" => {
+            open.text.pop();
+        }
+        "space" => open.text.push(' '),
+        other if other.chars().count() == 1 => open.text.push_str(other),
+        // A named key that means nothing here: swallowed, so an arrow does not
+        // pan the camera out from under the title.
+        _ => return true,
+    }
+    show(
+        flow,
+        &open.node_id,
+        &format!("{}{CARET}", open.text),
+        &prefix,
+        look,
+    );
+    true
+}
+
+/// Types pasted text into the title being renamed, and says whether there
+/// was one. Control characters are dropped, so a pasted line break cannot end
+/// up inside a title.
+fn paste(
+    flow: &mut Flow,
+    editing: &mut Option<Editing>,
+    classes: &Classes,
+    text: &str,
+    look: &Look,
+) -> bool {
+    let Some(open) = editing.as_mut() else {
+        return false;
+    };
+    open.text.extend(text.chars().filter(|c| !c.is_control()));
+    let prefix = prefix_for(classes, &open.node_id);
+    show(
+        flow,
+        &open.node_id,
+        &format!("{}{CARET}", open.text),
+        &prefix,
+        look,
+    );
+    true
+}
+
+/// Puts `text` in the node and resizes the box around it.
+///
+/// Dimensions are explicit in rataflow — nothing measures itself — so a title
+/// that grew past its border stays clipped until someone says otherwise.
+fn show(flow: &mut Flow, node_id: &str, text: &str, prefix: &str, look: &Look) {
+    // A group's size is what it holds, so a rename or a mark changes its
+    // name, one line at its top-left, and leaves the box alone.
+    if flow
+        .nodes()
+        .any(|n| n.parent_id.as_deref() == Some(node_id))
+    {
+        if let Some(content) = flow.node_content_mut(node_id) {
+            let name = format!("{prefix}{}", text.replace('\n', " "));
+            content.text = TextContent::from(name).text;
+        }
+        return;
+    }
+    let label = crate::graph::wrap(&format!("{prefix}{text}"), look.max_label);
+    // The text only: the content also carries the shape's border and the
+    // colours, which a new `TextContent` would drop.
+    if let Some(content) = flow.node_content_mut(node_id) {
+        content.text = TextContent::from(label.clone()).text;
+    }
+    // Sized as `Node::from_text` sizes one: the widest line plus its borders,
+    // and a row per line.
+    let width = label.lines().map(|l| l.chars().count()).max().unwrap_or(1) as f64 + 2.0;
+    let height = label.lines().count().max(1) as f64 + 2.0;
+    flow.set_node_dimensions(node_id, width.max(3.0), height);
+}
+
+/// The glyph a node is drawn with, from the class it has now.
+fn prefix_for(classes: &Classes, node_id: &str) -> String {
+    prefix_of(classes.get(node_id).and_then(|c| c.as_deref()))
+}
+
+/// Shows the selected node's handles and hides everyone else's.
+///
+/// Handles are drawn as the border they sit on, so nothing says a connection
+/// can start there. Revealing them on the selection alone teaches the gesture
+/// when it is relevant and costs nothing the rest of the time. `None` restores
+/// the theme's own handle glyph.
+fn reveal_selection(flow: &mut Flow) {
+    let nodes: Vec<(String, bool, BorderType)> = flow
+        .nodes()
+        .map(|n| (n.id.clone(), n.selected, n.content.border_type))
+        .collect();
+    for (id, is_selected, border_type) in nodes {
+        // Hidden as the node's own border, thick or double as it is drawn: a
+        // thin line there cuts into it.
+        let (top, right, bottom, left) = crate::graph::handle_chars(border_type);
+        let border = HandleStyle::default().with_directional_chars(top, right, bottom, left);
+        flow.set_handle_styles(&id, if is_selected { None } else { Some(border) });
+    }
+}
+
+/// Every complete line of the control file, as `(seq, command)`.
+///
+/// A trailing line with no newline is dropped: it may still be arriving, and
+/// half a command is worse than a late one.
+fn commands(text: &str) -> Vec<(u64, Command)> {
+    let mut out = Vec::new();
+    for line in text.split_inclusive('\n') {
+        if !line.ends_with('\n') {
+            break;
+        }
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        let Some(seq) = words.next().and_then(|w| w.parse::<u64>().ok()) else {
+            continue;
+        };
+        if let Some(command) = parse(words) {
+            out.push((seq, command));
+        }
+    }
+    out
+}
+
+/// One command, or nothing when the verb or its arguments make no sense.
+fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<Command> {
+    match words.next()? {
+        "quit" => Some(Command::Quit),
+        "emit" => Some(Command::Emit),
+        // The rest of the line, its words joined by single spaces: the
+        // control file is one command a line.
+        "paste" => {
+            let text = words.collect::<Vec<_>>().join(" ");
+            (!text.is_empty()).then_some(Command::Paste(text))
+        }
+        "resize" => {
+            let columns = words.next()?.parse().ok()?;
+            let rows = words.next()?.parse().ok()?;
+            // A third word is optional, but one that is there must be a
+            // proportion a cell could have.
+            let cell_aspect = match words.next() {
+                Some(word) => Some(
+                    word.parse()
+                        .ok()
+                        .filter(|a: &f64| a.is_finite() && *a > 0.0)?,
+                ),
+                None => None,
+            };
+            Some(Command::Resize {
+                columns,
+                rows,
+                cell_aspect,
+            })
+        }
+        "key" => {
+            let key = words.next()?.to_string();
+            Some(Command::Input(Event::Key {
+                key,
+                mods: mods(words),
+            }))
+        }
+        "pointer" => {
+            let action = match words.next()? {
+                "down" => crate::wire::PointerAction::Down,
+                "drag" => crate::wire::PointerAction::Drag,
+                "up" => crate::wire::PointerAction::Up,
+                "moved" => crate::wire::PointerAction::Moved,
+                "scrollup" => crate::wire::PointerAction::ScrollUp,
+                "scrolldown" => crate::wire::PointerAction::ScrollDown,
+                _ => return None,
+            };
+            let button = match words.next()? {
+                "right" => crate::wire::Button::Right,
+                "middle" => crate::wire::Button::Middle,
+                _ => crate::wire::Button::Left,
+            };
+            let x = words.next()?.parse().ok()?;
+            let y = words.next()?.parse().ok()?;
+            Some(Command::Input(Event::Pointer {
+                action,
+                button,
+                x,
+                y,
+                mods: mods(words),
+            }))
+        }
+        _ => None,
+    }
+}
+
+/// Modifier words in any order; anything else is ignored.
+fn mods<'a>(words: impl Iterator<Item = &'a str>) -> crate::wire::Mods {
+    let mut mods = crate::wire::Mods::default();
+    for word in words {
+        match word {
+            "ctrl" => mods.ctrl = true,
+            "shift" => mods.shift = true,
+            "alt" => mods.alt = true,
+            _ => {}
+        }
+    }
+    mods
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::{Button, PointerAction};
+
+    /// A canvas on `source` with `id` selected, as `run` would set one up.
+    fn opened(source: &str, id: &str) -> (Graph, Flow, Titles, Look) {
+        let graph = crate::read(source).unwrap().graph;
+        let look = Look::default();
+        let mut flow = graph.to_flow(&look).unwrap();
+        flow.select_node(id);
+        let titles = graph
+            .nodes
+            .iter()
+            .map(|n| (n.id.clone(), n.title.clone()))
+            .collect();
+        (graph, flow, titles, look)
+    }
+
+    #[test]
+    fn a_half_written_last_line_waits_for_the_next_read() {
+        let got = commands("1 key a\n2 pointer do");
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].0, 1);
+    }
+
+    #[test]
+    fn a_pointer_line_carries_its_button_position_and_modifiers() {
+        let got = commands("7 pointer drag left 12 4 shift\n");
+        let Command::Input(Event::Pointer {
+            action,
+            button,
+            x,
+            y,
+            mods,
+        }) = &got[0].1
+        else {
+            panic!("{got:?}");
+        };
+        assert_eq!(*action, PointerAction::Drag);
+        assert_eq!(*button, Button::Left);
+        assert_eq!((*x, *y), (12, 4));
+        assert!(mods.shift && !mods.ctrl);
+    }
+
+    #[test]
+    fn an_unreadable_verb_costs_its_line_and_nothing_else() {
+        let got = commands("1 nonsense\n2 key b\n");
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, 2);
+    }
+
+    /// One press marks a plan step done; the receipt names the state, and the
+    /// glyph is drawn on the node.
+    #[test]
+    fn x_marks_the_selection_done_and_the_receipt_says_so() {
+        let (graph, mut flow, titles, look) =
+            opened("flowchart TB\n a[parse] --> b[layout]\n", "b");
+        let mut classes = classes_of(&graph);
+        assert!(mark(&mut flow, &mut classes, &titles, &graph, &look));
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(now.changes_since(&graph), "marked `layout` done");
+        let drawn = flow.nodes().find(|n| n.id == "b").unwrap();
+        assert!(drawn.content.text.to_string().starts_with("✓ layout"));
+    }
+
+    /// A class that is not a state is the node's own — here, its colour — and
+    /// stepping through the states comes back to it rather than dropping it.
+    #[test]
+    fn the_states_cycle_back_to_the_class_the_node_had() {
+        let (graph, mut flow, titles, look) = opened(
+            "flowchart TB\n a[parse]:::ours --> b[layout]\n classDef ours stroke:#58a6ff\n",
+            "a",
+        );
+        let mut classes = classes_of(&graph);
+        let mut seen = Vec::new();
+        for _ in 0..=GLYPHS.len() {
+            mark(&mut flow, &mut classes, &titles, &graph, &look);
+            seen.push(classes["a"].clone().unwrap_or_default());
+        }
+        assert_eq!(seen, ["done", "doing", "skipped", "failed", "ours"]);
+        let content = &flow.nodes().find(|n| n.id == "a").unwrap().content;
+        assert!(content.border_style.is_some(), "the colour came back");
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(now.changes_since(&graph), UNCHANGED);
+    }
+
+    /// A node's hidden handle is drawn as its own border: a thin line in a
+    /// store's thick border cut into it.
+    #[test]
+    fn hidden_handles_are_the_border_they_sit_on() {
+        let (_, mut flow, _, _) = opened("flowchart TB\n db[(store)] --> b[next]\n", "b");
+        reveal_selection(&mut flow);
+        let drawn = render::text::emit(&render::in_area(&mut flow, 40, 12));
+        let top = drawn.lines().find(|l| l.contains('┏')).expect("the store");
+        assert!(!top.contains('─'), "{drawn}");
+    }
+
+    const GROUPED: &str =
+        "flowchart TB\n start --> lint\n subgraph ci [CI]\n lint --> test\n end\n test --> ship\n";
+
+    /// A mark on a group goes on its name, and the box keeps the size of
+    /// what it holds.
+    #[test]
+    fn marking_a_group_marks_its_title_and_keeps_its_box() {
+        let (graph, mut flow, titles, look) = opened(GROUPED, "ci");
+        let before = flow.node_bounds("ci").unwrap();
+        let mut classes = classes_of(&graph);
+        assert!(mark(&mut flow, &mut classes, &titles, &graph, &look));
+        let ci = flow.nodes().find(|n| n.id == "ci").unwrap();
+        assert_eq!(ci.content.text.to_string(), "✓ CI");
+        assert_eq!(flow.node_bounds("ci").unwrap(), before);
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(now.changes_since(&graph), "marked `CI` done");
+        assert_eq!(
+            now.nodes
+                .iter()
+                .filter(|n| n.parent.as_deref() == Some("ci"))
+                .count(),
+            2
+        );
+    }
+
+    /// Nothing touched, nothing changed: the groups come back as they went.
+    #[test]
+    fn a_grouped_graph_harvests_as_it_was() {
+        let (graph, flow, titles, _) = opened(GROUPED, "ci");
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.to_mermaid(), graph.to_mermaid());
+    }
+
+    /// A node dragged past its group's border takes the border with it.
+    #[test]
+    fn a_node_dragged_out_of_its_group_stretches_the_group() {
+        let (_, mut flow, _, _) = opened(GROUPED, "lint");
+        let ci = flow.node_bounds("ci").unwrap();
+        let at = flow.nodes().find(|n| n.id == "lint").unwrap().position;
+        flow.set_node_position("lint", (at.x + ci.width() + 10.0, at.y));
+        let (ci, lint) = (
+            flow.node_bounds("ci").unwrap(),
+            flow.node_bounds("lint").unwrap(),
+        );
+        assert!(
+            ci.x() + ci.width() >= lint.x() + lint.width(),
+            "{lint:?} is outside {ci:?}"
+        );
+    }
+
+    /// Deleting a group removes the box, not what it held: those stay where
+    /// they were, out of it.
+    #[test]
+    fn deleting_a_group_leaves_what_it_held_where_it_was() {
+        let (graph, mut flow, titles, _) = opened(GROUPED, "ci");
+        let before = [
+            flow.node_bounds("lint").unwrap(),
+            flow.node_bounds("test").unwrap(),
+        ];
+        dissolve_selected_groups(&mut flow);
+        let delete = Event::Key {
+            key: "delete".into(),
+            mods: Default::default(),
+        };
+        let response = delete.apply_to(&mut flow);
+        crate::wire::settle(&mut flow, &response);
+        assert!(flow.node_bounds("ci").is_none());
+        let after = [
+            flow.node_bounds("lint").unwrap(),
+            flow.node_bounds("test").unwrap(),
+        ];
+        assert_eq!(after, before, "they stay where they were on screen");
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert!(now.nodes.iter().all(|n| n.parent.is_none()));
+        assert_eq!(now.changes_since(&graph), "removed `CI`");
+    }
+
+    #[test]
+    fn nothing_selected_marks_nothing() {
+        let (graph, mut flow, titles, look) = opened("flowchart TB\n a --> b\n", "a");
+        flow.clear_selection();
+        let mut classes = classes_of(&graph);
+        assert!(!mark(&mut flow, &mut classes, &titles, &graph, &look));
+    }
+
+    /// The selection is the answer to a question asked as a graph, and rides
+    /// along with any edit; a node selected only to be edited is named by its
+    /// edit alone.
+    #[test]
+    fn a_send_names_what_is_selected() {
+        let (graph, mut flow, titles, look) = opened(
+            "flowchart TB\n q{which?} --> a[retry]\n q --> b[give up]\n",
+            "a",
+        );
+        let classes = classes_of(&graph);
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(receipt(&now, &graph, &flow, &titles), "selected `retry`");
+
+        let mut classes = classes;
+        mark(&mut flow, &mut classes, &titles, &graph, &look);
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(receipt(&now, &graph, &flow, &titles), "marked `retry` done");
+        flow.toggle_node_selection("b");
+        assert_eq!(
+            receipt(&now, &graph, &flow, &titles),
+            "marked `retry` done; selected `give up`"
+        );
+    }
+
+    /// Renaming replaced the node's content wholesale, which turned a
+    /// decision's double border into a plain one and dropped its colour.
+    #[test]
+    fn renaming_keeps_the_shape_and_the_colour() {
+        let (graph, mut flow, mut titles, look) = opened(
+            "flowchart TB\n q{which?}:::hot --> a\n classDef hot stroke:#f85149\n",
+            "q",
+        );
+        let before = flow.nodes().find(|n| n.id == "q").unwrap().content.clone();
+        let mut editing = None;
+        for key in [EDIT_KEY, "!", EDIT_KEY] {
+            edit(
+                &mut flow,
+                &mut editing,
+                &mut titles,
+                &classes_of(&graph),
+                key,
+                &look,
+            );
+        }
+        let after = &flow.nodes().find(|n| n.id == "q").unwrap().content;
+        assert_eq!(titles["q"], "which?!");
+        assert_eq!(after.border_type, before.border_type);
+        assert_eq!(after.border_style, before.border_style);
+    }
+
+    #[test]
+    fn a_title_can_be_typed_into_and_committed() {
+        let (graph, mut flow, mut titles, look) =
+            opened("flowchart TB\n a[parse] --> b[layout]\n", "b");
+        let mut editing = None;
+        let mut press = |key: &str, editing: &mut Option<Editing>| {
+            edit(
+                &mut flow,
+                editing,
+                &mut titles,
+                &classes_of(&graph),
+                key,
+                &look,
+            )
+        };
+
+        assert!(press(EDIT_KEY, &mut editing), "should start");
+        for key in ["X", "Y"] {
+            assert!(press(key, &mut editing), "should take text");
+        }
+        assert_eq!(
+            editing.as_ref().map(|e| e.text.as_str()),
+            Some("layoutXY"),
+            "the buffer holds what was typed"
+        );
+        assert!(press("esc", &mut editing), "should commit");
+        assert!(editing.is_none(), "the mode should close");
+        assert!(!press("o", &mut editing), "keys belong to the graph again");
+        assert_eq!(titles["b"], "layoutXY");
+    }
+
+    #[test]
+    fn a_paste_types_into_a_title_and_nowhere_else() {
+        let (graph, mut flow, mut titles, look) =
+            opened("flowchart TB\n a[parse] --> b[layout]\n", "b");
+        let classes = classes_of(&graph);
+        let mut editing = None;
+        assert!(
+            !paste(&mut flow, &mut editing, &classes, "sx", &look),
+            "outside a rename a paste does nothing, so its letters are no commands"
+        );
+        assert!(edit(
+            &mut flow,
+            &mut editing,
+            &mut titles,
+            &classes,
+            EDIT_KEY,
+            &look
+        ));
+        for _ in 0.."layout".len() {
+            edit(
+                &mut flow,
+                &mut editing,
+                &mut titles,
+                &classes,
+                "backspace",
+                &look,
+            );
+        }
+        assert!(paste(
+            &mut flow,
+            &mut editing,
+            &classes,
+            "place\tnodes",
+            &look
+        ));
+        edit(
+            &mut flow,
+            &mut editing,
+            &mut titles,
+            &classes,
+            EDIT_KEY,
+            &look,
+        );
+        assert_eq!(titles["b"], "placenodes", "control characters are dropped");
+        assert!(
+            matches!(parse("paste identity  service".split_whitespace()), Some(Command::Paste(t)) if t == "identity service")
+        );
+    }
+
+    /// The bug this guards: a title is wrapped to draw, `wrap` cuts a long word
+    /// across lines, and reading the label back joined the pieces with spaces —
+    /// so opening a graph and sending it untouched reported a rename.
+    #[test]
+    fn an_untouched_graph_comes_back_unchanged() {
+        let source = "flowchart TB\n a[supercalifragilisticexpialidocious] --> b[two  spaces]\n b:::done\n a --> a";
+        let (graph, flow, titles, _) = opened(source, "a");
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.changes_since(&graph), UNCHANGED);
+        assert_eq!(
+            now.hash_of(),
+            graph.hash_of(),
+            "the same graph keeps its name"
+        );
+    }
+
+    /// Neither a shape nor an undirected link is in the flow in a form the
+    /// canvas can be asked for, so both are carried across from the open — a
+    /// drag must not quietly turn a database into a box or a line into an
+    /// arrow.
+    #[test]
+    fn a_shape_and_a_plain_link_survive_being_edited() {
+        let (graph, mut flow, titles, _) = opened(
+            "flowchart LR\nweb[web] --- db[(index)]\nweb --> cache[cache]",
+            "db",
+        );
+        let at = flow.nodes().find(|n| n.id == "db").unwrap().position;
+        flow.set_node_position("db", (at.x + 4.0, at.y + 2.0));
+
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        let shape = |id: &str| now.nodes.iter().find(|n| n.id == id).unwrap().shape.clone();
+        assert_eq!(shape("db").as_deref(), Some("cyl"));
+        assert_eq!(shape("web"), None);
+        let joined = now.edges.iter().find(|e| e.to == "db").unwrap();
+        let pointed = now.edges.iter().find(|e| e.to == "cache").unwrap();
+        assert!(!joined.directed, "the line stayed a line");
+        assert!(pointed.directed, "the arrow stayed an arrow");
+    }
+
+    /// The round trip both ends depend on: edit the flow, harvest it, write
+    /// mermaid, and have the parser read back what was meant — whatever was
+    /// typed into the name.
+    #[test]
+    fn an_edited_graph_comes_back_as_mermaid_that_parses() {
+        let (graph, mut flow, mut titles, look) = opened(
+            r#"{"nodes":[
+                {"id":"a","title":"parse","detail":"read the source","class":"done"},
+                {"id":"b","title":"layout","depends_on":["a"]}
+            ]}"#,
+            "b",
+        );
+        let mut editing = None;
+        for key in [
+            EDIT_KEY, "space", "-", "-", ">", "space", "[", "v", "2", "]", EDIT_KEY,
+        ] {
+            edit(
+                &mut flow,
+                &mut editing,
+                &mut titles,
+                &classes_of(&graph),
+                key,
+                &look,
+            );
+        }
+
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(
+            now.changes_since(&graph),
+            "renamed `layout` to `layout --> [v2]`"
+        );
+        let a = now.nodes.iter().find(|n| n.id == "a").unwrap();
+        assert_eq!(a.class.as_deref(), Some("done"));
+        assert_eq!(a.detail.as_deref(), Some("read the source"));
+
+        let reread = crate::mermaid::whole(&now.to_mermaid()).expect("our own output reads whole");
+        assert_eq!(reread.nodes.len(), 2);
+        assert_eq!(
+            reread.nodes.iter().find(|n| n.id == "b").unwrap().title,
+            "layout --> [v2]"
+        );
+        assert_eq!(reread.edges().len(), 1, "the a -> b edge survives");
+    }
+
+    #[test]
+    fn a_space_reaches_the_title() {
+        let (graph, mut flow, mut titles, look) =
+            opened("flowchart TB\n a[parse] --> b[two]\n", "b");
+        let mut editing = None;
+        edit(
+            &mut flow,
+            &mut editing,
+            &mut titles,
+            &classes_of(&graph),
+            EDIT_KEY,
+            &look,
+        );
+        for key in ["space", "w", "o", "r", "d"] {
+            assert!(
+                edit(
+                    &mut flow,
+                    &mut editing,
+                    &mut titles,
+                    &classes_of(&graph),
+                    key,
+                    &look
+                ),
+                "`{key}` should be text"
+            );
+        }
+        edit(
+            &mut flow,
+            &mut editing,
+            &mut titles,
+            &classes_of(&graph),
+            EDIT_KEY,
+            &look,
+        );
+        assert_eq!(titles["b"], "two word");
+    }
+
+    #[test]
+    fn a_control_line_for_a_space_parses() {
+        let got = commands("1 key space\n");
+        assert_eq!(got.len(), 1, "{got:?}");
+        let Command::Input(Event::Key { key, .. }) = &got[0].1 else {
+            panic!("{got:?}")
+        };
+        assert_eq!(key, "space");
+    }
+
+    #[test]
+    fn resize_emit_and_quit_parse() {
+        assert_eq!(
+            commands("1 resize 60 20\n")[0].1,
+            Command::Resize {
+                columns: 60,
+                rows: 20,
+                cell_aspect: None,
+            }
+        );
+        assert_eq!(
+            commands("4 resize 95 35 2.43\n")[0].1,
+            Command::Resize {
+                columns: 95,
+                rows: 35,
+                cell_aspect: Some(2.43),
+            }
+        );
+        assert!(commands("5 resize 95 35 -1\n").is_empty());
+        assert_eq!(commands("2 emit\n")[0].1, Command::Emit);
+        assert_eq!(commands("3 quit\n")[0].1, Command::Quit);
+    }
+}

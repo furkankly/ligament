@@ -1,0 +1,18 @@
+flowchart LR
+  prod[producers] -->|enqueue| q[(main queue)]
+  sched[scheduler] -->|due jobs| q
+  prod -.->|run_at later| delayed[(delayed set)]
+  delayed -.->|time reached| sched
+  q -->|claim + lease| w[workers]
+  w --> ok{succeeded?}
+  ok -->|yes| ack((ack / delete))
+  ok -->|no| tries{attempts left?}
+  tries -->|yes, backoff| delayed
+  tries -->|no| dlq[(dead letter queue)]
+  dlq -.->|manual replay| q
+  w -.->|lease expires| q
+  %% q: FIFO or priority list of ready jobs, e.g. Redis list, SQS, Postgres table with SKIP LOCKED
+  %% delayed: jobs keyed by the time they become runnable; holds both scheduled jobs and retries waiting out their backoff
+  %% sched: polls every second or so, moves due jobs into the main queue, and also creates jobs from cron rules
+  %% w: claims a job with a visibility timeout so no other worker takes it, runs it, then acks or nacks
+  %% dlq: jobs that used up their retries, kept with the last error for a person to inspect

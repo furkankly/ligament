@@ -1,0 +1,15 @@
+flowchart TB
+  app[app servers] ==> pool[connection pooler]
+  pool ==>|writes + reads| primary[(primary)]
+  pool -.->|reads| r1[(replica 1)]
+  pool -.->|reads| r2[(replica 2)]
+  primary -->|WAL stream| r1
+  primary -->|WAL stream| r2
+  mgr{failover manager} --- primary
+  mgr --- r1
+  mgr --- r2
+  mgr -->|reroute on failover| pool
+  dcs[(consensus store)] --- mgr
+  %% pool: e.g. PgBouncer/pgcat/ProxySQL. Many app connections share a few real DB connections
+  %% mgr: e.g. Patroni, repmgr, Orchestrator, or a cloud provider's control plane
+  %% dcs: etcd/Consul/ZooKeeper. Holds the "leader lock" so only one node can be primary

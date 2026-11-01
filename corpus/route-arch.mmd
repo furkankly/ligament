@@ -1,0 +1,13 @@
+flowchart TB
+  user[User] --> cli[CLI entry]
+  cli --> parser[Mermaid parser]
+  cli --> engine[Layout engine]
+  parser --> graph[Canonical graph]
+  graph --> engine
+  engine --> text[Text renderer]
+  engine --> cells[Cell renderer]
+  engine --> svg[SVG renderer]
+  cli -.->|spawns| canvas[Canvas process]
+  canvas --> engine
+  canvas -->|frames on stdout| host[Mod host]
+  host -->|control file| canvas

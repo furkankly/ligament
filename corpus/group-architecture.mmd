@@ -1,0 +1,19 @@
+flowchart TB
+  subgraph client [Client]
+    web[web app] 
+    mobile[mobile app]
+  end
+  subgraph edge [Edge]
+    cdn[CDN] --> lb[load balancer]
+  end
+  subgraph svc [Services]
+    api[api] --> orders[orders]
+    api --> users[users]
+    orders --> queue[(queue)]
+    worker[worker] --> queue
+  end
+  web --> cdn
+  mobile --> lb
+  lb --> api
+  orders --> db[(orders db)]
+  users --> udb[(users db)]

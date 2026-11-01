@@ -1,0 +1,174 @@
+# ligament
+
+Graphs as an interaction surface between humans and coding agents.
+
+A coding agent already decides when a diagram carries something prose would
+flatten — it does that unprompted, with nothing in its instructions asking it
+to. What it cannot do is lay one out. So ligament splits the work at that line:
+the model decides *when* and says *what*, and ligament decides where every box
+and line goes.
+
+```
+$ ligament render <<'EOF'
+flowchart TB
+  parse[parse] --> layout[layout]
+  layout --> draw[draw]
+  parse --> import[import]
+EOF
+```
+
+```text
+         ╭──────╮
+         │parse │
+         ╰──────╯
+             │
+     ╭───────┴───────╮
+     ▼               ▼
+ ╭──────╮        ╭──────╮
+ │layout│        │import│
+ ╰──────╯        ╰──────╯
+     │
+     │
+     ▼
+ ╭──────╮
+ │ draw │
+ ╰──────╯
+```
+
+## Status
+
+Early. A Claude Code mod catches fenced graphs in a reply and draws them in
+place, with colour on the terminal and monospace rows everywhere else.
+
+`/graph` opens one as a canvas, where you drag, rewire and rename, and sending
+it back puts the graph and what you changed into your next prompt. What a
+canvas edit can say is still narrow: names and links, not status, deletion or
+new nodes.
+
+## Why not a diagram renderer
+
+Because that already exists and is better served elsewhere. Rendering mermaid as
+terminal art is a solved problem with several implementations, and one of them
+ships by default inside another agent. ligament renders because the loop needs
+both ends to feel coherent, not because rendering is the idea.
+
+The idea is that agents have text in and text out, and no primitive for
+structured spatial input. A graph you can rewire and hand back is that
+primitive, and it needs an editor rather than a renderer — which is why this is
+built on [rataflow](https://github.com/furkankly/rataflow), where the graph
+model, hit testing, drag and selection already live.
+
+## Install
+
+Not installable from crates.io yet. The engine builds against a rataflow fix
+that has not been released, through a path dependency on `../rataflow`, so for
+now it builds only from a checkout beside a rataflow carrying that fix:
+
+```bash
+cargo install --path .
+```
+
+Once the fix ships in a rataflow release, the dependency becomes a version and
+this becomes `cargo install ligament`.
+
+Then add the mod: point Claude Code at `mod/`, or install the plugin from this
+repo. It needs `ligament` on `PATH`, or the path set in the plugin's `binary`
+option.
+
+## Use
+
+```bash
+ligament render [--text|--cells|--svg] [f]  # draw a graph
+ligament hash [file]                       # its name and one line about it
+ligament normalize [file]                 # its one canonical mermaid spelling
+ligament canvas --control PATH [--svg] [f]  # a live, editable canvas
+ligament open [--columns N --rows M] [f]  # stateless canvas: first frame
+ligament apply [file]                     # stateless canvas: replay a gesture
+ligament fences [file]                    # which parts of messages are graphs
+ligament lineage --freeze [file]          # write each version's hash and parent
+ligament lineage --carry [file]           # what a compaction keeps of each end
+```
+
+Each takes the native JSON graph or mermaid flowchart source, except `apply`,
+which takes a JSON snapshot and gesture. `canvas` is what the plugin runs;
+`open` and `apply` are for a host that cannot keep a process alive.
+
+Reads stdin when given no file.
+
+In Claude Code, the plugin does the calling. A fenced `mermaid` block in any
+message is drawn where it stood, with its hash under it; `/graph` opens the
+last one as a canvas, and sending it back puts the graph and what you changed
+into your next prompt. The bundled `draw` skill is what decides a drawing is
+worth it in the first place — the mechanism exists either way, but a mechanism
+nobody reaches for draws nothing.
+
+### Versions
+
+Graphs have a history, and it works like git's commits. Each graph drawn is a
+**version**, named by its **hash** (`hash=g3d5e2b`), computed from the graph.
+Its **parent** (`parent=`) is the version edited to get it, and a graph drawn
+from scratch is a **first version**, with none.
+
+To revise a graph, the model copies the hash of the version it edited into the
+new fence's opening line, `` ```mermaid parent=ge364f4 ``: continuing, going
+back to an older version and starting a variant are the same act, and a
+version combining two names both. A graph can also carry a title in mermaid's
+own frontmatter, `title: Login flow`, a label shown beside its hash. When a
+message is stored, the plugin writes each version's own hash beside it,
+`parent=ge364f4 hash=g3d5e2b`, and keeps the parent only if the conversation
+holds that version. Nobody types a version's own hash. A version you send
+from `/graph` carries the version you opened as its parent, so the model's
+next version builds on yours, whichever version you opened.
+
+The pane is the way to edit a graph. If you change one by hand in the prompt
+box before sending, the plugin corrects its hash as the prompt is sent, so the
+transcript never names a graph by a hash it does not have. That is the only
+change it makes to what you send: the `hash=` word in a graph fence's opening
+line, and the line the canvas wrote above it if you left that line exactly as
+written, which then says the graph was edited by hand. Your own words are
+never changed.
+
+What you can reach is what the model can see. `/graph`, `/graph list`, the
+`graph` tool and a `graph g…` line in a prompt all read the conversation the
+next request is built from, so a graph no longer in it is out of reach for
+both of you. Its drawing stays in your scrollback, but opening it says it is
+no longer in the conversation.
+
+### Across a compaction
+
+A compaction replaces the conversation with a summary, which would take every
+version with it. So when one runs, the plugin adds a message after the
+summary that carries them on. It lists the history, a row per version, each
+once, with its hash, its parent, who made it (`by the assistant`, `by the
+user`) and what changed. Below it, each end (a version nothing was built on
+yet) is drawn with its parent and its first version, and can still be opened,
+so what a graph was about survives however many compactions fold its middle
+into a count. The end being worked on always goes in whole; past 12 KB, older
+ends give up their middle rows and then go, newest kept longest, and the
+message names any it left out. The summarizer is also told the graphs are
+carried, so it does not copy them.
+
+The message is an ordinary part of the conversation: it survives a resume,
+and the next compaction reads its rows back and adds to them, so a
+version's history runs across any number of compactions. Nothing is written anywhere
+else. The usual way to keep something across a compaction is to archive the
+transcript before it runs and inject it back afterwards; that means reading
+the transcript file and keeping a store outside the session, which this
+plugin does neither of. A compaction run by a subagent is left alone. To turn
+this off, set the plugin's `carry` option to false.
+
+## Design
+
+`docs/ARCHITECTURE.md` covers the standing choices: why mermaid is the
+agent-facing format and JSON the canonical one, why layout is derived rather
+than stored, how the canvas runs as a process, how hashes name versions by
+their content, how versions work and cross a compaction, and
+where a second renderer would attach. `docs/INTERNALS.md` is how each part
+works, function by function. `docs/DECISIONS.md` is every decision with its
+reasons, measurements and the alternatives turned down. `docs/TODO.md` is
+what is open. rataflow's own `TRADEOFFS.md` covers what a node-graph engine
+gives up against a dedicated static-diagram renderer.
+
+## License
+
+MIT

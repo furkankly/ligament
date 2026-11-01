@@ -1,0 +1,20 @@
+flowchart LR
+  order[Order Service]:::svc --> tOrd[(orders)]
+  tOrd --> inv[Inventory Service]:::svc
+  inv --> tInv[(inventory)]
+  tInv --> pay[Payment Service]:::svc
+  tInv --> order
+  pay --> tPay[(payments)]
+  tPay --> order
+  tPay --> inv
+  tPay --> ship[Shipping Service]:::svc
+  ship --> tShip[(shipments)]
+  tShip --> order
+  tOrd & tPay & tShip -.-> notif[Notification]:::side
+  classDef svc stroke:#58a6ff
+  classDef side stroke:#8b949e
+  %% order: owns the order aggregate and its state machine; the only writer of order status
+  %% inv: reserves stock on OrderCreated, releases it on OrderCancelled or PaymentFailed
+  %% pay: charges only after stock is reserved, so you never charge for stock you don't have
+  %% ship: starts fulfilment only after payment succeeds
+  %% notif: read-only consumer that sends emails/SMS and publishes nothing

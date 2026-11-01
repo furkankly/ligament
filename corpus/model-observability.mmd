@@ -1,0 +1,17 @@
+flowchart LR
+  apps[your apps] -->|OTLP| otel[OTel Collector]
+  otel -->|metrics| prom[(Prometheus)]
+  otel -->|logs| loki[(Loki)]
+  otel -->|traces| tempo[(Tempo)]
+  prom -.->|scrape| apps
+  graf[Grafana] --> prom & loki & tempo
+  prom -->|alerts| am[Alertmanager]
+  loki -.->|alerts| am
+  am --> notify((Slack / PagerDuty))
+  %% apps: instrumented with the OTel SDK or auto-instrumentation; emit traces, metrics, logs over OTLP
+  %% otel: receives, batches, enriches (k8s attributes), samples, and fans out per signal type
+  %% prom: time-series DB; gets metrics via remote-write/OTLP push from the collector, or scrapes /metrics directly
+  %% loki: log store that indexes labels only, not full text
+  %% tempo: trace store keyed by trace ID, on cheap object storage
+  %% graf: one UI over all three; correlates them
+  %% am: dedups, groups, silences and routes alerts

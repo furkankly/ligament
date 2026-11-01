@@ -1,0 +1,12 @@
+flowchart TB
+  PR[PRs with changesets] --> VPR[Version Packages PR]
+  VPR -->|merge to main| Prep[Prepare: test, build, read version]
+  Prep --> Tag[Tag vX.Y.Z]
+  Tag --> Publish[npm publish]
+  Tag --> Docs[Build and deploy docs]
+  Tag --> GHR[GitHub release draft]
+  Publish --> VerifyNpm[Verify npm live]
+  Docs --> VerifyDocs[Verify docs live]
+  VerifyNpm --> Finalize[Publish GitHub release]
+  VerifyDocs --> Finalize
+  Finalize --> Announce[Announce]

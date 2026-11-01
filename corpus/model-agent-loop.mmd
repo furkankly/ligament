@@ -1,0 +1,16 @@
+flowchart TB
+  user((user goal)) --> plan[planner]
+  plan --> ctx[build context]
+  ltm[(long-term memory)] -.->|retrieve| ctx
+  ctx --> llm{LLM decides}
+  llm -->|tool call| exec[run tool]
+  exec --> obs[observation]
+  obs --> stm[(working memory)]
+  stm --> ctx
+  obs -.->|replan| plan
+  llm -->|final answer| done((done))
+  done -.->|save lessons| ltm
+  %% plan: breaks the goal into steps or a todo list; may be the same LLM with a planning prompt
+  %% ctx: system prompt + tool schemas + plan + recent history + retrieved memories
+  %% exec: harness validates args, checks permissions, executes, captures output or error
+  %% stm: the message transcript — grows each turn, gets summarized when too long

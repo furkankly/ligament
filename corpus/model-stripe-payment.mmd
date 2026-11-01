@@ -1,0 +1,21 @@
+flowchart TB
+  start((customer pays)) --> create[server creates PI]
+  create --> secret[client_secret to client]
+  secret --> confirm[client confirms]
+  confirm --> stripe{Stripe + bank}
+  stripe -->|succeeded| ok[status: succeeded]
+  stripe -->|needs 3DS| tds[requires_action]
+  stripe -->|declined| fail[requires_payment_method]
+  tds --> modal[bank challenge UI]
+  modal -->|passed| ok
+  modal -->|failed/abandoned| fail
+  fail -.->|retry new card| confirm
+  ok ==> wh[webhook to server]
+  fail -.-> wh2[webhook: payment_failed]
+  wh ==> fulfil[(mark order paid)]
+  ok -.-> ui[client shows success]
+  %% create: POST /v1/payment_intents with amount, currency, metadata.order_id, automatic_payment_methods. Use an idempotency key.
+  %% confirm: stripe.confirmPayment() with the Payment Element; card data goes straight to Stripe, never your server
+  %% tds: Stripe.js handles this automatically — opens the issuer's challenge in a modal or redirects to return_url
+  %% wh: payment_intent.succeeded — verify the signature with the webhook secret, handle idempotently
+  %% fulfil: only this path should grant goods/access; the client redirect is not proof of payment

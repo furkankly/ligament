@@ -1,0 +1,37 @@
+flowchart TB
+  closed((CLOSED))
+  listen[LISTEN]
+  synsent[SYN-SENT]
+  synrcvd[SYN-RECEIVED]
+  est{{ESTABLISHED}}
+  fw1[FIN-WAIT-1]
+  fw2[FIN-WAIT-2]
+  closing[CLOSING]
+  tw[TIME-WAIT]
+  cw[CLOSE-WAIT]
+  la[LAST-ACK]
+
+  closed -->|passive open| listen
+  closed -->|active open / SYN| synsent
+  listen -->|rcv SYN / SYN+ACK| synrcvd
+  synsent -->|rcv SYN+ACK / ACK| est
+  synsent -.->|rcv SYN / SYN+ACK| synrcvd
+  synrcvd -->|rcv ACK| est
+  synrcvd -.->|rcv RST| listen
+
+  est -->|close / FIN| fw1
+  fw1 -->|rcv ACK| fw2
+  fw1 -.->|rcv FIN / ACK| closing
+  fw1 -.->|rcv FIN+ACK / ACK| tw
+  fw2 -->|rcv FIN / ACK| tw
+  closing -->|rcv ACK| tw
+  tw -->|2×MSL timeout| closed
+
+  est ==>|rcv FIN / ACK| cw
+  cw ==>|close / FIN| la
+  la ==>|rcv ACK| closed
+
+  %% closed: no connection exists; a fictional starting point, not a real TCB
+  %% tw: waits 2×MSL (often 60s total on Linux) so stray segments die and the final ACK can be resent
+  %% cw: peer is done sending; this side may still send data until the app calls close()
+  %% synsent: the rcv SYN edge is simultaneous open, both sides sent SYN at once

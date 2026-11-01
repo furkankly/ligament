@@ -1,0 +1,17 @@
+flowchart TB
+  ing[Ingress]:::traffic -->|host/path rule| svc[Service app=web]:::traffic
+  dep[Deployment web]:::ctrl --> rsOld[ReplicaSet v1]:::ctrl
+  dep --> rsNew[ReplicaSet v2]:::ctrl
+  rsOld --> p1[pod v1]
+  rsOld --> p2[pod v1]
+  rsNew --> p3[pod v2]
+  rsNew -.->|not Ready yet| p4[pod v2]
+  svc --> p1 & p2 & p3
+  classDef ctrl stroke:#58a6ff
+  classDef traffic stroke:#d29922
+  %% dep: holds the desired state: the pod template (image etc.), replica count, and rollout strategy
+  %% rsOld: the previous template's ReplicaSet, scaled down step by step during the rollout
+  %% rsNew: created when the pod template changes; its name includes a pod-template-hash
+  %% svc: selects pods by label (app=web), not by version, so both v1 and v2 pods receive traffic mid-rollout
+  %% p4: listed in the Service's EndpointSlice only after its readiness probe passes
+  %% ing: L7 routing to the Service; an ingress controller (nginx, ALB, etc.) does the actual work

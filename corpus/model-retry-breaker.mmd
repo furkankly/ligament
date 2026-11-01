@@ -1,0 +1,26 @@
+flowchart TB
+  start((request)) --> state{breaker state?}
+  state -->|open| cooled{cooldown over?}
+  cooled -->|no| fastfail((fail fast))
+  cooled -->|yes| half[half-open: allow one probe]
+  state -->|closed| call[call dependency]
+  half --> call
+  call --> ok{succeeded?}
+  ok -->|yes| reset[reset failure count]
+  reset --> closeit[close breaker]
+  closeit --> done((return result))
+  ok -->|no| record[record failure]
+  record --> trip{threshold hit or probe failed?}
+  trip -->|yes| openit[open breaker, start cooldown]
+  openit --> fastfail
+  trip -->|no| retryable{retryable error?}
+  retryable -->|no| giveup((return error))
+  retryable -->|yes| budget{attempts left?}
+  budget -->|no| giveup
+  budget -->|yes| sleep[sleep base·2^n + jitter]
+  sleep --> state
+  %% state: closed = normal; open = reject everything; half-open = let a single trial request through
+  %% trip: e.g. 5 failures in a 30s window, or a failure rate over 50%. In half-open, any failure re-opens immediately
+  %% retryable: timeouts, 503, 429, connection resets are retryable. 400, 401, 404 and validation errors are not
+  %% sleep: delay = min(cap, base * 2^attempt), then add random jitter (full jitter: random(0, delay)) so clients don't retry in lockstep
+  %% fastfail: return immediately, maybe with a fallback or cached value. Don't touch the dependency

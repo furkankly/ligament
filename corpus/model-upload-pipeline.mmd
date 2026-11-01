@@ -1,0 +1,22 @@
+flowchart TB
+  client((client)) -->|presigned URL| quarantine[(quarantine bucket)]
+  client -->|POST /files| api[upload API]
+  api --> db[(files table)]
+  quarantine -.->|object created| queue[(job queue)]
+  queue --> scan{virus scan}
+  scan -->|infected| reject[delete + notify]
+  scan -->|clean| promote[move to clean bucket]
+  promote -.-> thumb[thumbnails]
+  promote -.-> meta[extract metadata]
+  thumb --> db
+  meta --> db
+  meta --> index[index for search]
+  index --> search[(search index)]
+  reject --> db
+  %% client: uploads straight to object storage with a short-lived presigned URL, so large files never pass through your API servers
+  %% api: creates the DB row with status=pending_scan, records owner, filename, declared MIME type, size, sha256
+  %% scan: ClamAV (clamd) or a cloud scanner. Also checks magic bytes against the declared type, size limits, zip bombs
+  %% promote: copies to the clean bucket and sets status=clean. Only now can anyone download the file
+  %% thumb: images via libvips/sharp, PDFs via pdfium/poppler, video via ffmpeg frame grab. Writes several sizes
+  %% meta: EXIF, dimensions, duration, page count, text extraction (Tika / pdftotext / OCR), strip GPS if privacy matters
+  %% index: pushes extracted text + metadata to Elasticsearch/OpenSearch/Meilisearch/Typesense, or embeddings to pgvector

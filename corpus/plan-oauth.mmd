@@ -1,0 +1,11 @@
+flowchart TB
+  A[Schema migration + backfill] --> C[OAuth start/callback routes]
+  B[Provider app registration + env vars] --> C
+  A --> D[Session changes: rotation, auth_method, recent-auth guard]
+  C --> E[resolveOAuthLogin linking logic]
+  D --> E
+  E --> F[Login/signup buttons]
+  E --> G[Settings: sign-in methods page]
+  D --> G
+  F --> H[Feature-flagged rollout]
+  G --> H

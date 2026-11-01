@@ -1,0 +1,12 @@
+flowchart TB
+  start[push to main]
+  subgraph ci [CI]
+    lint --> test
+    lint --> build
+  end
+  subgraph deploy [Deploy]
+    staging --> prod
+  end
+  start --> lint
+  test --> staging
+  build --> staging

@@ -1,0 +1,21 @@
+flowchart BT
+  protoc[build.rs codegen]:::build -.->|build-dep| proto[proto]
+  proto --> core[core]
+  core --> cli[cli]
+  core --> server[server]
+  proto --> server
+  proto --> cli
+  proto --> tu[test-utils]
+  core --> tu
+  tu -.->|dev-dep| server
+  tu -.->|dev-dep| cli
+  tu -.->|dev-dep| core
+  classDef build stroke:#8b949e
+  classDef dev stroke:#d29922
+  tu:::dev
+  %% protoc: prost-build / tonic-build run in proto's build.rs, turning .proto files into Rust in OUT_DIR
+  %% proto: generated message types plus tonic client/server stubs, included via include!(concat!(env!("OUT_DIR"), ...))
+  %% core: domain logic. Depends only on proto, and only on its types, not on transport
+  %% cli: binary. Uses core directly, and proto's tonic client if it talks to the server
+  %% server: binary. Implements the tonic service traits generated in proto, then delegates to core
+  %% test-utils: fixtures, builders and fake servers. Never a normal dependency of anything

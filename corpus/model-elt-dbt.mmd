@@ -1,0 +1,32 @@
+flowchart LR
+  subgraph src [Sources]
+    app[(app Postgres)]
+    stripe[Stripe API]
+    crm[Salesforce]
+  end
+  subgraph wh [Warehouse]
+    subgraph raw [raw schema]
+      r1[(raw.app_*)]
+      r2[(raw.stripe_*)]
+      r3[(raw.sf_*)]
+    end
+    subgraph dbt [dbt project]
+      s1[stg_app__orders]
+      s2[stg_stripe__charges]
+      s3[stg_sf__accounts]
+      int[int_orders_paid]
+      f[fct_orders]
+      d[dim_customers]
+    end
+  end
+  app & stripe & crm -->|Fivetran / Airbyte| raw
+  r1 --> s1
+  r2 --> s2
+  r3 --> s3
+  s1 & s2 --> int
+  int --> f
+  s3 & s1 --> d
+  f & d ==> bi[BI dashboards]
+  %% raw: loaded as-is by the EL tool, never edited by hand; declared in dbt as sources
+  %% int: joins and business logic that several marts reuse
+  %% bi: Looker, Metabase, Tableau, etc. read only from marts
