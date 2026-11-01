@@ -32,7 +32,7 @@ would attach — `docs/INTERNALS.md` for how each part works,
 src/graph.rs      the canonical format, and the choices a drawing is made with
 src/mermaid.rs    an importer, because models emit mermaid unprompted
 src/fence.rs      which runs of a message are graph fences, for every caller
-src/lineage.rs    each version's hash and parent, and what a compaction carries
+src/lineage.rs    each version's label and parent, and what a compaction carries
 src/paint.rs      the colours `classDef`, `style` and `linkStyle` ask for
 src/route.rs      edges routed around the nodes, from where the nodes are
 src/render/       geometry to pixels: text rows, or a packed cell grid
@@ -43,10 +43,11 @@ mod/              the Claude Code plugin
 mod/skills/draw/  when a graph is worth drawing, which is a judgement, not code
 ```
 
-A graph's hash is computed from the graph it names, not counted. There is
-nowhere right to keep a counter — `$.state` does not survive `/clear` or a
-resume and `$.store` is shared by every session on the machine — so the graph
-names itself and the conversation is the index. Nothing in this mod uses `$.state` or `$.store`.
+A version's label, `login-flow@4`, is counted from the conversation and
+written into the stored message, not kept anywhere. There is nowhere right to
+keep a counter — `$.state` does not survive `/clear` or a resume and `$.store`
+is shared by every session on the machine — so the conversation is both the
+counter and the index. Nothing in this mod uses `$.state` or `$.store`.
 
 The conversation is what the model reads, `$.session.messages({ as: 'api' })`,
 and the mod reads no other view: what a person can open, list, fetch or name
@@ -85,15 +86,16 @@ it, `SPELLINGS` reads and writes it, and `Graph::check` refuses the rest.
 
 ```bash
 ligament render [--text|--cells|--svg] [--hash] [--columns N] [f]  # a drawing: what a transcript shows
-ligament hash [file]                           # a graph's name and one line about it
+ligament hash [file]                           # a graph's content hash and one line about it
 ligament normalize [file]                     # a graph's one canonical spelling
 ligament canvas --control PATH [--svg|--runs] [f]  # a live canvas: what /graph runs
 ligament open [--columns N --rows M] [f]      # stateless canvas: first frame
 ligament apply [file]                         # stateless canvas: gesture replayed
 ligament fences [file]                        # messages cut into prose and graph fences
-ligament lineage --freeze [file]              # a reply with each version's hash and parent written in
-ligament lineage --mend [file]                # a prompt with each hash= it carries made true
-ligament lineage --carry [file]               # what a compaction keeps: each end and its history
+ligament lineage --freeze [file]              # a reply with each version's label and parent written in
+ligament lineage --mend [file]                # a canvas send, numbered as the prompt is sent
+ligament lineage --list [file]                # every version a conversation holds
+ligament lineage --carry [file]               # what a compaction keeps: each graph and its history
 ```
 
 Everything but `canvas` is a filter: nothing held between calls, about 3ms per

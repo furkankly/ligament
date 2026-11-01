@@ -9,8 +9,8 @@ const KEPT = 'flowchart LR\n  a --> b\n'
 const APPROVED = 'flowchart TB\n  plan --> edited\n'
 const COMPACTED = 'flowchart LR\n  old --> gone\n'
 
-/** The hashes the engine would name each body by. */
-const REFS: Record<string, string> = { [KEPT]: 'g000001', [APPROVED]: 'g000002', [COMPACTED]: 'g000003' }
+/** The versions the engine would number each body as. */
+const VERSIONS: Record<string, string> = { [KEPT]: 'flow@1', [APPROVED]: 'plan@1', [COMPACTED]: 'old@1' }
 
 const fenced = (body: string) => `\`\`\`mermaid\n${body}\`\`\``
 
@@ -45,12 +45,21 @@ function compacted(on: On) {
   on('session.messages', (_, e) => ({ value: e.as === 'api' ? request : rows }))
 }
 
-/** The engine cutting texts into fences, and naming a graph by its body. */
+/** The engine listing the versions in a conversation, and describing a graph. */
 function engine(on: On) {
   on('process.run', (_, e) => {
     const stdin = String(e.init?.stdin)
     let stdout = ''
-    if (e.argv[1] === 'fences') {
+    if (e.argv[1] === 'lineage' && e.argv[2] === '--list') {
+      const { history } = JSON.parse(stdin) as { history: { text: string; plan: boolean }[] }
+      stdout = JSON.stringify(
+        history.flatMap(({ text, plan }) => {
+          const body = text.match(/```mermaid\n([\s\S]*?)```/)?.[1]
+          if (body === undefined) return []
+          return [{ version: VERSIONS[body], body, plan, end: true, newest: true }]
+        }),
+      )
+    } else if (e.argv[1] === 'fences') {
       const texts = JSON.parse(stdin) as string[]
       stdout = JSON.stringify(
         texts.map(text => {
@@ -61,7 +70,7 @@ function engine(on: On) {
         }),
       )
     } else if (e.argv[1] === 'hash') {
-      stdout = `hash ${REFS[stdin] ?? 'gffffff'}\nabout a graph\n`
+      stdout = `hash g000001\nabout a graph\n`
     }
     return {
       value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
@@ -73,8 +82,8 @@ test('the graph tool reaches what the model reads, an approved plan included', a
   compacted(on)
   engine(on)
 
-  const kept = await $.tool.call({ tool: 'mcp__ligament__graph', hash: 'g000001' })
-  const approved = await $.tool.call({ tool: 'mcp__ligament__graph', hash: 'g000002' })
+  const kept = await $.tool.call({ tool: 'mcp__ligament__graph', version: 'flow@1' })
+  const approved = await $.tool.call({ tool: 'mcp__ligament__graph', version: 'plan' })
 
   expect(kept.result).toBe(KEPT)
   expect(approved.result, 'the plan as the person approved it').toBe(APPROVED)
@@ -84,7 +93,7 @@ test('a graph a compaction took is out of reach though the rows still hold it', 
   compacted(on)
   engine(on)
 
-  const gone = await $.tool.call({ tool: 'mcp__ligament__graph', hash: 'g000003' }).catch(e => e)
+  const gone = await $.tool.call({ tool: 'mcp__ligament__graph', version: 'old@1' }).catch(e => e)
 
   expect(String(gone?.deny ?? gone?.message ?? gone)).toContain('a /compact did not carry')
 })

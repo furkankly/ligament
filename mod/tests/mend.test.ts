@@ -6,10 +6,10 @@ type On = Parameters<TestBody>[1]
 
 const BODY = 'flowchart LR\n  a --> b\n'
 
-/** A prompt as the canvas fills it, its graph then changed by hand. */
-const EDITED = `graph g582c7d — edited\n\n\`\`\`graph hash=g000000 parent=gabc123\n${BODY}\`\`\``
+/** A prompt as the canvas fills it. */
+const FILLED = `graph flow — edited (parent flow@1)\n\n\`\`\`graph parent=flow@1\n${BODY}\`\`\``
 
-/** The engine running `ligament lineage --mend`, writing a fixed hash. */
+/** The engine running `ligament lineage --mend`, writing a fixed version. */
 function mends(on: On, asked: string[]) {
   on('process.run', (_, e) => {
     const { text } = JSON.parse(String(e.init?.stdin)) as { text: string }
@@ -17,7 +17,7 @@ function mends(on: On, asked: string[]) {
     return {
       value: {
         exitCode: 0,
-        stdout: JSON.stringify(text.replace('hash=g000000', 'hash=g582c7d')),
+        stdout: JSON.stringify(text.replace('parent=flow@1', 'version=flow@2 parent=flow@1')),
         stderr: '',
         isStdoutTruncated: false,
         isStderrTruncated: false,
@@ -39,19 +39,20 @@ function receives(on: On, sent: string[]) {
   })
 }
 
-test('a graph changed by hand in the prompt is sent with its true hash', async ($, on) => {
+test('a graph naming its parent in the prompt is sent numbered', async ($, on) => {
   const asked: string[] = []
   const sent: string[] = []
+  on('session.messages', () => ({ value: [] }))
   mends(on, asked)
   receives(on, sent)
 
-  await $.prompt.submit(typed(EDITED))
+  await $.prompt.submit(typed(FILLED))
 
-  expect(asked).toEqual([EDITED])
-  expect(sent).toEqual([EDITED.replace('hash=g000000', 'hash=g582c7d')])
+  expect(asked).toEqual([FILLED])
+  expect(sent).toEqual([FILLED.replace('parent=flow@1', 'version=flow@2 parent=flow@1')])
 })
 
-test('a prompt with no hash in a graph fence is sent untouched, with no engine call', async ($, on) => {
+test('a prompt graph naming no parent is sent untouched, with no engine call', async ($, on) => {
   const asked: string[] = []
   const sent: string[] = []
   mends(on, asked)

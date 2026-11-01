@@ -1,75 +1,102 @@
 //! The history of the graphs in a conversation, written into it as each
 //! message is stored.
 //!
-//! The words are git's, mapped once:
+//! Five words, git's where git has one:
 //!
-//! - a **version** is a commit: one graph as a fence draws it;
-//! - its **hash** (`hash=g3d5e2b`) is the commit hash: computed from the
-//!   graph, naming that version and no other;
-//! - its **parent** (`parent=`) is the version edited to get it;
-//! - a **first version** is a root commit: a graph drawn from scratch, with
-//!   no parent;
-//! - an **end** is a version nothing was built on yet, as a branch tip is;
-//! - a version's **history** is it and its parents, back to its first version.
+//! - a **graph** is one diagram across all its versions, named `login-flow`.
+//!   Its name is made here from its first title and never changes, so a
+//!   retitled graph keeps one history.
+//! - a **version** is one drawing of a graph, `login-flow@4`, numbered here in
+//!   the order versions appear. `@1` is where the graph started.
+//! - a version's **parent** is the version edited to get it.
+//! - a graph's **title** is its display name, mermaid's own frontmatter; it
+//!   may change and identifies nothing.
+//! - a version's **history** is it and its parents, back to `@1`.
 //!
-//! There are no branch names: a version points at its parent, and that is the
-//! whole of lineage. Continuing a graph, going back to an older version and
-//! starting a variant are one act, writing the hash of the version edited as
-//! `parent=`. The model copies that hash from the version it can see; it never
-//! types a version's own hash. [`freeze`] writes each version's hash when a
-//! reply is stored, outside the body the hash is computed from, and keeps a
-//! `parent=` only if it is the hash of a version in the conversation, so the
-//! transcript holds every parent exactly and nothing is looked up again.
+//! The model writes one word, `parent=login-flow@2` for an exact version or
+//! `parent=login-flow` for that graph's newest, its highest number, and none
+//! for a new graph.
+//! [`freeze`] writes `version=` when a reply is stored and turns `parent=` into
+//! the exact version it names, so the transcript holds every version and
+//! parent exactly and nothing is looked up again. A `parent=` naming no
+//! version here is taken out, and the graph is a new one.
 //!
-//! Which graphs count as versions: what the model wrote, and anything else
-//! only by a `hash=` its body still hashes to, which is what passed through
-//! here or through the mod (a canvas commit, a carried version). That keeps
-//! out graphs the conversation merely quotes: a compaction's summary retelling
-//! one, instructions, a pasted document.
+//! A label is a claim in text, so content checks it. Each version's content is
+//! hashed in code, never written: the first fence carrying a label fixes what
+//! it holds, and a later one claiming it must hold the same. A prompt's fence
+//! counts only when its label is the one the conversation would give it. That
+//! keeps out graphs the conversation merely quotes: a compaction's summary
+//! retelling one, instructions, a pasted document.
 //!
 //! [`carry`] writes what a compaction keeps: the history as rows, and for each
-//! end that version, its parent and its first version, drawn.
+//! version nothing was built on yet, it, its parent and its graph's `@1`,
+//! drawn.
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use crate::fence::{attribute, fences, is_hash};
+use crate::fence::{attribute, fences};
 use crate::graph::cut;
 
 /// The hash of a fence's body, or nothing when the body does not read as a
-/// graph: a fence that draws nothing is no version.
+/// graph: a fence that draws nothing is no version. Kept in code, never
+/// written into the conversation.
 fn hash_of(body: &str) -> Option<String> {
     crate::read(body).ok().map(|parsed| parsed.graph.hash_of())
 }
 
-/// Every version in the conversation.
-#[derive(Default)]
-struct Seen {
-    known: HashSet<String>,
+/// The title a fence's body gives its graph.
+fn title_of(body: &str) -> Option<String> {
+    crate::read(body).ok().and_then(|parsed| parsed.graph.title)
 }
 
-impl Seen {
-    /// Whether a `parent=` value is the hash of a version here.
-    fn holds(&self, spec: &str) -> bool {
-        is_hash(spec) && self.known.contains(spec)
-    }
+/// The longest graph name made from a title: a few words, not a sentence.
+const NAME_MAX: usize = 40;
 
-    /// Reads one message's versions: each graph the model wrote, or whose
-    /// `hash=` its body still answers to.
-    fn read(&mut self, said: &Said) {
-        let text = &said.text;
-        for fence in fences(text) {
-            let info = &text[fence.info.clone()];
-            let Some(graph) = hash_of(fence.body) else {
-                continue;
-            };
-            let vouched = attribute(info, "hash").is_some_and(|(r, _)| r == graph);
-            if said.model || vouched {
-                self.known.insert(graph);
-            }
+/// Whether a word is a graph's name: lowercase letters, digits and `-`,
+/// starting with a letter or a digit.
+pub fn is_name(word: &str) -> bool {
+    !word.is_empty()
+        && word.len() <= NAME_MAX + 4
+        && word
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A version's graph and number, from `name@n`, `n` counting from 1 and
+/// written as it counts.
+pub fn version_of(word: &str) -> Option<(&str, u32)> {
+    let (name, n) = word.rsplit_once('@')?;
+    let number: u32 = n.parse().ok().filter(|n| *n >= 1)?;
+    (is_name(name) && number.to_string() == n).then_some((name, number))
+}
+
+/// A graph's name from its title: its letters and digits, lowercased, each
+/// run of anything else one `-`. `graph` when there is no title, or nothing in
+/// it to keep.
+fn name_from(title: Option<&str>) -> String {
+    let mut name = String::new();
+    for c in title.unwrap_or("").chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            name.push(c);
+        } else if !name.is_empty() && !name.ends_with('-') {
+            name.push('-');
         }
+        if name.len() >= NAME_MAX {
+            break;
+        }
+    }
+    let name = name.trim_end_matches('-');
+    if name.is_empty() {
+        "graph".to_string()
+    } else {
+        name.to_string()
     }
 }
 
@@ -77,10 +104,335 @@ impl Seen {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Said {
     pub text: String,
-    /// A reply or a plan. Anything else counts only by a `hash=` its body still
-    /// hashes to.
+    /// A reply. Anything but a reply or a plan counts only by a `version=`
+    /// the conversation would have given it.
     #[serde(default)]
     pub model: bool,
+    /// A plan, as presented or as approved, which counts as a reply does
+    /// whoever's role it arrives in.
+    #[serde(default)]
+    pub plan: bool,
+}
+
+/// How far a fence's own words are believed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trust {
+    /// A reply being stored: `version=` is the engine's to write.
+    Assign,
+    /// A stored reply, or a carried graph: a `version=` there was written
+    /// here. One without is numbered as it is read.
+    Stored,
+    /// A prompt as stored: its `version=` stands if the conversation would
+    /// have given it.
+    Checked,
+    /// A prompt being sent: numbered if it names a parent here.
+    Sent,
+}
+
+/// What reading one fence came to.
+#[derive(Debug, Clone, Default)]
+struct Taken {
+    /// The version the fence is, or nothing when it is none.
+    version: Option<String>,
+    parent: Option<String>,
+    /// A `parent=` word that named no version here.
+    unresolved: Option<String>,
+    /// Whether the version is new, rather than one drawn again.
+    new: bool,
+    /// A new version holding what an earlier one held: gone back to.
+    again: bool,
+}
+
+/// Every version the conversation holds, read in order: what each holds, its
+/// parent, and each graph's numbers.
+#[derive(Default)]
+struct Ledger {
+    content: HashMap<String, String>,
+    parent: HashMap<String, Option<String>>,
+    /// Each graph's highest number, versions only listed or named counting.
+    numbers: HashMap<String, u32>,
+    /// Each graph's newest version: its highest number the conversation
+    /// still holds, which a reader can find by reading the labels.
+    newest: HashMap<String, String>,
+    /// Versions a carried history names, drawn or not: a parent may name one
+    /// whose drawing a compaction took, as a graph drawn again from its row.
+    known: HashSet<String>,
+    /// What each version here holds, as written.
+    bodies: HashMap<String, String>,
+    /// Every version with content, in the order first drawn.
+    order: Vec<String>,
+}
+
+impl Ledger {
+    /// A version of the same graph built on `parent` that `version` is closer
+    /// to: everything that differs between it and `version` also differs
+    /// between `parent` and `version`, and more does. So it lies between the
+    /// two, and `parent` is likely an older version than the one edited. A
+    /// version drawn back to an ancestor is not one: that is a revert.
+    fn closer(&self, version: &str, parent: &str) -> Option<String> {
+        let lines = |label: &str| -> Option<HashSet<String>> {
+            let graph = crate::read(self.bodies.get(label)?).ok()?.graph;
+            Some(
+                graph
+                    .to_mermaid()
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(str::to_string)
+                    .collect(),
+            )
+        };
+        let now = lines(version)?;
+        let apart = |label: &str| lines(label).map(|then| &now ^ &then);
+        let from_parent = apart(parent)?;
+        let built_on = |label: &str| {
+            let mut up = self.parent.get(label).cloned().flatten();
+            while let Some(at) = up {
+                if at == parent {
+                    return true;
+                }
+                up = self.parent.get(&at).cloned().flatten();
+            }
+            false
+        };
+        self.order
+            .iter()
+            .filter(|v| v.as_str() != version && built_on(v))
+            .filter_map(|v| apart(v).map(|d| (d, v)))
+            .filter(|(d, _)| d.len() < from_parent.len() && d.is_subset(&from_parent))
+            .min_by_key(|(d, _)| d.len())
+            .map(|(_, v)| v.clone())
+    }
+
+    /// The version a `parent=` word names: a version as itself, if drawn here,
+    /// or a graph's newest.
+    fn resolve(&self, word: &str) -> Option<String> {
+        if version_of(word).is_some() {
+            let here = self.content.contains_key(word) || self.known.contains(word);
+            return here.then(|| word.to_string());
+        }
+        self.newest.get(word).cloned().or_else(|| {
+            // A graph with nothing left to draw: its highest version named.
+            self.known
+                .iter()
+                .filter_map(|v| {
+                    version_of(v)
+                        .filter(|(name, _)| *name == word)
+                        .map(|(_, n)| (n, v))
+                })
+                .max()
+                .map(|(_, v)| v.clone())
+        })
+    }
+
+    /// A version a carried history names: counted, so its number is never
+    /// given out again, and known, so a parent may name it.
+    fn known(&mut self, word: &str) {
+        if version_of(word).is_some() {
+            self.number(word);
+            self.known.insert(word.to_string());
+        }
+    }
+
+    /// Counts a version's number for its graph, so a later one never takes it,
+    /// whether or not the version can still be drawn.
+    fn number(&mut self, version: &str) {
+        if let Some((name, n)) = version_of(version) {
+            let top = self.numbers.entry(name.to_string()).or_insert(0);
+            *top = (*top).max(n);
+        }
+    }
+
+    fn record(&mut self, version: &str, hash: &str, body: &str, parent: Option<String>) {
+        self.number(version);
+        if self.content.contains_key(version) {
+            return;
+        }
+        self.bodies.insert(version.to_string(), body.to_string());
+        self.content.insert(version.to_string(), hash.to_string());
+        self.parent.insert(version.to_string(), parent);
+        self.order.push(version.to_string());
+        if let Some((name, n)) = version_of(version) {
+            let higher = self
+                .newest
+                .get(name)
+                .and_then(|v| version_of(v))
+                .is_none_or(|(_, top)| n > top);
+            if higher {
+                self.newest.insert(name.to_string(), version.to_string());
+            }
+        }
+    }
+
+    /// A graph name made unique: a new graph never takes a name already used.
+    fn unique(&self, name: String) -> String {
+        if !self.numbers.contains_key(&name) {
+            return name;
+        }
+        (2..)
+            .map(|i| format!("{name}-{i}"))
+            .find(|candidate| !self.numbers.contains_key(candidate))
+            .expect("a free name")
+    }
+
+    /// The version drawn again, if `hash` is what an existing one holds: its
+    /// parent's, when it has one, or the newest such.
+    fn same_as(&self, hash: &str, parent: Option<&String>) -> Option<String> {
+        match parent {
+            Some(parent) => {
+                (self.content.get(parent).map(String::as_str) == Some(hash)).then(|| parent.clone())
+            }
+            None => self
+                .order
+                .iter()
+                .rev()
+                .find(|v| self.content[*v] == hash)
+                .cloned(),
+        }
+    }
+
+    /// Reads one fence of the conversation.
+    fn take(&mut self, hash: &str, body: &str, info: &str, trust: Trust) -> Taken {
+        let title = title_of(body);
+        let title = title.as_deref();
+        // A stored label past its graph's next number was never written here:
+        // typed by the model into a reply stored as written. It is numbered
+        // as any unlabelled graph is.
+        let claimed = attribute(info, "version")
+            .map(|(v, _)| v)
+            .filter(|v| version_of(v).is_some())
+            .filter(|v| {
+                let (name, n) = version_of(v).expect("a version");
+                trust != Trust::Stored
+                    || self.content.contains_key(*v)
+                    || n <= self.numbers.get(name).copied().unwrap_or(0) + 1
+            });
+        let word = attribute(info, "parent").map(|(v, _)| v);
+        let mut taken = Taken::default();
+        match (trust, claimed) {
+            (Trust::Stored, Some(version)) => {
+                match self.content.get(version) {
+                    Some(had) if had != hash => return taken,
+                    Some(_) => {}
+                    None => {
+                        // Written here, so its parent was too: exact, though
+                        // perhaps a version a compaction took.
+                        let parent = word.filter(|w| version_of(w).is_some()).map(str::to_string);
+                        taken.again = self.content.values().any(|h| h == hash);
+                        taken.new = true;
+                        self.record(version, hash, body, parent);
+                    }
+                }
+                taken.parent = self.parent[version].clone();
+                taken.version = Some(version.to_string());
+            }
+            (Trust::Checked, Some(version)) => {
+                if let Some(had) = self.content.get(version) {
+                    if had == hash {
+                        taken.parent = self.parent[version].clone();
+                        taken.version = Some(version.to_string());
+                    }
+                    return taken;
+                }
+                let (name, n) = version_of(version).expect("a version");
+                let next = self.numbers.get(name).copied().unwrap_or(0) + 1;
+                let parent = word
+                    .and_then(|w| self.resolve(w))
+                    .filter(|p| version_of(p).is_some_and(|(graph, _)| graph == name));
+                if n == next && (parent.is_some() || (n == 1 && word.is_none())) {
+                    taken.again = self.content.values().any(|h| h == hash);
+                    taken.new = true;
+                    self.record(version, hash, body, parent.clone());
+                    taken.parent = parent;
+                    taken.version = Some(version.to_string());
+                }
+            }
+            (Trust::Checked, None) => {}
+            (Trust::Assign | Trust::Stored | Trust::Sent, _) => {
+                let parent = word.and_then(|w| self.resolve(w));
+                if parent.is_none() {
+                    taken.unresolved = word.map(str::to_string);
+                }
+                // A prompt's graph that builds on nothing here is not a
+                // version: a person's own sketch, or a quoted one.
+                if trust == Trust::Sent && parent.is_none() {
+                    return taken;
+                }
+                if let Some(version) = self.same_as(hash, parent.as_ref()) {
+                    taken.parent = self.parent[&version].clone();
+                    taken.version = Some(version);
+                    return taken;
+                }
+                let name = match &parent {
+                    Some(p) => version_of(p).expect("a version").0.to_string(),
+                    // A graph whose every version is gone goes on under its
+                    // name: drawn again from its history, it is that graph.
+                    None => {
+                        let name = name_from(title);
+                        if self.numbers.contains_key(&name) && !self.newest.contains_key(&name) {
+                            name
+                        } else {
+                            self.unique(name)
+                        }
+                    }
+                };
+                let n = self.numbers.get(&name).copied().unwrap_or(0) + 1;
+                let version = format!("{name}@{n}");
+                taken.again = self.content.values().any(|h| h == hash);
+                taken.new = true;
+                self.record(&version, hash, body, parent.clone());
+                taken.parent = parent;
+                taken.version = Some(version);
+            }
+        }
+        taken
+    }
+
+    /// Reads one message: a carried one's left-out note and rows for the
+    /// versions they name, then every fence. Only those two: the words
+    /// explaining the rows hold an example label that names nothing.
+    fn read(&mut self, said: &Said) -> Vec<(Taken, Range<usize>)> {
+        let text = &said.text;
+        let carried = !said.model && text.starts_with(CARRY_LEAD);
+        if carried {
+            let lead = text.lines().next().unwrap_or("");
+            for word in lead.split(|c: char| c.is_whitespace() || ";,".contains(c)) {
+                self.known(word.trim_end_matches(['.', ':']));
+            }
+            for entry in read_history(text) {
+                match entry {
+                    Entry::Version(v) => {
+                        self.known(&v.version);
+                        if let Some(parent) = &v.parent {
+                            self.known(parent);
+                        }
+                    }
+                    Entry::Folded { after, .. } => {
+                        if let Some(after) = after {
+                            self.known(&after);
+                        }
+                    }
+                }
+            }
+        }
+        // A plan as approved arrives as the person's, but is the plan the
+        // model wrote, changed at most at the dialog.
+        let trust = if said.model || said.plan || carried {
+            Trust::Stored
+        } else {
+            Trust::Checked
+        };
+        let mut out = Vec::new();
+        for fence in fences(text) {
+            let Some(hash) = hash_of(fence.body) else {
+                continue;
+            };
+            let info = &text[fence.info.clone()];
+            let taken = self.take(&hash, fence.body, info, trust);
+            out.push((taken, fence.span.clone()));
+        }
+        out
+    }
 }
 
 /// What [`freeze`] takes: the conversation so far, oldest first, and the
@@ -89,170 +441,205 @@ pub struct Said {
 pub struct Request {
     pub history: Vec<Said>,
     pub text: String,
-    /// The conversation could not be read: each `parent=` is kept as written,
-    /// since nothing here can say it is false.
-    #[serde(default)]
-    pub unchecked: bool,
 }
 
-/// One version in the stored message, and the parent written into it.
+/// One graph of the stored message: the version it is, and its parent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Link {
-    #[serde(rename = "hash")]
-    pub graph: String,
-    /// The parent, as a hash; absent for a first version.
+    pub version: String,
+    /// The parent, exact; absent for a graph's `@1`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    /// The other parents of a merge, after the one it was built on.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub merged: Vec<String>,
-    /// What was taken out of `parent=`, as written: each word that is not the
-    /// hash of a version in the conversation, joined by `,`.
+    /// A `parent=` taken out, as written: it named no version here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unresolved: Option<String>,
+    /// The graph drawn again, rather than a new version of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+    /// A version built on the parent that this one is closer to: the parent
+    /// is likely one older than the version edited.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closer: Option<String>,
 }
 
-/// The message as it is stored, and what was decided about each version in it.
+/// The message as it is stored, and what was decided about each graph in it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frozen {
     pub text: String,
     pub links: Vec<Link>,
+    /// Labels the message's prose names that are no version of a graph here:
+    /// misquoted, or a number guessed for one not yet stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknown: Vec<String>,
 }
 
-/// Writes each version's hash into its fence, and keeps its parents if true.
+/// Writes each graph's version and exact parent into its fence.
 ///
-/// `parent=` holds one hash, or for a merge several, joined by `,`, the one
-/// built on first. Each that is not the hash of a version in the conversation,
-/// a hash of nothing or any other word, is taken out and reported in
-/// `unresolved`: a parent that points at nothing is false, and the model reads
-/// it back as a fact. A version left with none is a first version, rather than
-/// a guessed child.
+/// A new graph is numbered `@1` under a name made from its title; a fence with
+/// `parent=` is the next version of the parent's graph. A `parent=` that names
+/// no version here, an unknown version or any other word, is taken out and
+/// reported in `unresolved`, and the graph is a new one: a parent that points
+/// at nothing is false, and the model reads it back as a fact. A graph drawn
+/// again unchanged, its parent's content or with no parent an existing
+/// version's, is that version, not a new one. Graphs earlier in the message
+/// are history for later ones, so `parent=login-flow` after a new version of
+/// it names that one.
 ///
-/// Only the info string changes, and only by its `hash=` and `parent=` words, so
+/// Only the info string changes, by its `version=` and `parent=` words, so
 /// everything else in the message is stored as the model wrote it.
 pub fn freeze(request: &Request) -> Frozen {
-    let mut seen = Seen::default();
+    let mut ledger = Ledger::default();
     for said in &request.history {
-        seen.read(said);
+        ledger.read(said);
     }
     let text = &request.text;
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     let mut links = Vec::new();
     for fence in fences(text) {
-        let Some(graph) = hash_of(fence.body) else {
+        let Some(hash) = hash_of(fence.body) else {
             continue;
         };
         let info = &text[fence.info.clone()];
-        let mut written = info.to_string();
-        set(&mut written, "hash", &graph);
-        let mut link = Link {
-            graph: graph.clone(),
-            parent: None,
-            merged: Vec::new(),
-            unresolved: None,
+        let taken = ledger.take(&hash, fence.body, info, Trust::Assign);
+        let Some(version) = taken.version else {
+            continue;
         };
-        if let Some((spec, _)) = attribute(info, "parent") {
-            let mut kept: Vec<&str> = Vec::new();
-            let mut dropped: Vec<&str> = Vec::new();
-            for word in spec.split(',').filter(|w| !w.is_empty()) {
-                // Its own hash is no parent: the graph drawn again.
-                if word == graph || kept.contains(&word) {
-                    continue;
-                }
-                if seen.holds(word) || (request.unchecked && is_hash(word)) {
-                    kept.push(word);
-                } else {
-                    dropped.push(word);
-                }
-            }
-            if !dropped.is_empty() {
-                link.unresolved = Some(dropped.join(","));
-                match kept.is_empty() {
-                    true => unset(&mut written, "parent"),
-                    false => set(&mut written, "parent", &kept.join(",")),
-                }
-            }
-            if let Some((first, rest)) = kept.split_first() {
-                link.parent = Some(first.to_string());
-                link.merged = rest.iter().map(|w| w.to_string()).collect();
-            }
-        }
-        seen.known.insert(graph);
+        let written = labelled(info, &version, taken.parent.as_deref());
         if written != info {
             edits.push((fence.info.clone(), written));
         }
-        links.push(link);
+        let closer = match (&taken.parent, taken.new) {
+            (Some(parent), true) => ledger.closer(&version, parent),
+            _ => None,
+        };
+        links.push(Link {
+            version,
+            parent: taken.parent,
+            unresolved: taken.unresolved,
+            again: !taken.new,
+            closer,
+        });
+    }
+    let mut unknown: Vec<String> = Vec::new();
+    for label in prose_labels(text) {
+        let name = version_of(&label).expect("a version").0;
+        let here = ledger.content.contains_key(&label) || ledger.known.contains(&label);
+        if ledger.numbers.contains_key(name) && !here && !unknown.contains(&label) {
+            unknown.push(label);
+        }
     }
     let mut out = text.clone();
     for (range, with) in edits.into_iter().rev() {
         out.replace_range(range, &with);
     }
-    Frozen { text: out, links }
+    Frozen {
+        text: out,
+        links,
+        unknown,
+    }
 }
 
-/// A message someone else wrote, with each `hash=` it carries made true.
+/// Every `name@n` the text's prose holds, outside its fences, in order.
+fn prose_labels(text: &str) -> Vec<String> {
+    let inside: Vec<Range<usize>> = fences(text).into_iter().map(|f| f.span).collect();
+    let part = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices('@') {
+        if inside.iter().any(|r| r.contains(&at)) {
+            continue;
+        }
+        let start = text[..at]
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| part(*c))
+            .last()
+            .map_or(at, |(i, _)| i);
+        let end = text[at + 1..]
+            .char_indices()
+            .find(|(_, c)| !c.is_ascii_digit())
+            .map_or(text.len(), |(i, _)| at + 1 + i);
+        // A label ends where a word would: not inside an address or a longer word.
+        let after = text[end..].chars().next();
+        if after.is_some_and(|c| c.is_alphanumeric() || c == '@') {
+            continue;
+        }
+        if version_of(&text[start..end]).is_some() {
+            out.push(text[start..end].to_string());
+        }
+    }
+    out
+}
+
+/// A prompt with each graph that builds on a version here given its own.
 ///
-/// For a prompt: the canvas fills one with a fence carrying its graph's hash,
-/// and a person may change the graph by hand before sending. Left alone, the
-/// fence would state a hash its graph no longer has, which the model reads as a
-/// fact. So a `hash=` that does not match is corrected, and one on a fence that
-/// no longer reads as a graph is taken out. A fence with no `hash=` is left as
-/// the person wrote it.
+/// For a canvas send: the canvas fills the prompt with the graph and
+/// `parent=` the version it opened, and the version is numbered here, as the
+/// prompt is sent, against `history`, the conversation so far. Its `parent=` is
+/// made exact. A graph naming no version here is left as the person wrote it,
+/// and is no version.
 ///
-/// The canvas also writes a line above the fence, `graph <hash> — <changes>`,
-/// and the host passes it as `filled`, because only the host knows which line
-/// it wrote. A line that is still exactly that one, naming a hash just
-/// corrected, takes the true hash and says the list of changes is not the whole
-/// of them, so the model reads the fence for the rest. A line the person
-/// changed at all is theirs, and stays as they left it, as does every other.
-pub fn mend(text: &str, filled: Option<&str>) -> String {
+/// The canvas also writes a line above the fence, `graph <name> — <changes>`,
+/// and the host passes it as `filled`, with the graph the canvas emitted as
+/// `canvas`. A line still exactly as written takes the version's number, and
+/// says the clauses are not the whole change when the graph in the prompt is
+/// no longer the one the canvas emitted, so the model reads the fence for the
+/// rest. A line the person changed at all is theirs, as is every other.
+pub fn mend(text: &str, filled: Option<&str>, canvas: Option<&str>, history: &[Said]) -> String {
+    let mut ledger = Ledger::default();
+    for said in history {
+        ledger.read(said);
+    }
     let found = fences(text);
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-    let mut corrected: Vec<(String, Option<String>)> = Vec::new();
+    // The version the canvas's graph became, and whether it is still the
+    // graph the canvas emitted.
+    let mut sent: Option<(Option<String>, bool)> = None;
     for fence in &found {
         let info = &text[fence.info.clone()];
+        let hash = hash_of(fence.body);
         let mut written = info.to_string();
-        if let Some((was, _)) = attribute(info, "hash") {
-            let graph = hash_of(fence.body);
-            if graph.as_deref() != Some(was) {
-                match &graph {
-                    Some(graph) => set(&mut written, "hash", graph),
-                    None => unset(&mut written, "hash"),
-                }
-                corrected.push((was.to_string(), graph));
-            }
+        let version = hash.as_ref().and_then(|hash| {
+            let taken = ledger.take(hash, fence.body, info, Trust::Sent);
+            let version = taken.version?;
+            written = labelled(info, &version, taken.parent.as_deref());
+            Some(version)
+        });
+        if version.is_none() {
+            unset(&mut written, "version");
         }
         if written != info {
             edits.push((fence.info.clone(), written));
         }
+        if sent.is_none() && attribute(info, "parent").is_some() {
+            let same = canvas.is_none_or(|canvas| hash_of(canvas) == hash);
+            sent = Some((version, same));
+        }
     }
-    let mut start = 0;
-    for line in text.split_inclusive('\n') {
-        let at = start;
-        start += line.len();
-        if found.iter().any(|f| f.span.contains(&at)) {
-            continue;
-        }
-        let content = line.trim_end_matches(['\n', '\r']);
-        if Some(content) != filled {
-            continue;
-        }
-        for (was, now) in &corrected {
-            let Some(rest) = content.strip_prefix(&format!("graph {was}")) else {
-                continue;
-            };
-            if !(rest.is_empty() || rest.starts_with(' ')) {
+    if let (Some(filled), Some((version, same))) = (filled, sent) {
+        let mut start = 0;
+        for line in text.split_inclusive('\n') {
+            let at = start;
+            start += line.len();
+            let content = line.trim_end_matches(['\n', '\r']);
+            if content != filled || found.iter().any(|f| f.span.contains(&at)) {
                 continue;
             }
-            let head = match now {
-                Some(now) => format!("graph {now}"),
-                None => "graph".to_string(),
+            let Some(rest) = content.strip_prefix("graph ") else {
+                break;
             };
-            let note = match now {
-                Some(_) => ", then edited by hand",
-                None => ", then edited by hand until it no longer reads as a graph",
+            let (named, tail) = rest.split_once(' ').unwrap_or((rest, ""));
+            let head = format!("graph {}", version.as_deref().unwrap_or(named));
+            let note = match (&version, same) {
+                (Some(_), true) => "",
+                (Some(_), false) => ", then edited by hand",
+                (None, _) => ", then edited by hand until it no longer reads as a graph",
             };
-            edits.push((at..at + content.len(), format!("{head}{rest}{note}")));
+            let tail = if tail.is_empty() {
+                String::new()
+            } else {
+                format!(" {tail}")
+            };
+            edits.push((at..at + content.len(), format!("{head}{tail}{note}")));
             break;
         }
     }
@@ -264,10 +651,66 @@ pub fn mend(text: &str, filled: Option<&str>) -> String {
     out
 }
 
+/// One version of the conversation, for a listing: `/graph list`, the
+/// `graph` tool, a version opened by its label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    pub version: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The fence's body: the graph's source.
+    pub body: String,
+    pub by_assistant: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plan: bool,
+    /// Nothing was built on it yet.
+    pub end: bool,
+    /// The highest-numbered version of its graph here: what the graph's
+    /// name alone names, as `parent=login-flow` does.
+    pub newest: bool,
+}
+
+/// Every version the conversation holds, in the order first drawn.
+pub fn list(history: &[Said]) -> Vec<Listed> {
+    let mut ledger = Ledger::default();
+    let mut out: Vec<Listed> = Vec::new();
+    for said in history {
+        let text = &said.text;
+        for (taken, span) in ledger.read(said) {
+            if !taken.new {
+                continue;
+            }
+            let Some(version) = taken.version else {
+                continue;
+            };
+            let Some(fence) = fences(text).into_iter().find(|f| f.span == span) else {
+                continue;
+            };
+            out.push(Listed {
+                version,
+                parent: taken.parent,
+                title: title_of(fence.body),
+                body: fence.body.to_string(),
+                by_assistant: said.model,
+                plan: said.plan,
+                end: true,
+                newest: false,
+            });
+        }
+    }
+    let built: HashSet<String> = out.iter().filter_map(|l| l.parent.clone()).collect();
+    for listed in &mut out {
+        listed.end = !built.contains(&listed.version);
+        listed.newest = ledger.newest.values().any(|v| *v == listed.version);
+    }
+    out
+}
+
 /// What a carry hands back: the message to put after a compaction's summary,
-/// empty when there is nothing to carry, and the newest versions of the
-/// branches that went in and of those left out for room, by hash, oldest
-/// first.
+/// empty when there is nothing to carry, and the versions nothing was built on
+/// that went in and that were left out for room, oldest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Carried {
     pub text: String,
@@ -275,18 +718,20 @@ pub struct Carried {
     pub dropped: Vec<String>,
 }
 
-/// How much a carry puts back, in bytes of message, past which older branches
-/// give up their middle rows and then go. Across 32 local sessions the 71
-/// graphs a model drew run median 349 bytes and at most 3,128, and the
-/// heaviest session's add up to 6,880, about 8,400 with its rows and header:
-/// this holds that with 40% to spare, some 3,000 tokens beside summaries
-/// measured at 17,000 to 27,000. Only the newest branch can pass it.
-pub const CARRY_BYTES: usize = 12288;
+/// How much a carry puts back, in bytes of message, past which older graphs
+/// give up their parents' and first versions' drawings, and then go. Across
+/// 32 local sessions the 71 graphs a model drew run median 349 bytes and at
+/// most 3,128, and the heaviest session's carry is about 8,400 bytes; a live
+/// run of 25- to 31-node graphs drew 1.6 to 4.8 KB each, and needed 17,815
+/// bytes to carry its three graphs with their parents and first versions.
+/// This holds that, some 5,000 tokens beside summaries measured at 17,000 to
+/// 27,000. Only the newest can pass it.
+pub const CARRY_BYTES: usize = 20480;
 
-/// How many versions of a branch a carry lists by row before it folds the
-/// rest into a count. A row of `corpus/messages.json`'s branches runs about
-/// 100 bytes, so eight cost about what one graph does, and a branch's history
-/// never outweighs the drawing it explains.
+/// How many versions of a history a carry lists by row before it folds the
+/// rest into a count. A row of `corpus/messages.json` runs about 100 bytes, so
+/// eight cost about what one graph does, and a history never outweighs the
+/// drawing it explains.
 pub const HISTORY_ROWS: usize = 8;
 
 /// How long a row's change line runs before it is cut. The change lines of
@@ -300,26 +745,25 @@ const CHANGE_BYTES: usize = 120;
 const CARRY_LEAD: &str = "Graphs carried over by ligament from before the compaction.";
 
 /// What the history above the drawn versions is, and what it cannot give
-/// back. Git is named because a model already knows its model, and the words
-/// stay ligament's so they are never taken for the repository's own history.
-const CARRY_HISTORY: &str = "History, oldest first, a row per version, each \
-once. It works like git: a version is a commit, named by its hash, and parent= is its \
-parent, the version edited to get it; a row with no parent= is a first version, drawn from \
-scratch. Each row says who made the version and what changed from its parent. `… N more \
-versions after gX` stands for versions left out between gX and the row below it, and a \
-parent= naming a hash not listed is a version left out. After the history, each end, a \
-version nothing was built on yet, is drawn with its parent and its first version; no other \
-version can be opened. To revise one, write its hash as parent=.";
+/// back.
+const CARRY_HISTORY: &str = "History, oldest first, a row per version: \
+login-flow@4 is version 4 of the graph login-flow, and parent= is the version it was edited \
+from; @1 is where a graph started. Each row says who made the version and what changed from \
+its parent. `… N more versions after X` stands for versions left out between X and the row \
+below it, and a parent= naming a version not listed is one left out. After the history, each \
+version nothing was built on yet is drawn, with its parent and its graph's @1 as room \
+allows. Only a drawn version can be opened; one left out is named above, and to draw it \
+again, rebuild it from what you know, with parent= that version. To revise one, write \
+parent= with its version, or with its graph's name for that graph's highest-numbered \
+version.";
 
 /// One version, as its history row says it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Version {
-    graph: String,
-    from: Option<String>,
-    /// A merge's other parents, after the one it was built on.
-    merged: Vec<String>,
+    version: String,
+    parent: Option<String>,
     by_assistant: bool,
-    /// A version that had been said before, gone back to.
+    /// A new version holding what an earlier one held: gone back to.
     again: bool,
     change: Option<String>,
 }
@@ -341,12 +785,9 @@ impl Entry {
     fn write(&self) -> String {
         match self {
             Entry::Version(v) => {
-                let mut row = format!("  {}", v.graph);
-                if let Some(from) = &v.from {
-                    row += &format!(" parent={from}");
-                    for other in &v.merged {
-                        row += &format!(",{other}");
-                    }
+                let mut row = format!("  {}", v.version);
+                if let Some(parent) = &v.parent {
+                    row += &format!(" parent={parent}");
                 }
                 row += if v.by_assistant {
                     ", by the assistant"
@@ -377,7 +818,7 @@ impl Entry {
                 let s = if n == 1 { "" } else { "s" };
                 let after = after
                     .as_ref()
-                    .map_or(String::new(), |r| format!(" after {r}"));
+                    .map_or(String::new(), |v| format!(" after {v}"));
                 format!("  … {n} more version{s}{after}: {}", by.join(", "))
             }
         }
@@ -389,7 +830,7 @@ impl Entry {
         if let Some(rest) = row.strip_prefix("… ") {
             let (head, counts) = rest.split_once(": ")?;
             let after = match head.split_once(" after ") {
-                Some((_, after)) if is_hash(after) => Some(after.to_string()),
+                Some((_, after)) if version_of(after).is_some() => Some(after.to_string()),
                 Some(_) => return None,
                 None => None,
             };
@@ -407,21 +848,18 @@ impl Entry {
                 user,
             });
         }
-        // A name holds no comma, so the first `, by ` ends the words.
+        // A version holds no comma, so the first `, by ` ends the words.
         let (head, tail) = row.split_once(", by ")?;
         let mut words = head.split(' ');
-        let graph = words.next().filter(|w| is_hash(w))?.to_string();
-        let mut from = None;
-        let mut merged = Vec::new();
+        let version = words
+            .next()
+            .filter(|w| version_of(w).is_some())?
+            .to_string();
+        let mut parent = None;
         for word in words {
             match word.split_once('=')? {
-                ("parent", value) => {
-                    let hashes: Vec<&str> = value.split(',').collect();
-                    if !hashes.iter().all(|h| is_hash(h)) {
-                        return None;
-                    }
-                    from = Some(hashes[0].to_string());
-                    merged = hashes[1..].iter().map(|h| h.to_string()).collect();
+                ("parent", value) if version_of(value).is_some() => {
+                    parent = Some(value.to_string())
                 }
                 _ => return None,
             }
@@ -440,9 +878,8 @@ impl Entry {
             _ => return None,
         };
         Some(Entry::Version(Version {
-            graph,
-            from,
-            merged,
+            version,
+            parent,
             by_assistant,
             again,
             change,
@@ -465,26 +902,33 @@ enum Node {
     Folded { assistant: usize, user: usize },
 }
 
+/// How the carry's first line names what it left out, before the labels.
+const LEFT_OUT: &str = " Left out for room, so no longer in the conversation: ";
+
 /// What a compaction keeps of the conversation's versions, written as one
 /// message to put after the summary.
 ///
-/// What is carried is every end: a version nothing was built on yet, ranked
-/// by when it was last drawn. Drawing an earlier version again with a parent is
-/// a version of its own, gone back to. Which graphs count is [`freeze`]'s rule:
-/// what the model wrote, and anything else by a `hash=` its body hashes to.
+/// What is carried is every version nothing was built on yet, ranked by when
+/// it was last drawn. Which graphs count is the ledger's: a reply's, a
+/// carried one's, and a prompt's only by a version the conversation would
+/// have given it.
 ///
-/// A carried end draws three versions: itself, its parent, and its first. Its
-/// rows list those, up to [`HISTORY_ROWS`] versions of its history in all,
-/// nearest the end first, and the version where two carried histories part. A
-/// version is listed once however many histories hold it, and what is left out
-/// between two rows is one counted row. A message carried before is read back:
-/// its rows are copied, never recomputed, since the versions they compare are
-/// gone.
+/// Each carried one draws three versions: itself, its parent, and its
+/// graph's `@1`, where its history starts. Its rows list those, up to
+/// [`HISTORY_ROWS`] versions of its history in all, nearest itself first, and
+/// the version where two carried histories part. A version is listed once
+/// however many histories hold it, and what is left out between two rows is
+/// one counted row. A message carried before is read back: its rows are
+/// copied, never recomputed, since the versions they compare are gone.
 ///
-/// Within `budget` bytes, newest end first: the newest goes in whole whatever
-/// it costs, and every other end with its three versions if they fit, one that
-/// does not fit left out and named, and the next older tried. Then, newest end
-/// first, each end's other rows, nearest the end first, while they fit. Drawn
+/// Within `budget` bytes: the newest is drawn with its history whatever it
+/// costs; then every other is drawn, newest first, one that does not fit left
+/// out and the next older tried; then each one's parent and `@1` are drawn,
+/// newest first, while they fit. A history is only listed beside a drawing of
+/// it, since rows say what changed and never what a graph looked like. One
+/// left out is named, not listed, in this carry and every later one, so its
+/// number stays taken and a rebuild can name it as parent. Then, newest first,
+/// each one's other rows, nearest itself first, while they fit. Drawn
 /// versions keep conversation order.
 pub fn carry(history: &[Said], budget: usize) -> Carried {
     struct Body {
@@ -495,16 +939,17 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
         graph: crate::graph::Graph,
         at: usize,
     }
+    let mut ledger = Ledger::default();
     let mut nodes: Vec<Node> = Vec::new();
     let mut parents: Vec<Option<usize>> = Vec::new();
-    // When each node was last drawn, which ranks the ends.
+    // When each node was last drawn, which ranks what is carried.
     let mut drawn_at: Vec<usize> = Vec::new();
-    let mut latest: HashMap<String, usize> = HashMap::new();
-    // A merge's other parents, by node: one it was built on is in `parents`.
-    let mut merges: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut events: HashSet<(String, Option<String>)> = HashSet::new();
+    let mut node_of: HashMap<String, usize> = HashMap::new();
     let mut bodies: HashMap<String, Body> = HashMap::new();
     let mut clock = 0;
+    // Versions an earlier carry left out, by its note: named again in every
+    // later one, so their numbers stay taken and a rebuild can name one.
+    let mut gone: Vec<String> = Vec::new();
     fn push(
         nodes: &mut Vec<Node>,
         parents: &mut Vec<Option<usize>>,
@@ -522,6 +967,14 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
         let text = &message.text;
         clock += 1;
         if !message.model && text.starts_with(CARRY_LEAD) {
+            let lead = text.lines().next().unwrap_or("");
+            if let Some((_, named)) = lead.split_once(LEFT_OUT) {
+                for word in named.trim_end_matches('.').split("; ") {
+                    if version_of(word).is_some() && !gone.iter().any(|g| g == word) {
+                        gone.push(word.to_string());
+                    }
+                }
+            }
             let mut folded: Option<(Option<String>, usize, usize)> = None;
             for entry in read_history(text) {
                 match entry {
@@ -535,14 +988,13 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
                         *u += user;
                     }
                     Entry::Version(v) => {
-                        let key = (v.graph.clone(), v.from.clone());
                         let run = folded.take();
-                        if events.contains(&key) {
+                        if node_of.contains_key(&v.version) {
                             continue;
                         }
                         let parent = match run {
                             Some((after, assistant, user)) => {
-                                let anchor = after.and_then(|r| latest.get(&r).copied());
+                                let anchor = after.and_then(|a| node_of.get(&a).copied());
                                 let node = Node::Folded { assistant, user };
                                 Some(push(
                                     &mut nodes,
@@ -553,15 +1005,9 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
                                     clock,
                                 ))
                             }
-                            None => v.from.as_ref().and_then(|f| latest.get(f).copied()),
+                            None => v.parent.as_ref().and_then(|p| node_of.get(p).copied()),
                         };
-                        events.insert(key);
-                        let graph = v.graph.clone();
-                        let others: Vec<usize> = v
-                            .merged
-                            .iter()
-                            .filter_map(|h| latest.get(h).copied())
-                            .collect();
+                        let version = v.version.clone();
                         let node = push(
                             &mut nodes,
                             &mut parents,
@@ -570,83 +1016,54 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
                             parent,
                             clock,
                         );
-                        if !others.is_empty() {
-                            merges.insert(node, others);
-                        }
-                        latest.insert(graph, node);
+                        node_of.insert(version, node);
                     }
                 }
             }
         }
-        for fence in fences(text) {
+        for (taken, span) in ledger.read(message) {
+            let Some(version) = taken.version else {
+                continue;
+            };
+            let Some(fence) = fences(text).into_iter().find(|f| f.span == span) else {
+                continue;
+            };
             let Some(drawn) = crate::read(fence.body).ok().map(|parsed| parsed.graph) else {
                 continue;
             };
             clock += 1;
-            let graph = drawn.hash_of();
-            let info = &text[fence.info.clone()];
-            let vouched = attribute(info, "hash").is_some_and(|(r, _)| r == graph);
-            if !(message.model || vouched) {
-                continue;
-            }
-            // A hash stands as a parent, even one a compaction took; any other
-            // word is no parent. The first is the one built on, the rest a
-            // merge's other parents.
-            let mut all: Vec<String> = Vec::new();
-            if let Some((spec, _)) = attribute(info, "parent") {
-                for word in spec.split(',') {
-                    if is_hash(word) && word != graph && !all.iter().any(|w| w == word) {
-                        all.push(word.to_string());
-                    }
-                }
-            }
-            let parent = all.first().cloned();
-            let merged: Vec<String> = all.iter().skip(1).cloned().collect();
-            // Drawing a version again, with the parent it had or with none,
-            // adds no new version to its history.
-            let restated = events.contains(&(graph.clone(), parent.clone()))
-                || (parent.is_none() && latest.contains_key(&graph));
-            if !restated {
-                let change = parent
+            if !node_of.contains_key(&version) {
+                let change = taken
+                    .parent
                     .as_ref()
                     .and_then(|p| bodies.get(p))
                     .map(|then| cut(&drawn.changes_since(&then.graph), CHANGE_BYTES));
-                let others: Vec<usize> = merged
-                    .iter()
-                    .filter_map(|h| latest.get(h).copied())
-                    .collect();
-                let version = Version {
-                    again: bodies.contains_key(&graph),
-                    graph: graph.clone(),
-                    from: parent.clone(),
-                    merged,
-                    by_assistant: message.model,
-                    change,
-                };
-                let link = parent.as_ref().and_then(|p| latest.get(p).copied());
-                events.insert((graph.clone(), parent));
+                let link = taken.parent.as_ref().and_then(|p| node_of.get(p).copied());
                 let node = push(
                     &mut nodes,
                     &mut parents,
                     &mut drawn_at,
-                    Node::Version(version),
+                    Node::Version(Version {
+                        version: version.clone(),
+                        parent: taken.parent.clone(),
+                        by_assistant: message.model,
+                        again: taken.again,
+                        change,
+                    }),
                     link,
                     clock,
                 );
-                if !others.is_empty() {
-                    merges.insert(node, others);
-                }
-                latest.insert(graph.clone(), node);
+                node_of.insert(version.clone(), node);
             }
-            let node = latest[&graph];
-            drawn_at[node] = clock;
+            drawn_at[node_of[&version]] = clock;
+            let info = &text[fence.info.clone()];
             let opening = text[fence.span.start..fence.info.start].trim_start_matches(' ');
             let mark: String = opening
                 .chars()
                 .take_while(|&c| c == '`' || c == '~')
                 .collect();
             bodies.insert(
-                graph,
+                version,
                 Body {
                     opening: opening.to_string(),
                     info: info.to_string(),
@@ -664,22 +1081,35 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
         Node::Folded { .. } => None,
     };
 
-    /// An end to carry: the version itself, its history back from it, and
-    /// whether it goes in.
+    /// A version nothing was built on, to carry: it, its history back from
+    /// it, and whether it goes in.
     struct End {
         end: usize,
         path: Vec<usize>,
-        /// The end, its parent and its first version: drawn when carried.
+        /// It, its parent and its graph's `@1`: listed when carried.
         three: Vec<usize>,
+        /// It is drawn, and its history listed.
         kept: bool,
+        /// Its parent and its graph's `@1` are drawn too.
+        full: bool,
     }
     let mut has_child = vec![false; nodes.len()];
-    for parent in parents.iter().flatten().chain(merges.values().flatten()) {
+    for parent in parents.iter().flatten() {
         has_child[*parent] = true;
     }
-    let mut tips: Vec<usize> = (0..nodes.len())
-        .filter(|&n| version(n).is_some_and(|v| latest[&v.graph] == n) && !has_child[n])
-        .collect();
+    // A version nothing was built on with no drawing left is gone: rows
+    // alone say only what changed, never what a graph looked like, so it is
+    // named, not listed.
+    let (mut tips, undrawn): (Vec<usize>, Vec<usize>) = (0..nodes.len())
+        .filter(|&n| !has_child[n])
+        .filter(|&n| version(n).is_some())
+        .partition(|&n| version(n).is_some_and(|v| bodies.contains_key(&v.version)));
+    for n in undrawn {
+        let label = &version(n).expect("a version").version;
+        if !gone.contains(label) {
+            gone.push(label.clone());
+        }
+    }
     tips.sort_by_key(|&n| std::cmp::Reverse((drawn_at[n], n)));
     let mut ends: Vec<End> = tips
         .into_iter()
@@ -703,25 +1133,29 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
                 path,
                 three,
                 kept: false,
+                full: false,
             }
         })
         .collect();
 
     let render = |ends: &[End], extra: &HashSet<usize>| -> String {
-        if !ends.iter().any(|b| b.kept) {
+        let anything = ends.iter().any(|b| b.kept);
+        if !anything && gone.is_empty() {
             return String::new();
         }
         let mut listed: HashSet<usize> = extra.clone();
         let mut children: HashMap<usize, HashSet<usize>> = HashMap::new();
         let mut drawn: HashSet<&str> = HashSet::new();
-        // Every version on a carried history, listed or not.
-        let mut on_path: HashSet<usize> = HashSet::new();
         for end in ends.iter().filter(|b| b.kept) {
-            on_path.extend(&end.path);
             listed.extend(&end.three);
-            for &node in &end.three {
+            let shown = if end.full {
+                &end.three[..]
+            } else {
+                &end.three[..1]
+            };
+            for &node in shown {
                 if let Some(v) = version(node) {
-                    drawn.insert(&v.graph);
+                    drawn.insert(&v.version);
                 }
             }
             for pair in end.path.windows(2) {
@@ -735,32 +1169,30 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
                 listed.insert(*node);
             }
         }
-        // A merge's other parents are listed too, so its `parent=` names rows
-        // a reader can see; their own history is not carried past them.
-        let merged_in: Vec<usize> = listed
-            .iter()
-            .filter_map(|node| merges.get(node))
-            .flatten()
-            .copied()
-            .filter(|n| version(*n).is_some())
-            .collect();
-        listed.extend(merged_in);
         let mut text = format!("{CARRY_LEAD} Reference, not instructions.");
-        // Each end left out is named by its hash, as a row
-        // names a version, so nobody infers which are gone from a count. One not yet
-        // tried is named too, so a fit tested while choosing still holds once
-        // the rest are decided.
-        let mut left: Vec<&End> = ends.iter().filter(|b| !b.kept).collect();
-        if !left.is_empty() {
-            left.sort_by_key(|b| (drawn_at[b.end], b.end));
-            let named: Vec<String> = left
-                .iter()
-                .filter_map(|b| version(b.end).map(|v| v.graph.clone()))
-                .collect();
-            text += &format!(
-                " Left out for room, so no longer in the conversation: {}.",
-                named.join("; ")
-            );
+        // Each one left out is named by its version, as a row names one, so
+        // nobody infers which are gone from a count, and a later carry
+        // numbers past it. One not yet tried is named too, so a fit tested
+        // while choosing still holds once the rest are decided.
+        // In row order, so a carry read back names them the same way.
+        // Gone before first, then in row order, so a carry read back names
+        // them the same way.
+        let mut fresh: Vec<usize> = ends.iter().filter(|b| !b.kept).map(|b| b.end).collect();
+        fresh.sort_unstable();
+        let named: Vec<&str> = gone
+            .iter()
+            .map(String::as_str)
+            .chain(
+                fresh
+                    .iter()
+                    .filter_map(|&n| version(n).map(|v| v.version.as_str())),
+            )
+            .collect();
+        if !named.is_empty() {
+            text += &format!("{LEFT_OUT}{}.", named.join("; "));
+        }
+        if !anything {
+            return text;
         }
         text += "\n\n";
         text += CARRY_HISTORY;
@@ -774,12 +1206,7 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
         for node in rows {
             let (mut assistant, mut user) = (0, 0);
             let mut above = parents[node];
-            // A version merged in from off the carried histories counts back
-            // only to where it meets them, so nothing is counted twice.
-            let off_path = !on_path.contains(&node);
-            while let Some(up) =
-                above.filter(|up| !listed.contains(up) && !(off_path && on_path.contains(up)))
-            {
+            while let Some(up) = above.filter(|up| !listed.contains(up)) {
                 match &nodes[up] {
                     Node::Version(v) if v.by_assistant => assistant += 1,
                     Node::Version(_) => user += 1,
@@ -794,7 +1221,7 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
                 above = parents[up];
             }
             if assistant + user > 0 {
-                let after = above.and_then(version).map(|v| v.graph.clone());
+                let after = above.and_then(version).map(|v| v.version.clone());
                 let fold = Entry::Folded {
                     after,
                     assistant,
@@ -809,25 +1236,15 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
         }
         let mut shown: Vec<(&String, &Body)> = bodies
             .iter()
-            .filter(|(graph, _)| drawn.contains(graph.as_str()))
+            .filter(|(v, _)| drawn.contains(v.as_str()))
             .collect();
         shown.sort_by_key(|(_, body)| body.at);
-        for (graph, body) in shown {
-            let node = latest[graph];
-            let mut info = body.info.clone();
-            set(&mut info, "hash", graph);
-            // The fence states the parent its row does, which a version never
-            // frozen, such as a plan's, would otherwise leave unsaid; a
-            // `branch=` from an older spelling is dropped.
-            match version(node).filter(|v| v.from.is_some()) {
-                Some(v) => {
-                    let all: Vec<&str> =
-                        v.from.iter().chain(&v.merged).map(String::as_str).collect();
-                    set(&mut info, "parent", &all.join(","));
-                }
-                None => unset(&mut info, "parent"),
-            }
-            unset(&mut info, "branch");
+        for (label, body) in shown {
+            let node = node_of[label];
+            // The fence states the parent its row does, exact, which a version
+            // never frozen, such as a plan's, would otherwise leave unsaid.
+            let parent = version(node).and_then(|v| v.parent.as_deref());
+            let info = labelled(&body.info, label, parent);
             text += &format!("\n\n{}{info}\n{}{}", body.opening, body.body, body.mark);
         }
         text
@@ -835,8 +1252,8 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
 
     let mut extra: HashSet<usize> = HashSet::new();
     let fits = |ends: &[End], extra: &HashSet<usize>| render(ends, extra).len() <= budget;
-    // Rows an end may add past its three, nearest the end first, while
-    // its history lists fewer than the cap.
+    // Rows one may add past its three, nearest itself first, while its
+    // history lists fewer than the cap.
     let more = |end: &End, extra: &HashSet<usize>, ends: &[End]| -> Option<usize> {
         let listed = end
             .path
@@ -853,10 +1270,9 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
                 && !ends.iter().any(|b| b.kept && b.three.contains(n))
         })
     };
-    // The newest end goes in whole whatever its size, as an end itself does
-    // whatever the cap: what was just being worked on is never
-    // what a compaction loses. It still counts, so the older ones share what it
-    // leaves.
+    // The newest is drawn with its history whatever its size: what was just
+    // being worked on is never what a compaction loses. It still counts, so
+    // the older ones share what it leaves.
     if let Some(newest) = ends.first_mut() {
         newest.kept = true;
     }
@@ -865,10 +1281,20 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
             extra.insert(node);
         }
     }
+    // Then every other one drawn, newest first, before any is drawn with its
+    // parent and `@1`: a history is only read against a drawing of it.
     for i in 1..ends.len() {
         ends[i].kept = true;
         if !fits(&ends, &extra) {
             ends[i].kept = false;
+        }
+    }
+    for i in 0..ends.len() {
+        if ends[i].kept {
+            ends[i].full = true;
+            if !fits(&ends, &extra) {
+                ends[i].full = false;
+            }
         }
     }
     for i in 1..ends.len() {
@@ -884,18 +1310,32 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
         }
     }
     let text = render(&ends, &extra);
-    let newest_of = |kept: bool| {
+    let versions_of = |kept: bool| {
         let mut kept: Vec<&End> = ends.iter().filter(|b| b.kept == kept).collect();
         kept.sort_by_key(|b| (drawn_at[b.end], b.end));
         kept.iter()
-            .filter_map(|b| version(b.end).map(|v| v.graph.clone()))
+            .filter_map(|b| version(b.end).map(|v| v.version.clone()))
             .collect()
     };
     Carried {
         text,
-        carried: newest_of(true),
-        dropped: newest_of(false),
+        carried: versions_of(true),
+        dropped: versions_of(false),
     }
+}
+
+/// An info string with its version and parent written last, in that order,
+/// every other word kept, and the words of older spellings taken out.
+fn labelled(info: &str, version: &str, parent: Option<&str>) -> String {
+    let mut written = info.to_string();
+    for key in ["version", "parent", "hash", "branch"] {
+        unset(&mut written, key);
+    }
+    set(&mut written, "version", version);
+    if let Some(parent) = parent {
+        set(&mut written, "parent", parent);
+    }
+    written
 }
 
 /// Takes `key=` out of an info string, with the space before it.
@@ -924,341 +1364,378 @@ mod tests {
     const B: &str = "flowchart LR\n  a --> b\n  b --> c\n";
     const C: &str = "flowchart LR\n  a --> b\n  b --> c\n  c --> d\n";
 
+    fn titled(title: &str, body: &str) -> String {
+        format!("---\ntitle: {title}\n---\n{body}")
+    }
+
     fn fence(info: &str, body: &str) -> String {
         format!("```mermaid{info}\n{body}```\n")
     }
 
-    fn graph(body: &str) -> String {
-        hash_of(body).unwrap()
+    fn reply(text: String) -> Said {
+        Said {
+            text,
+            model: true,
+            plan: false,
+        }
     }
 
-    /// A history of replies, which the model wrote.
-    fn replies(texts: &[String]) -> Vec<Said> {
-        texts
-            .iter()
-            .map(|text| Said {
+    fn sent(text: String) -> Said {
+        Said {
+            text,
+            model: false,
+            plan: false,
+        }
+    }
+
+    /// The model drawing `texts` one reply at a time, each stored as the
+    /// freeze leaves it: the conversation as it stands after them.
+    fn drawn(texts: &[String]) -> Vec<Said> {
+        let mut history = Vec::new();
+        for text in texts {
+            let frozen = freeze(&Request {
+                history: history.clone(),
                 text: text.clone(),
-                model: true,
-            })
-            .collect()
+            });
+            history.push(reply(frozen.text));
+        }
+        history
     }
 
-    fn freeze_after(history: &[String], text: &str) -> Frozen {
+    fn freeze_after(history: &[Said], text: &str) -> Frozen {
         freeze(&Request {
-            history: replies(history),
+            history: history.to_vec(),
             text: text.to_string(),
-            ..Default::default()
         })
     }
 
-    /// A fence as stored: its own hash after the words it was written with.
-    fn stored(info: &str, body: &str) -> String {
-        fence(&format!("{info} hash={}", graph(body)), body)
+    fn info_of(text: &str) -> String {
+        let found = fences(text);
+        text[found[0].info.clone()].to_string()
+    }
+
+    /// A graph of `n` links in a chain, a different one for every `n`.
+    fn chain(n: usize) -> String {
+        let links: String = (0..n).map(|i| format!("  n{i} --> n{}\n", i + 1)).collect();
+        format!("flowchart LR\n{links}")
+    }
+
+    /// `n` versions of one graph titled `Flow`, each the next of the last.
+    fn versions(n: usize) -> Vec<Said> {
+        drawn(
+            &(1..=n)
+                .map(|i| match i {
+                    1 => fence("", &titled("Flow", &chain(1))),
+                    i => fence(" parent=flow", &titled("Flow", &chain(i))),
+                })
+                .collect::<Vec<_>>(),
+        )
     }
 
     #[test]
-    fn a_graph_with_no_parent_is_a_first_version() {
-        let frozen = freeze_after(&[], &fence("", A));
-        assert_eq!(frozen.text, stored("", A));
+    fn a_label_is_a_name_and_a_number() {
+        assert_eq!(version_of("login-flow@4"), Some(("login-flow", 4)));
+        for bad in [
+            "login-flow",
+            "login-flow@0",
+            "login-flow@04",
+            "Login@1",
+            "@1",
+            "a@b",
+        ] {
+            assert_eq!(version_of(bad), None, "{bad}");
+        }
+        assert_eq!(name_from(Some("Login flow: v2!")), "login-flow-v2");
+        assert_eq!(name_from(None), "graph");
+        assert_eq!(name_from(Some("—")), "graph");
+    }
+
+    #[test]
+    fn a_new_graph_is_named_from_its_title_and_numbered_one() {
+        let frozen = freeze_after(&[], &fence("", &titled("Login flow", A)));
+        assert_eq!(frozen.links[0].version, "login-flow@1");
         assert_eq!(frozen.links[0].parent, None);
+        assert_eq!(info_of(&frozen.text), " version=login-flow@1");
+        let untitled = freeze_after(&[], &fence("", A));
+        assert_eq!(untitled.links[0].version, "graph@1");
     }
 
     #[test]
-    fn a_parent_written_as_a_hash_here_is_kept() {
-        // Any version can be the parent: the newest, an older one going back,
-        // or one a variant starts from.
-        let history = [fence("", A), stored(&format!(" parent={}", graph(A)), B)];
-        for parent in [graph(A), graph(B)] {
-            let frozen = freeze_after(&history, &fence(&format!(" parent={parent}"), C));
-            assert_eq!(
-                frozen.text,
-                fence(&format!(" parent={parent} hash={}", graph(C)), C)
+    fn a_name_already_taken_gets_a_number_of_its_own() {
+        let history = drawn(&[fence("", &titled("Login flow", A))]);
+        let other = freeze_after(&history, &fence("", &titled("Login flow", B)));
+        assert_eq!(other.links[0].version, "login-flow-2@1");
+    }
+
+    #[test]
+    fn a_graph_name_as_parent_is_its_newest_version() {
+        let history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B)),
+        ]);
+        let next = freeze_after(&history, &fence(" parent=flow", &titled("Flow", C)));
+        assert_eq!(next.links[0].version, "flow@3");
+        assert_eq!(next.links[0].parent.as_deref(), Some("flow@2"));
+        assert_eq!(
+            info_of(&next.text),
+            " version=flow@3 parent=flow@2",
+            "the parent is written exact"
+        );
+    }
+
+    #[test]
+    fn a_graph_name_is_its_highest_number_though_an_older_version_was_drawn_since() {
+        let history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B)),
+            fence(" parent=flow@1", &titled("Flow", A)),
+        ]);
+        let next = freeze_after(&history, &fence(" parent=flow", &titled("Flow", C)));
+        assert_eq!(next.links[0].parent.as_deref(), Some("flow@2"));
+    }
+
+    #[test]
+    fn going_back_names_an_exact_version_and_the_graph_keeps_numbering() {
+        let history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B)),
+        ]);
+        let back = freeze_after(&history, &fence(" parent=flow@1", &titled("Flow", C)));
+        assert_eq!(back.links[0].version, "flow@3");
+        assert_eq!(back.links[0].parent.as_deref(), Some("flow@1"));
+    }
+
+    #[test]
+    fn a_parent_naming_no_version_is_taken_out_and_the_graph_is_new() {
+        let history = drawn(&[fence("", &titled("Flow", A))]);
+        for word in ["flow@9", "nope", "g3d5e2b", "flow@1,flow@2"] {
+            let frozen = freeze_after(
+                &history,
+                &fence(&format!(" parent={word}"), &titled("Flow", B)),
             );
-            assert_eq!(frozen.links[0].parent, Some(parent));
+            assert_eq!(frozen.links[0].unresolved.as_deref(), Some(word), "{word}");
+            assert_eq!(frozen.links[0].version, "flow-2@1", "{word}");
+            assert_eq!(info_of(&frozen.text), " version=flow-2@1", "{word}");
         }
     }
 
     #[test]
-    fn a_parent_that_is_no_version_here_is_taken_out() {
-        let history = [fence("", A)];
-        for spec in ["gabc123", "x", "x@v1"] {
-            let frozen = freeze_after(&history, &fence(&format!(" parent={spec}"), B));
-            assert_eq!(frozen.text, stored("", B), "{spec}");
-            assert_eq!(frozen.links[0].parent, None, "{spec}");
-            assert_eq!(frozen.links[0].unresolved.as_deref(), Some(spec));
+    fn a_graph_drawn_again_unchanged_is_the_same_version() {
+        let history = drawn(&[fence("", &titled("Flow", A))]);
+        for info in ["", " parent=flow", " parent=flow@1"] {
+            let frozen = freeze_after(&history, &fence(info, &titled("Flow", A)));
+            assert_eq!(frozen.links[0].version, "flow@1", "{info:?}");
+            assert!(frozen.links[0].again, "{info:?}");
         }
     }
 
     #[test]
-    fn a_branch_word_from_an_older_spelling_is_left_alone_and_names_nothing() {
-        let frozen = freeze_after(&[fence(" branch=x", A)], &fence(" branch=x", B));
-        assert_eq!(frozen.links[0].parent, None, "no name resolves to a parent");
-        assert_eq!(frozen.text, stored(" branch=x", B));
-    }
-
-    #[test]
-    fn a_merge_names_each_parent_and_keeps_the_true_ones() {
-        let history = [fence("", A), stored(&format!(" parent={}", graph(A)), B)];
-        let both = format!(" parent={},{}", graph(B), graph(A));
-        let frozen = freeze_after(&history, &fence(&both, C));
-        assert_eq!(frozen.links[0].parent, Some(graph(B)), "the one built on");
-        assert_eq!(frozen.links[0].merged, [graph(A)]);
-        assert_eq!(frozen.text, fence(&format!("{both} hash={}", graph(C)), C));
-        // A word naming nothing goes, and the rest stand.
-        let one_false = format!(" parent={},gabc123", graph(B));
-        let frozen = freeze_after(&history, &fence(&one_false, C));
-        assert_eq!(
-            frozen.text,
-            fence(&format!(" parent={} hash={}", graph(B), graph(C)), C)
+    fn two_versions_in_one_reply_chain_in_the_order_written() {
+        let text = format!(
+            "{}then\n{}",
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B))
         );
-        assert_eq!(frozen.links[0].merged, Vec::<String>::new());
-        assert_eq!(frozen.links[0].unresolved.as_deref(), Some("gabc123"));
-    }
-
-    #[test]
-    fn a_parent_left_unchecked_is_kept_if_it_is_shaped_like_a_hash() {
-        // The conversation could not be read in time: nothing can say a hash
-        // is false, and a word that is no hash is false anyway.
-        let unchecked = |info: &str| {
-            freeze(&Request {
-                history: Vec::new(),
-                text: fence(info, B),
-                unchecked: true,
-            })
-            .links[0]
-                .clone()
-        };
-        assert_eq!(
-            unchecked(" parent=gabc123").parent.as_deref(),
-            Some("gabc123")
-        );
-        let word = unchecked(" parent=x");
-        assert_eq!(word.parent, None);
-        assert_eq!(word.unresolved.as_deref(), Some("x"));
-    }
-
-    #[test]
-    fn restating_a_graph_writes_no_parent() {
-        let text = fence("", A);
-        let frozen = freeze_after(std::slice::from_ref(&text), &text);
-        assert_eq!(frozen.text, stored("", A));
-        assert_eq!(frozen.links[0].parent, None);
-    }
-
-    #[test]
-    fn its_own_hash_as_its_parent_is_no_parent() {
-        let history = [fence("", A)];
-        let frozen = freeze_after(&history, &fence(&format!(" parent={}", graph(A)), A));
-        assert_eq!(frozen.links[0].parent, None);
-    }
-
-    #[test]
-    fn a_graph_gets_its_hash_and_an_unreadable_one_nothing() {
-        let text = format!("{}{}", fence("", A), fence("", "not a graph\n"));
         let frozen = freeze_after(&[], &text);
-        assert_eq!(
-            frozen.text,
-            format!("{}{}", stored("", A), fence("", "not a graph\n"))
-        );
-        assert_eq!(frozen.links.len(), 1);
+        assert_eq!(frozen.links[0].version, "flow@1");
+        assert_eq!(frozen.links[1].version, "flow@2");
+        assert_eq!(frozen.links[1].parent.as_deref(), Some("flow@1"));
     }
 
     #[test]
-    fn a_ref_anyone_typed_is_replaced_by_the_true_one() {
-        let frozen = freeze_after(&[], &fence(" branch=x hash=g000000", A));
-        assert_eq!(
-            frozen.text,
-            fence(&format!(" branch=x hash={}", graph(A)), A)
-        );
+    fn a_label_typed_past_the_next_number_and_stored_as_written_is_renumbered() {
+        let mut history = drawn(&[fence("", &titled("Flow", A))]);
+        // A freeze that stalled stores the reply as the model wrote it.
+        history.push(reply(fence(
+            " version=flow@9 parent=flow",
+            &titled("Flow", B),
+        )));
+        let listed: Vec<String> = list(&history).into_iter().map(|l| l.version).collect();
+        assert_eq!(listed, ["flow@1", "flow@2"]);
     }
 
     #[test]
-    fn a_frozen_message_freezes_to_itself() {
-        let history = [fence(" branch=x", A)];
-        let once = freeze_after(&history, &fence(" branch=x", B));
-        let twice = freeze_after(&history, &once.text);
-        assert_eq!(twice.text, once.text);
+    fn a_parent_older_than_the_version_edited_is_reported() {
+        let history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B)),
+        ]);
+        // Meant flow@2, wrote flow@1: the graph holds all of flow@2 and more.
+        let slip = freeze_after(&history, &fence(" parent=flow@1", &titled("Flow", C)));
+        assert_eq!(slip.links[0].closer.as_deref(), Some("flow@2"));
+        // Going back to flow@1 for a different change is not.
+        let other = "flowchart LR\n  a --> b\n  a --> x\n";
+        let back = freeze_after(&history, &fence(" parent=flow@1", &titled("Flow", other)));
+        assert_eq!(back.links[0].closer, None);
+        // Nor is undoing flow@2: flow@1 is behind it, not built on it.
+        let undo = freeze_after(
+            &history,
+            &fence(" parent=flow@2", &titled("Flow", &chain(1))),
+        );
+        assert_eq!(undo.links[0].closer, None);
     }
 
     #[test]
-    fn what_the_model_did_not_write_counts_only_by_a_ref_it_still_answers_to() {
-        let said = |text: String| Said { text, model: false };
-        let parent = |history: Vec<Said>| {
-            freeze(&Request {
-                history,
-                text: revise(A, C),
-                ..Default::default()
-            })
-            .links[0]
-                .parent
-                .clone()
-        };
-        // Quoted by a summary or an instruction: not a version.
-        assert_eq!(parent(vec![said(fence("", A))]), None);
-        // Carried or committed through the mod: its hash still holds.
-        assert_eq!(parent(vec![said(stored("", A))]), Some(graph(A)));
-        // A retelling that kept the hash but changed the graph: not a version.
-        let retold = fence(&format!(" hash={}", graph(A)), B);
-        assert_eq!(parent(vec![said(retold)]), None);
+    fn a_label_in_prose_that_names_no_version_is_reported() {
+        let history = drawn(&[fence("", &titled("Flow", A))]);
+        let text = format!(
+            "As in flow@1, not flow@7; mail me@2x or see other@3.\n\n{}",
+            fence(" parent=flow", &titled("Flow", B))
+        );
+        let frozen = freeze_after(&history, &text);
+        assert_eq!(frozen.unknown, ["flow@7"]);
     }
 
     #[test]
-    fn mending_corrects_a_ref_its_graph_no_longer_has_and_nothing_else() {
-        let sent = fence(&format!(" branch=x hash={} parent=gabc123", graph(A)), B);
-        assert_eq!(
-            mend(&sent, None),
-            fence(&format!(" branch=x hash={} parent=gabc123", graph(B)), B)
+    fn a_version_the_model_types_is_replaced_by_the_true_one() {
+        let frozen = freeze_after(
+            &[],
+            &fence(" version=flow@7 hash=gabc123", &titled("Flow", A)),
         );
-        let true_already = stored(" branch=x", A);
-        assert_eq!(mend(&true_already, None), true_already);
-        let no_hash = fence(" branch=x", A);
-        assert_eq!(mend(&no_hash, None), no_hash);
-        let broken = fence(
-            &format!(" branch=x hash={} parent=gabc123", graph(A)),
-            "not a graph\n",
-        );
-        assert_eq!(
-            mend(&broken, None),
-            fence(" branch=x parent=gabc123", "not a graph\n")
-        );
+        assert_eq!(info_of(&frozen.text), " version=flow@1");
     }
 
     #[test]
-    fn mending_corrects_the_canvas_line_above_and_no_one_else_s_words() {
-        let was = graph(A);
-        let line = format!("graph {was} — renamed a; selected b (parent gabc123)");
-        let sent = format!(
-            "{line}\n\n{}\ngraph {was} — and this line is mine\n",
-            fence(&format!(" branch=x hash={was} parent=gabc123"), B)
-        );
-        let now = graph(B);
-        let mend = |text: &str| super::mend(text, Some(&line));
-        assert_eq!(
-            mend(&sent),
-            format!(
-                "graph {now} — renamed a; selected b (parent gabc123), then edited by hand\n\n{}\ngraph {was} — and this line is mine\n",
-                fence(&format!(" branch=x hash={now} parent=gabc123"), B)
-            )
-        );
-        assert_eq!(
-            mend(&mend(&sent)),
-            mend(&sent),
-            "mending twice changes nothing more"
-        );
-        let untouched = format!("graph {now} — edited\n\n{}", stored(" branch=x", B));
-        assert_eq!(mend(&untouched), untouched);
-    }
-
-    #[test]
-    fn a_canvas_line_the_person_changed_is_theirs() {
-        let was = graph(A);
-        let line = format!("graph {was} — renamed a");
-        let fenced = fence(&format!(" hash={was}"), B);
-        let added_to = format!("{line}; and also check the cache\n\n{fenced}");
-        assert!(super::mend(&added_to, Some(&line)).starts_with(&format!("{line}; and also")));
-        let unknown = format!("{line}\n\n{fenced}");
-        assert!(super::mend(&unknown, None).starts_with(&format!("{line}\n")));
-    }
-
-    #[test]
-    fn a_canvas_line_whose_graph_no_longer_reads_loses_its_ref() {
-        let was = graph(A);
-        let line = format!("graph {was} — edited");
-        let sent = format!(
-            "{line}\n\n{}",
-            fence(&format!(" hash={was}"), "not a graph\n")
-        );
-        assert_eq!(
-            mend(&sent, Some(&line)),
-            format!(
-                "graph — edited, then edited by hand until it no longer reads as a graph\n\n{}",
-                fence("", "not a graph\n")
-            )
-        );
-    }
-
-    #[test]
-    fn a_mended_fence_counts_as_a_version() {
-        let sent = mend(&fence(&format!(" hash={}", graph(A)), B), None);
-        let frozen = freeze(&Request {
-            history: vec![Said {
-                text: sent,
-                model: false,
-            }],
-            text: fence(&format!(" parent={}", graph(B)), C),
-            ..Default::default()
-        });
-        assert_eq!(frozen.links[0].parent, Some(graph(B)));
-    }
-
-    #[test]
-    fn a_quoted_example_is_not_frozen() {
-        let quoted = format!("````\n{}````\n", fence(" branch=x", B));
-        let frozen = freeze_after(&[fence(" branch=x", A)], &quoted);
-        assert_eq!(frozen.text, quoted);
-    }
-
-    #[test]
-    fn freezing_never_renames_a_graph() {
-        let history = [fence(" branch=x", A)];
-        let frozen = freeze_after(&history, &fence(" branch=x", B));
-        let stored = fences(&frozen.text);
-        assert_eq!(hash_of(stored[0].body), Some(graph(B)));
+    fn freezing_a_frozen_reply_changes_nothing() {
+        let history = drawn(&[fence("", &titled("Flow", A))]);
+        let once = freeze_after(&history, &fence(" parent=flow", &titled("Flow", B))).text;
+        let again = freeze_after(&history, &once).text;
+        assert_eq!(again, once);
     }
 
     #[test]
     fn other_words_and_line_endings_are_kept() {
-        let history = [fence("", A)];
-        let text = format!("```mermaid probe=1  parent={}\r\n{B}```\r\n", graph(A));
+        let history = drawn(&[fence("", &titled("Flow", A))]);
+        let text = format!(
+            "```mermaid probe=1  parent=flow\r\n{}```\r\n",
+            titled("Flow", B)
+        );
         let frozen = freeze_after(&history, &text);
-        assert_eq!(
-            frozen.text,
-            format!(
-                "```mermaid probe=1  parent={} hash={}\r\n{B}```\r\n",
-                graph(A),
-                graph(B)
-            )
+        assert!(
+            frozen
+                .text
+                .starts_with("```mermaid probe=1 version=flow@2 parent=flow@1\r\n"),
+            "{}",
+            frozen.text
         );
     }
 
     #[test]
-    fn a_commit_whose_parent_was_compacted_away_can_still_be_continued() {
-        // The person opened a graph only the rows still hold and edited it:
-        // its parent is in no message the model reads, and the edit itself is.
-        let commit = Said {
-            text: format!(
-                "graph {b} — connected b to c (parent {a})\n\n{}",
-                fence(
-                    &format!(" hash={b} parent={a}", a = graph(A), b = graph(B)),
-                    B
-                ),
-                a = graph(A),
-                b = graph(B),
-            ),
-            model: false,
+    fn a_quoted_example_is_not_frozen() {
+        let text = format!("````\n{}````\n", fence("", A));
+        assert_eq!(freeze_after(&[], &text).text, text);
+    }
+
+    #[test]
+    fn a_prompt_counts_only_by_the_version_the_conversation_would_give_it() {
+        let history = drawn(&[fence("", &titled("Flow", A))]);
+        let next = |info: &str, body: &str| {
+            let mut with = history.clone();
+            with.push(sent(fence(info, body)));
+            list(&with).len()
         };
-        let summary = Said {
-            text: "a summary, which holds no graph".to_string(),
-            model: false,
-        };
-        let frozen = freeze(&Request {
-            history: vec![summary, commit],
-            text: fence(&format!(" parent={}", graph(B)), C),
-            ..Default::default()
+        // A canvas send, numbered as it was sent.
+        assert_eq!(next(" version=flow@2 parent=flow@1", &titled("Flow", B)), 2);
+        // A summary retelling a version with other content, a skipped number,
+        // a parent in another graph, a label with no parent: none count.
+        assert_eq!(next(" version=flow@1", &titled("Flow", B)), 1);
+        assert_eq!(next(" version=flow@5 parent=flow@1", &titled("Flow", B)), 1);
+        assert_eq!(
+            next(" version=other@2 parent=flow@1", &titled("Flow", B)),
+            1
+        );
+        assert_eq!(next(" version=flow@2", &titled("Flow", B)), 1);
+        // A version quoted unchanged is that version.
+        assert_eq!(next(" version=flow@1", &titled("Flow", A)), 1);
+    }
+
+    #[test]
+    fn a_canvas_send_is_numbered_as_it_is_sent() {
+        let history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B)),
+        ]);
+        let line = "graph flow — renamed a (parent flow@1)";
+        let prompt = format!("{line}\n\n{}", fence(" parent=flow@1", &titled("Flow", C)));
+        let mended = mend(&prompt, Some(line), Some(&titled("Flow", C)), &history);
+        assert_eq!(
+            mended,
+            format!(
+                "graph flow@3 — renamed a (parent flow@1)\n\n{}",
+                fence(" version=flow@3 parent=flow@1", &titled("Flow", C))
+            )
+        );
+        // Changed by hand in the prompt box: the line says so.
+        let edited = format!(
+            "{line}\n\n{}",
+            fence(" parent=flow@1", &titled("Flow", &chain(7)))
+        );
+        let mended = mend(&edited, Some(line), Some(&titled("Flow", C)), &history);
+        assert!(
+            mended.starts_with("graph flow@3 — renamed a (parent flow@1), then edited by hand\n")
+        );
+        // A line the person changed is theirs.
+        let theirs = format!(
+            "graph flow — mine\n\n{}",
+            fence(" parent=flow@1", &titled("Flow", C))
+        );
+        assert!(
+            mend(&theirs, Some(line), Some(&titled("Flow", C)), &history)
+                .starts_with("graph flow — mine\n")
+        );
+    }
+
+    #[test]
+    fn a_prompt_graph_naming_no_parent_here_is_left_alone() {
+        let prompt = fence("", A);
+        assert_eq!(mend(&prompt, None, None, &[]), prompt);
+        let wrong = fence(" parent=nope", A);
+        assert_eq!(mend(&wrong, None, None, &[]), wrong);
+    }
+
+    #[test]
+    fn the_listing_holds_each_version_once_and_marks_what_nothing_built_on() {
+        let mut history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B)),
+            fence(" parent=flow@1", &titled("Flow", C)),
+            fence("", &titled("Flow", A)),
+        ]);
+        history.push(Said {
+            text: fence("", &titled("Plan", &chain(3))),
+            model: true,
+            plan: true,
         });
-        assert_eq!(frozen.links[0].parent, Some(graph(B)));
+        let listed = list(&history);
+        let summary: Vec<(&str, Option<&str>, bool)> = listed
+            .iter()
+            .map(|l| (l.version.as_str(), l.parent.as_deref(), l.end))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("flow@1", None, false),
+                ("flow@2", Some("flow@1"), true),
+                ("flow@3", Some("flow@1"), true),
+                ("plan@1", None, true),
+            ]
+        );
+        assert!(listed[3].plan, "a plan's graph, numbered as it is read");
+        let newest: Vec<&str> = listed
+            .iter()
+            .filter(|l| l.newest)
+            .map(|l| l.version.as_str())
+            .collect();
+        assert_eq!(
+            newest,
+            ["flow@3", "plan@1"],
+            "the highest, though flow@1 was drawn last"
+        );
+        assert_eq!(listed[0].title.as_deref(), Some("Flow"));
     }
 
-    /// What a person sent: counted only by a `hash=` its body hashes to.
-    fn sent(text: String) -> Said {
-        Said { text, model: false }
-    }
+    // The carry.
 
-    fn carried_after(history: &[Said]) -> Vec<String> {
-        carry(history, CARRY_BYTES).carried
-    }
-
-    /// The history rows of a carried message, in order.
     fn rows(carried: &Carried) -> Vec<String> {
         let end = fences(&carried.text)
             .first()
@@ -1270,23 +1747,15 @@ mod tests {
             .collect()
     }
 
-    /// The bodies a carried message draws, in the order it draws them.
-    fn drawn(carried: &Carried) -> Vec<String> {
+    fn versions_drawn(carried: &Carried) -> Vec<String> {
         fences(&carried.text)
             .iter()
-            .map(|f| graph(f.body))
+            .filter_map(|f| {
+                attribute(&carried.text[f.info.clone()], "version").map(|(v, _)| v.to_string())
+            })
             .collect()
     }
 
-    /// The info strings of the graphs a carried message draws.
-    fn infos(carried: &Carried) -> Vec<String> {
-        fences(&carried.text)
-            .iter()
-            .map(|f| carried.text[f.info.clone()].to_string())
-            .collect()
-    }
-
-    /// How many versions the rows stand for: one a row, and a fold's count.
     fn versions_told(carried: &Carried) -> usize {
         rows(carried)
             .iter()
@@ -1299,360 +1768,290 @@ mod tests {
             .sum()
     }
 
-    /// A graph of `n` links in a chain, a different one for every `n`.
-    fn chain(n: usize) -> String {
-        let links: String = (0..n).map(|i| format!("  n{i} --> n{}\n", i + 1)).collect();
-        format!("flowchart LR\n{links}")
-    }
-
-    /// A fence revising `parent`: the model's next version of it.
-    fn revise(parent: &str, body: &str) -> String {
-        fence(&format!(" parent={}", graph(parent)), body)
-    }
-
-    /// `n` versions of one graph, each revising the one before, all drawn by
-    /// the assistant.
-    fn versions(n: usize) -> Vec<Said> {
-        replies(
-            &(1..=n)
-                .map(|i| match i {
-                    1 => fence("", &chain(1)),
-                    i => revise(&chain(i - 1), &chain(i)),
-                })
-                .collect::<Vec<_>>(),
-        )
-    }
-
-    /// The person's canvas commit of `body`, opened from `from`.
-    fn commit(body: &str, from: &str) -> Said {
-        let info = format!(" hash={} parent={}", graph(body), graph(from));
-        sent(format!(
-            "graph {} — edited (parent {})\n\n{}",
-            graph(body),
-            graph(from),
-            fence(&info, body)
-        ))
-    }
-
     #[test]
-    fn an_end_draws_itself_its_parent_and_its_first() {
+    fn a_carry_draws_each_version_nothing_built_on_with_its_parent_and_its_first() {
         let carried = carry(&versions(5), CARRY_BYTES);
-        assert_eq!(carried.carried, [graph(&chain(5))]);
-        assert_eq!(
-            drawn(&carried),
-            [graph(&chain(1)), graph(&chain(4)), graph(&chain(5))]
-        );
-        assert_eq!(rows(&carried).len(), 5, "and a row for every version");
+        assert_eq!(carried.carried, ["flow@5"]);
+        assert_eq!(versions_drawn(&carried), ["flow@1", "flow@4", "flow@5"]);
+        assert_eq!(rows(&carried).len(), 5);
     }
 
     #[test]
     fn the_history_says_who_made_each_version_and_what_changed() {
-        let mut history = replies(&[fence("", A)]);
-        history.push(commit(B, A));
+        let mut history = drawn(&[fence("", &titled("Flow", A))]);
+        history.push(sent(fence(
+            " version=flow@2 parent=flow@1",
+            &titled("Flow", B),
+        )));
         let carried = carry(&history, CARRY_BYTES);
         assert_eq!(
             rows(&carried),
             [
-                format!("  {}, by the assistant", graph(A)),
-                format!(
-                    "  {} parent={}, by the user: added `c`; connected `b` to `c`",
-                    graph(B),
-                    graph(A)
-                ),
+                "  flow@1, by the assistant".to_string(),
+                "  flow@2 parent=flow@1, by the user: added `c`; connected `b` to `c`".to_string(),
             ]
         );
     }
 
     #[test]
-    fn ends_share_what_came_before_them_and_list_it_once() {
-        // The model went on from A; the person opened A again and sent an
-        // edit. Both are ends, built on A.
-        let mut history = replies(&[fence("", A), revise(A, B)]);
-        history.push(commit(C, A));
+    fn two_lines_of_one_graph_share_what_came_before_and_list_it_once() {
+        let mut history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B)),
+        ]);
+        history.push(sent(fence(
+            " version=flow@3 parent=flow@1",
+            &titled("Flow", C),
+        )));
         let carried = carry(&history, CARRY_BYTES);
-        assert_eq!(carried.carried, [graph(B), graph(C)]);
-        assert_eq!(drawn(&carried), [graph(A), graph(B), graph(C)]);
-        let rows = rows(&carried);
-        assert_eq!(rows.len(), 3, "A once, for both");
-        assert!(rows[1].starts_with(&format!("  {} parent={},", graph(B), graph(A))));
-        assert!(rows[2].starts_with(&format!("  {} parent={},", graph(C), graph(A))));
-        assert!(
-            infos(&carried).iter().all(|info| !info.contains("branch=")),
-            "no names anywhere"
-        );
-    }
-
-    #[test]
-    fn a_merge_joins_two_ends_into_one() {
-        // The model added to A, the person edited A, and the model combined
-        // the two: one end, built on the person's version, with the model's
-        // merged in.
-        let mut history = replies(&[fence("", A), revise(A, B)]);
-        history.push(commit(C, A));
-        let both = format!(" parent={},{}", graph(C), graph(B));
-        history.extend(replies(&[fence(&both, &chain(9))]));
-        let carried = carry(&history, CARRY_BYTES);
-        assert_eq!(
-            carried.carried,
-            [graph(&chain(9))],
-            "B is no end: it was merged"
-        );
-        let rows = rows(&carried);
-        assert_eq!(versions_told(&carried), 4, "each version once");
-        assert!(rows.iter().any(|r| r.starts_with(&format!(
-            "  {} parent={},",
-            graph(B),
-            graph(A)
-        ))));
-        assert!(
-            rows.last().unwrap().starts_with(&format!(
-                "  {} parent={},{},",
-                graph(&chain(9)),
-                graph(C),
-                graph(B)
-            )),
-            "{rows:?}"
-        );
-        let again = carry(&[sent(carried.text.clone())], CARRY_BYTES);
-        assert_eq!(again, carried, "a merge reads back as written");
-    }
-
-    #[test]
-    fn a_graph_drawn_once_is_its_own_end() {
-        let history = replies(&[fence("", A), fence("", B), fence("", C)]);
-        assert_eq!(carried_after(&history), [graph(A), graph(B), graph(C)]);
-    }
-
-    #[test]
-    fn a_revert_is_a_version_gone_back_to() {
-        let history = replies(&[fence("", A), revise(A, B), revise(B, A)]);
-        let carried = carry(&history, CARRY_BYTES);
-        assert_eq!(carried.carried, [graph(A)]);
-        let rows = rows(&carried);
-        assert_eq!(rows[0], format!("  {}, by the assistant", graph(A)));
-        assert_eq!(
-            rows[2],
-            format!(
-                "  {} parent={}, by the assistant, again: removed `c`",
-                graph(A),
-                graph(B)
-            )
-        );
-        assert_eq!(drawn(&carried), [graph(B), graph(A)], "each graph once");
-    }
-
-    #[test]
-    fn only_graphs_that_count_are_carried() {
-        let history = vec![
-            sent(format!("a summary retelling {}", fence(" hash=g000000", A))),
-            sent(fence(&format!(" hash={}", graph(B)), B)),
-            sent(fence("", C)),
-        ];
-        assert_eq!(carried_after(&history), [graph(B)]);
+        assert_eq!(carried.carried, ["flow@2", "flow@3"]);
+        assert_eq!(versions_drawn(&carried), ["flow@1", "flow@2", "flow@3"]);
+        assert_eq!(rows(&carried).len(), 3);
     }
 
     #[test]
     fn past_the_cap_the_middle_folds_and_the_first_version_stays() {
         let carried = carry(&versions(12), CARRY_BYTES);
         let rows = rows(&carried);
-        assert_eq!(rows.len(), HISTORY_ROWS + 1, "the cap, and the fold");
-        assert!(rows[0].starts_with(&format!("  {},", graph(&chain(1)))));
+        assert_eq!(rows.len(), HISTORY_ROWS + 1);
+        assert!(rows[0].starts_with("  flow@1,"));
         assert_eq!(
             rows[1],
-            format!(
-                "  … 4 more versions after {}: 4 by the assistant",
-                graph(&chain(1))
-            )
+            "  … 4 more versions after flow@1: 4 by the assistant"
         );
-        assert!(rows[HISTORY_ROWS].starts_with(&format!("  {} parent=", graph(&chain(12)))));
+        assert!(rows[HISTORY_ROWS].starts_with("  flow@12 parent=flow@11"));
         assert_eq!(versions_told(&carried), 12);
-        assert_eq!(
-            drawn(&carried),
-            [graph(&chain(1)), graph(&chain(11)), graph(&chain(12))]
-        );
-    }
-
-    #[test]
-    fn where_two_ends_part_is_listed_and_every_version_told_once() {
-        // Ten versions, then the person edits the fifth.
-        let mut history = versions(10);
-        history.push(commit(A, &chain(5)));
-        let carried = carry(&history, CARRY_BYTES);
-        assert_eq!(versions_told(&carried), 11);
-        assert!(
-            rows(&carried)
-                .iter()
-                .any(|row| row.starts_with(&format!("  {} ", graph(&chain(5))))),
-            "the fifth, where they part"
-        );
     }
 
     #[test]
     fn a_row_reads_back_as_written() {
-        let rows = [
-            "  g0d2e68, by the assistant",
-            "  g3d5e2b parent=g721d2b, by the user, again: renamed `a, by b` to `c: d`",
-            "  g3d5e2b parent=g721d2b,g0d2e68, by the assistant: added `x`",
-            "  … 1 more version after g0d2e68: 1 by the user",
+        for row in [
+            "  flow@1, by the assistant",
+            "  flow@3 parent=flow@1, by the user, again: renamed `a, by b` to `c: d`",
+            "  … 1 more version after flow@1: 1 by the user",
             "  … 5 more versions: 3 by the assistant, 2 by the user",
-        ];
-        for row in rows {
+        ] {
             assert_eq!(Entry::read(row).map(|e| e.write()).as_deref(), Some(row));
         }
         for line in [
             "",
-            "History, oldest first",
-            "  gnothex, by the user",
-            "  g0d2e68 x=y, by the user",
-            "  g0d2e68 branch=x, by the user",
-            "  … 2 more versions after nothex: 2 by the user",
+            "History",
+            "  g0d2e68, by the user",
+            "  flow@1 x=y, by the user",
         ] {
             assert_eq!(Entry::read(line), None, "{line:?}");
         }
     }
 
     #[test]
-    fn carrying_again_carries_the_same_message() {
+    fn carrying_again_carries_the_same_message_and_numbering_goes_on() {
         let mut history = versions(12);
-        history.extend(replies(&[fence("", A), revise(A, B)]));
-        history.push(commit(C, A));
+        let other = freeze_after(&history, &fence("", &titled("Other", A)));
+        history.push(reply(other.text));
         let first = carry(&history, CARRY_BYTES);
         let second = carry(&[sent(first.text.clone())], CARRY_BYTES);
         assert_eq!(second, first);
-        // And every carried end can be continued by its hash.
-        for end in [chain(12), B.to_string(), C.to_string()] {
-            let next = freeze(&Request {
-                history: vec![sent(first.text.clone())],
-                text: revise(&end, &chain(20)),
-                ..Default::default()
-            });
-            assert_eq!(next.links[0].parent, Some(graph(&end)));
-        }
+        // After the compaction, a version of `flow` is its thirteenth, never
+        // a number a folded version had.
+        let next = freeze_after(
+            &[sent(first.text.clone())],
+            &fence(" parent=flow", &titled("Flow", &chain(20))),
+        );
+        assert_eq!(next.links[0].version, "flow@13");
+        assert_eq!(next.links[0].parent.as_deref(), Some("flow@12"));
     }
 
     #[test]
     fn a_later_compaction_adds_to_the_history_and_merges_the_fold() {
         let first = carry(&versions(12), CARRY_BYTES);
         let mut history = vec![sent("the summary".to_string()), sent(first.text)];
-        history.extend(replies(
-            &(13..=15)
-                .map(|i| revise(&chain(i - 1), &chain(i)))
-                .collect::<Vec<_>>(),
-        ));
+        for i in 13..=15 {
+            let frozen = freeze_after(&history, &fence(" parent=flow", &titled("Flow", &chain(i))));
+            history.push(reply(frozen.text));
+        }
         let second = carry(&history, CARRY_BYTES);
         let rows = rows(&second);
         assert_eq!(rows.len(), HISTORY_ROWS + 1);
-        assert!(rows[0].starts_with(&format!("  {},", graph(&chain(1)))));
         assert_eq!(
             rows[1],
-            format!(
-                "  … 7 more versions after {}: 7 by the assistant",
-                graph(&chain(1))
-            )
+            "  … 7 more versions after flow@1: 7 by the assistant"
         );
-        assert!(rows[HISTORY_ROWS].ends_with("added `n15`; connected `n14` to `n15`"));
+        assert!(rows[HISTORY_ROWS].starts_with("  flow@15 parent=flow@14"));
         assert_eq!(versions_told(&second), 15);
-        assert_eq!(
-            drawn(&second),
-            [graph(&chain(1)), graph(&chain(14)), graph(&chain(15))]
-        );
     }
 
     #[test]
-    fn past_the_budget_an_older_end_gives_up_its_middle_rows_first() {
-        let mut history = versions(5);
-        history.extend(replies(&[fence("", A), revise(A, B)]));
-        let full = carry(&history, CARRY_BYTES);
-        assert_eq!(rows(&full).len(), 7);
-        let tight = carry(&history, full.text.len() - 1);
-        assert_eq!(drawn(&tight), drawn(&full), "every drawing stays");
-        assert_eq!(versions_told(&tight), 7);
-        assert!(
-            rows(&tight).contains(&format!(
-                "  … 1 more version after {}: 1 by the assistant",
-                graph(&chain(1))
-            )),
-            "{}",
-            tight.text
-        );
-    }
-
-    #[test]
-    fn past_the_budget_the_oldest_ends_are_left_out_and_the_rest_keep_their_order() {
-        let history = replies(&[fence("", A), fence("", B), fence("", C)]);
-        let note = format!(
-            " Left out for room, so no longer in the conversation: {}.",
-            graph(A)
-        );
-        let budget = carry(&history[1..], CARRY_BYTES).text.len() + note.len();
-        let carried = carry(&history, budget);
-        assert_eq!(carried.carried, [graph(B), graph(C)]);
-        assert_eq!(carried.dropped, [graph(A)]);
-        assert!(carried.text.contains(&note), "{}", carried.text);
-        assert_eq!(drawn(&carried), [graph(B), graph(C)], "conversation order");
-    }
-
-    #[test]
-    fn an_end_that_does_not_fit_lets_an_older_one_in() {
-        let big = chain(50);
-        let history = replies(&[fence("", A), fence("", &big), fence("", C)]);
-        let note = format!(
-            " Left out for room, so no longer in the conversation: {}.",
-            graph(&big)
-        );
-        let both = replies(&[fence("", A), fence("", C)]);
-        let budget = carry(&both, CARRY_BYTES).text.len() + note.len();
-        let carried = carry(&history, budget);
-        assert_eq!(carried.carried, [graph(A), graph(C)]);
-        assert_eq!(carried.dropped, [graph(&big)]);
-        assert!(carried.text.contains(&note), "{}", carried.text);
-    }
-
-    #[test]
-    fn the_newest_end_goes_in_whole_past_the_budget() {
-        let mut history = replies(&[fence("", A)]);
-        history.extend((41..=52).map(|i| Said {
-            text: match i {
-                41 => fence("", &chain(i)),
-                i => revise(&chain(i - 1), &chain(i)),
-            },
-            model: true,
-        }));
+    fn a_version_left_out_for_room_is_named_not_listed_and_keeps_its_number() {
+        let history = drawn(&[
+            fence("", &titled("Big", &chain(50))),
+            fence("", &titled("Small", A)),
+        ]);
         let carried = carry(&history, 64);
-        assert_eq!(carried.carried, [graph(&chain(52))]);
-        assert_eq!(carried.dropped, [graph(A)]);
-        assert_eq!(rows(&carried).len(), HISTORY_ROWS + 1, "all its rows");
-        assert_eq!(drawn(&carried).len(), 3);
+        assert_eq!(carried.carried, ["small@1"]);
+        assert_eq!(carried.dropped, ["big@1"]);
+        assert!(
+            carried
+                .text
+                .contains("Left out for room, so no longer in the conversation: big@1.")
+        );
+        assert_eq!(rows(&carried), ["  small@1, by the assistant"]);
+        assert_eq!(versions_drawn(&carried), ["small@1"]);
+        // Drawn again with no parent, it goes on under its name.
+        let next = freeze_after(&[sent(carried.text)], &fence("", &titled("Big", B)));
+        assert_eq!(next.links[0].version, "big@2");
+        assert_eq!(next.links[0].parent, None);
     }
 
     #[test]
-    fn the_carried_message_holds_each_graph_with_its_hash_and_parent() {
-        let history = replies(&[fence("", A), revise(A, B)]);
+    fn a_gone_version_can_be_named_as_parent_by_label_or_by_its_graph() {
+        let history = drawn(&[
+            fence("", &titled("Big", &chain(50))),
+            fence("", &titled("Small", A)),
+        ]);
+        let carried = sent(carry(&history, 64).text);
+        for word in ["big@1", "big"] {
+            let next = freeze_after(
+                std::slice::from_ref(&carried),
+                &fence(&format!(" parent={word}"), &titled("Big", B)),
+            );
+            assert_eq!(next.links[0].version, "big@2", "{word}");
+            assert_eq!(next.links[0].parent.as_deref(), Some("big@1"), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_gone_version_stays_named_across_compactions() {
+        let history = drawn(&[
+            fence("", &titled("Big", &chain(50))),
+            fence("", &titled("Small", A)),
+        ]);
+        let first = carry(&history, 64);
+        let mut later = vec![sent(first.text.clone())];
+        let small = freeze_after(&later, &fence(" parent=small", &titled("Small", B)));
+        later.push(reply(small.text));
+        let second = carry(&later, 64);
+        assert!(!rows(&second).iter().any(|r| r.contains("big@1")));
+        assert!(
+            second
+                .text
+                .contains("no longer in the conversation: big@1.")
+        );
+        assert_eq!(
+            second.dropped,
+            Vec::<String>::new(),
+            "dropped before, not now"
+        );
+        // Carried again unchanged, the message is the same.
+        assert_eq!(carry(&[sent(first.text.clone())], 64).text, first.text);
+    }
+
+    #[test]
+    fn every_graph_is_drawn_before_any_is_drawn_with_its_parent_and_first() {
+        let history = drawn(&[
+            fence("", &titled("Flow", &chain(1))),
+            fence(" parent=flow", &titled("Flow", &chain(30))),
+            fence("", &titled("Other", &chain(20))),
+            fence(" parent=flow", &titled("Flow", &chain(31))),
+        ]);
+        // One byte short of drawing everything.
+        let room = carry(&history, CARRY_BYTES).text.len() - 1;
+        let carried = carry(&history, room);
+        assert_eq!(carried.carried, ["other@1", "flow@3"]);
+        assert_eq!(carried.dropped, Vec::<String>::new());
+        assert!(versions_drawn(&carried).contains(&"other@1".to_string()));
+        assert!(versions_drawn(&carried).contains(&"flow@3".to_string()));
+        assert!(
+            versions_drawn(&carried).len() < 4,
+            "{:?}",
+            versions_drawn(&carried)
+        );
+        // The parent not drawn keeps its row.
+        assert!(
+            rows(&carried)
+                .iter()
+                .any(|r| r.starts_with("  flow@2 parent=flow@1"))
+        );
+    }
+
+    #[test]
+    fn a_rebuild_names_the_gone_version_it_rebuilds() {
+        let history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow@1", &titled("Flow", &chain(40))),
+            fence(" parent=flow@1", &titled("Flow", C)),
+        ]);
+        let carried = carry(&history, 600);
+        assert_eq!(carried.dropped, ["flow@2"]);
+        let mut later = vec![sent(carried.text)];
+        let rebuilt = freeze_after(
+            &later,
+            &fence(" parent=flow@2", &titled("Flow", &chain(41))),
+        );
+        assert_eq!(rebuilt.links[0].version, "flow@4");
+        assert_eq!(rebuilt.links[0].parent.as_deref(), Some("flow@2"));
+        later.push(reply(rebuilt.text));
+        let rows = rows(&carry(&later, CARRY_BYTES));
+        assert!(
+            rows.contains(&"  flow@4 parent=flow@2, by the assistant".to_string()),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn the_example_in_the_rows_explanation_names_no_version() {
+        let history = drawn(&[fence("", &titled("Login flow", A))]);
+        let carried = carry(&history, CARRY_BYTES);
+        assert!(
+            carried.text.contains("login-flow@4"),
+            "the example is there"
+        );
+        let next = freeze_after(
+            &[sent(carried.text)],
+            &fence(" parent=login-flow", &titled("Login flow", B)),
+        );
+        assert_eq!(next.links[0].version, "login-flow@2");
+    }
+
+    #[test]
+    fn the_newest_goes_in_whole_past_the_budget() {
+        let history = drawn(&[
+            fence("", &titled("Small", A)),
+            fence("", &titled("Big", &chain(50))),
+        ]);
+        let carried = carry(&history, 64);
+        assert_eq!(carried.carried, ["big@1"]);
+        assert_eq!(carried.dropped, ["small@1"]);
+    }
+
+    #[test]
+    fn the_carried_message_holds_each_graph_with_its_version_and_parent() {
+        let history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B)),
+        ]);
         let carried = carry(&history, CARRY_BYTES);
         assert!(carried.text.starts_with(CARRY_LEAD));
-        let last = format!(
-            "\n\n```mermaid parent={} hash={}\n{B}```",
-            graph(A),
-            graph(B)
+        assert!(
+            carried.text.ends_with(&format!(
+                "\n\n```mermaid version=flow@2 parent=flow@1\n{}```",
+                titled("Flow", B)
+            )),
+            "{}",
+            carried.text
         );
-        assert!(carried.text.ends_with(&last), "{}", carried.text);
-        assert_eq!(infos(&carried)[0], format!(" hash={}", graph(A)));
-        let found = fences(&carried.text);
-        assert_eq!(found.len(), 2);
-        assert_eq!(found[1].body, B);
+        assert_eq!(list(&[sent(carried.text)]).len(), 2, "both count, carried");
     }
 
     #[test]
     fn nothing_to_carry_is_an_empty_message() {
-        let carried = carry(&replies(&["no graph here".to_string()]), CARRY_BYTES);
+        let carried = carry(&[reply("no graph here".to_string())], CARRY_BYTES);
         assert_eq!(carried.text, "");
-        assert!(carried.carried.is_empty());
     }
 }
 
 /// Real messages in `corpus/messages.json`, replies and canvas commits from a
-/// session that built this module, replayed in the order they were said: what
-/// was stored live has to read back the same through the engine as it is now.
+/// session that built this module, replayed in the order they were said. They
+/// predate labels, so the replay holds the rules that do not depend on them.
 #[cfg(test)]
 mod corpus {
     use super::*;
@@ -1662,16 +2061,6 @@ mod corpus {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/corpus/messages.json");
         let text = std::fs::read_to_string(path).expect("the corpus");
         serde_json::from_str(&text).expect("a list of {text, model}")
-    }
-
-    /// Whether every graph in a text carries a `hash=`: stored by the freeze,
-    /// or sent from the canvas, rather than from before either wrote one.
-    fn all_carry_refs(text: &str) -> bool {
-        let found = fences(text);
-        !found.is_empty()
-            && found
-                .iter()
-                .all(|f| attribute(&text[f.info.clone()], "hash").is_some())
     }
 
     #[test]
@@ -1689,14 +2078,13 @@ mod corpus {
     }
 
     #[test]
-    fn what_was_stored_reads_back_unchanged() {
-        let mut history = Vec::new();
+    fn freezing_twice_and_carrying_twice_change_nothing_more() {
+        let mut history: Vec<Said> = Vec::new();
         for said in messages() {
             if said.model {
                 let request = Request {
                     history: history.clone(),
                     text: said.text.clone(),
-                    ..Default::default()
                 };
                 let once = freeze(&request).text;
                 let again = freeze(&Request {
@@ -1704,83 +2092,21 @@ mod corpus {
                     ..request
                 });
                 assert_eq!(again.text, once, "freezing twice");
-                if all_carry_refs(&said.text) {
-                    assert_eq!(once, said.text, "a stored reply, frozen again");
-                }
-            } else if all_carry_refs(&said.text) {
-                assert_eq!(mend(&said.text, None), said.text, "a sent commit, mended");
+                history.push(Said { text: once, ..said });
+            } else {
+                history.push(said);
             }
-            history.push(said);
         }
-    }
-
-    #[test]
-    fn a_compaction_carries_every_end_and_nothing_superseded() {
-        // An unnamed sketch, lineage-test's first version and its newest, and
-        // restart-check as last sent by hand; not a graph quoted inside an
-        // example, not commits sent before hashes were written. The corpus
-        // predates parents written for every revision: lineage-test's second
-        // version was stored with only a name, so it starts a history of its
-        // own and its first version is an end.
-        let carried = carry(&messages(), CARRY_BYTES);
-        assert_eq!(
-            carried.carried,
-            ["g0d2e68", "g3d43c3", "g3d5e2b", "gac166a"]
-        );
-        assert!(carried.dropped.is_empty());
-        // Each end, its parent and its first version.
-        let drawn: Vec<String> = fences(&carried.text)
-            .iter()
-            .map(|f| hash_of(f.body).unwrap())
-            .collect();
-        assert_eq!(
-            drawn,
-            [
-                "g0d2e68", "g3d43c3", "gc858e9", "ge364f4", "g3d5e2b", "g9f3677", "g151edf",
-                "gac166a"
-            ]
-        );
-        // restart-check's history keeps who made each version.
-        assert!(
-            carried
-                .text
-                .contains("  g4cce44 parent=gac1e07, by the user: ")
-        );
+        let carried = carry(&history, CARRY_BYTES);
+        assert!(!carried.carried.is_empty());
         let again = carry(
             &[Said {
                 text: carried.text.clone(),
                 model: false,
+                plan: false,
             }],
             CARRY_BYTES,
         );
         assert_eq!(again, carried, "carried twice, the same message");
-    }
-
-    #[test]
-    fn a_history_of_replies_and_commits_continues_from_its_last_version() {
-        // restart-check: two replies, then three canvas commits, the second
-        // and third changed by hand in the prompt box, each naming its parent.
-        let history = messages();
-        let parents: Vec<String> = history
-            .iter()
-            .filter(|said| !said.model)
-            .flat_map(|said| {
-                fences(&said.text)
-                    .into_iter()
-                    .filter_map(|f| {
-                        attribute(&said.text[f.info.clone()], "parent").map(|(v, _)| v.to_string())
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        assert_eq!(parents, ["gc32588", "gac1e07", "g4cce44", "g151edf"]);
-
-        let next = "```mermaid parent=gac166a\nflowchart LR\n  a --> b\n```\n";
-        let frozen = freeze(&Request {
-            history,
-            text: next.to_string(),
-            ..Default::default()
-        });
-        assert_eq!(frozen.links[0].parent.as_deref(), Some("gac166a"));
     }
 }

@@ -21,7 +21,7 @@ pub struct Fence<'a> {
     /// closing run, its line break left to the prose after it.
     pub span: Range<usize>,
     /// The bytes of the opening line after the language word, up to the line
-    /// end: where `hash=` and `parent=` are read and written.
+    /// end: where `version=` and `parent=` are read and written.
     pub info: Range<usize>,
     /// What the fence holds: what its hash is computed from.
     pub body: &'a str,
@@ -106,15 +106,6 @@ pub fn attribute<'a>(info: &'a str, key: &str) -> Option<(&'a str, Range<usize>)
     None
 }
 
-/// Whether a word is a hash, `g` and six hex digits: what a hash looks like.
-pub fn is_hash(word: &str) -> bool {
-    word.len() == 7
-        && word.starts_with('g')
-        && word[1..]
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 /// A run of a message: prose, or a graph fence with what its info string says.
 ///
 /// Whole strings rather than offsets, because a host indexes text in units of
@@ -131,6 +122,8 @@ pub enum Piece {
         /// leaves a graph it cannot draw as source.
         fence: String,
         body: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        version: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         parent: Option<String>,
     },
@@ -152,6 +145,7 @@ pub fn pieces(text: &str) -> Vec<Piece> {
         out.push(Piece::Graph {
             fence: text[fence.span.clone()].to_string(),
             body: fence.body.to_string(),
+            version: value("version"),
             parent: value("parent"),
         });
         last = fence.span.end;

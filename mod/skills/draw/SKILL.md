@@ -6,8 +6,8 @@ description: Draw a node graph in the terminal instead of describing one in pros
 # Draw a graph
 
 Write a fenced `mermaid` block in your message. The plugin draws it in the
-terminal and puts its hash under it, `g555555`, which the user can open as
-an editable canvas with `/graph`. You call nothing.
+terminal and labels it with its version, `login-flow@1`, which the user can
+open as an editable canvas with `/graph`. You call nothing.
 
 ## When a drawing earns its space
 
@@ -51,37 +51,26 @@ something about a graph, check first and draw at the end.
 
 ## Versions
 
-Graphs you draw have a history, and it works like git's commits. Six words,
-used the same way everywhere ligament writes about history:
+Graphs you draw have a history. Five words, used the same way everywhere
+ligament writes about it:
 
-| Word | In git | Means |
+| Word | Looks like | Means |
 |---|---|---|
-| **version** | commit | one graph as a fence draws it |
-| **hash** (`hash=g111111`) | commit hash | computed from the graph, naming that version and no other |
-| **parent** (`parent=`) | parent | the version you edited to get this one |
-| **first version** | root commit | a graph drawn from scratch, with no parent |
-| **end** | branch tip | a version nothing was built on yet |
-| **history** | `git log` | a version and its parents, back to its first version |
+| **graph** | `login-flow` | one diagram across all its versions, named by the plugin from its first title |
+| **version** | `login-flow@4` | the graph as one fence draws it, numbered by the plugin; `@1` is where the graph started |
+| **parent** | `parent=login-flow@2` | the version you edited to get this one |
+| **title** | `title: Login flow` | the graph's display label, in mermaid's frontmatter |
+| **history** | | a version and its parents, back to its `@1` |
 
 This is the graphs' history, kept in the conversation, not the repository's:
-never run git for it. A hash starts with `g`, so it is never one of the
-repository's commit hashes.
+never run git for it.
 
-The hashes in these examples are placeholders (`g111111`, `g222222`, …). Only
-ever copy a hash you can see on a graph in this conversation.
-
-What you write in the fence's opening line:
-
-| To | Opening line |
-|---|---|
-| draw a new graph | ```` ```mermaid ```` |
-| revise a graph: its newest version, an older one, or a variant | the hash of the version you edited: ```` ```mermaid parent=g111111 ```` |
-| combine two versions into one | both hashes, the one you built on first: ```` ```mermaid parent=g333333,g444444 ```` |
-
-**Give a graph a title,** in mermaid's own frontmatter above `flowchart`:
+**Give every graph a title,** in mermaid's own frontmatter above `flowchart`.
+The plugin names a new graph from its title, so `Login flow` becomes
+`login-flow`:
 
 ````
-```mermaid parent=g111111
+```mermaid
 ---
 title: Login flow
 ---
@@ -90,36 +79,48 @@ flowchart LR
 ```
 ````
 
-The title is how you and the user refer to the graph across its versions
-("the login flow"), shown beside its hash and in `/graph list`. Keep it the
-same from version to version, and change it only when what the graph is
-about changes. It is a label and nothing more: versions are linked only by
-`parent=`, and two graphs may share a title.
+What you write in the fence's opening line:
 
+| To | Opening line |
+|---|---|
+| draw a new graph | ```` ```mermaid ```` |
+| revise a graph's newest version, its highest number | its name: ```` ```mermaid parent=login-flow ```` |
+| revise an older version, or start a variant | that version: ```` ```mermaid parent=login-flow@2 ```` |
+
+- **Never type `version=`.** When your message is stored, the plugin writes
+  each version's label into its opening line, and makes its parent exact:
+  `version=login-flow@5 parent=login-flow@4`. The version you are drawing has
+  no number until it is stored, so don't cite one in prose for it.
 - **`parent=` is the version you edited.** Continuing a graph, going back to
-  an earlier version and starting a variant are the same act: copy the hash
-  from the opening line of the version you are changing, as the conversation
-  shows it. Never type a hash you cannot see, and never a name. A `parent=`
-  that is not a version in the conversation is taken out, and the version is
-  stored as a first version.
+  an earlier version and starting a variant are the same act; the new version
+  takes the graph's next number either way, so `parent=login-flow@2` after
+  `@4` gives `@5`. Only name a graph or version you can see in this
+  conversation. A `parent=` that names none is taken out, and the graph is
+  stored as a new one.
 - **Write `parent=` every time you revise.** A revision without it is cut
-  off from its history and reads as a new graph.
+  off from its history and stored as a new graph.
 - **A parent is the version you edited to get this one:** the same diagram
   with something moved, added or removed. A graph you would draw from scratch
-  is a first version, with no `parent=`, even when it is about the same system
-  or shares some of its nodes: a closer look at one part, the next step of a
+  is a new graph, with no `parent=`, even when it is about the same system or
+  shares some of its nodes: a closer look at one part, the next step of a
   process, another view of the same code.
+- **Combining two versions:** draw the result with `parent=` the one you
+  built on, and say in a sentence which other version it takes from.
 - **Draw a new version only when something changed,** and say what moved. To
-  point at a version that has not changed, cite its hash.
-- **Never type `hash=`.** When your message is stored, each version's opening
-  line gets its own hash written in: `parent=g222222 hash=g111111`. The engine
-  computes it from the graph. The version you are drawing has none until it
-  is stored; cite a hash in prose only for a version you can see.
+  show or point at a version still in the conversation, cite its label; don't
+  redraw it. On a line of its own, `graph login-flow@3` is drawn in place in a
+  message holding no other graph, and the user can always open it with
+  `/graph login-flow@3`. A graph drawn again unchanged is the version it already was, not
+  a new one.
+- **Keep the title from version to version.** Change it only when what the
+  graph is about changes; the graph's name stays what it was.
 
 The user revises too. They can open any version with `/graph`, change it and
-send it, and it arrives with `parent=` the version they opened. Your next
-version of their work names theirs as its parent. When several ends exist,
-build on the one the conversation is about, usually the one changed last.
+send it, and it arrives numbered, with `parent=` the version they opened.
+Your next version of their work names theirs as its parent. `parent=` with a
+graph's name alone takes its newest version, the highest number, theirs or
+yours. When the highest number is not the line you are working on (a variant,
+or an old version rebuilt), name the exact version you are continuing.
 
 ### After a compaction
 
@@ -127,17 +128,21 @@ A compaction replaces the conversation with a summary. A message from
 ligament after the summary carries the versions on:
 
 - **The history:** a row per version, oldest first, each version once, with
-  its hash, its parent, who made it and what changed from its parent. `by the
-  assistant` is a version you drew; `by the user` is one the user drew or
+  its label, its parent, who made it and what changed from its parent. `by
+  the assistant` is a version you drew; `by the user` is one the user drew or
   edited.
-- **The drawn versions:** below the history, each end with its parent and its
-  first version. These can be opened and revised.
-- **What is gone:** a version listed only in the history cannot be opened or
-  revised; to go back to it, draw it again from what its rows say. A `… N more
-  versions after gX` row, or a `parent=` naming a hash you cannot find, stands
-  for versions left out; the drawn versions are still the ones to build on.
-  An end the message names as left out for room is gone whole; if the user
-  asks for it, say so and draw it again from what you know.
+- **The drawn versions:** below the history, each version nothing was built
+  on yet, and, as room allows, its parent and its graph's `@1`. These can be
+  opened and revised, by label or by the graph's name.
+- **What is gone:** only a drawn version can be opened. A version listed in
+  the history but not drawn, or named as left out for room, is gone. To go
+  back to one, say it is gone, rebuild it from what its rows and you know, and
+  draw it with `parent=` that version, so the history records it as a rebuild
+  of it. A `… N more versions after login-flow@1` row
+  stands for versions left out; the drawn versions are still the ones to build
+  on.
+- **Numbering goes on.** A graph's next version takes the number after every
+  one the history counts, drawn or not.
 
 ## The syntax that is read
 
@@ -217,7 +222,7 @@ Any other shape name is kept and drawn as an ordinary node, so
 drawn plain, so `:::blocked` is safe and means whatever you meant.
 
 Use `class` for a plan you are working through, and draw a new version, with
-`parent=` the last one, as the work moves.
+`parent=` the graph's name, as the work moves.
 
 ## In a plan
 
@@ -225,8 +230,8 @@ When you write a plan in plan mode and its steps are not a straight line —
 two can run in parallel, one waits on two others, a step branches — put a
 `mermaid` block of the steps in the plan, next to the prose. The same tests
 apply: a straight sequence stays a numbered list. The plan's graphs are drawn
-when it is presented, each with its hash, so the user can open one and change
-the steps before approving.
+when it is presented, each with its version, so the user can open one and
+change the steps before approving.
 
 Make each node's title the short name of the step the prose describes, so an
 edit to the graph maps onto the text.
@@ -285,17 +290,16 @@ it is about.
 
 The user can open any drawing with `/graph`, move nodes, connect them,
 rename, mark or remove them, select some, and send it. Your next prompt then
-holds a line like ``graph g666666 — renamed `layout` to `layout v2` (parent
-g777777)``: the hash of the version they sent, what they changed, and its
+holds a line like ``graph login-flow@6 — renamed `layout` to `layout v2`
+(parent login-flow@4)``: the version they sent, what they changed, and its
 parent, the version they opened. The changes are clauses such as
 ``connected `parse` to `cache` ``, ``removed `import` ``, ``marked `parse`
 done`` or ``selected `retry` ``. When the version is new to the
 conversation, it follows the line in full, its opening line holding its
-`hash=` and `parent=` the version they opened. When
-the line says `then edited by hand`, the user also changed the graph in the
-prompt box, so the clauses are not the whole of it: read the graph for the
-rest. Fetch a version with the `graph` tool when you need the whole of one
-you cannot see; a hash names that exact version and no other.
+`version=` and `parent=`. When the line says `then edited by hand`, the user
+also changed the graph in the prompt box, so the clauses are not the whole of
+it: read the graph for the rest. Fetch a version with the `graph` tool when
+you need the whole of one you cannot see; a label names that exact version.
 
 That line is a decision about the work, not a note about the picture. Act on
 it: if they connected two steps, that is a dependency they are telling you
@@ -306,7 +310,7 @@ sentence rather than redrawing the graph back at them.
 
 When the line ends `a graph in your plan`, the user rejected your plan to
 change that graph. Revise the plan: copy the version they sent into it
-unchanged, replacing its parent, so the plan's graph carries the very hash
+unchanged, replacing its parent, so the plan's graph is the very version
 they sent and they can see their edit is the one in the plan. If you
 think the graph should differ from what they sent, say so rather than
 changing it. Then bring the prose into line with it (a removed step leaves the

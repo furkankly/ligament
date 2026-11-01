@@ -63,7 +63,7 @@ One format in the middle, one layout engine, four emitters, two seams.
 | `src/graph.rs` | the canonical format, and every choice a drawing is made with |
 | `src/mermaid.rs` | an importer and an exporter, because models emit mermaid unprompted |
 | `src/fence.rs` | which runs of a message are graph fences, for every caller |
-| `src/lineage.rs` | each version's hash and parent, and what a compaction carries |
+| `src/lineage.rs` | each version's label and parent, and what a compaction carries |
 | `src/paint.rs` | the colours `classDef`, `style` and `linkStyle` ask for |
 | `src/route.rs` | edges routed around the nodes, from where the nodes are |
 | `src/render/` | geometry to pixels: `text` rows, a packed `cells` grid, `runs`, `svg` |
@@ -145,7 +145,7 @@ person reads faster than a list; the model gets the projection with relations in
 it, for the same reason in reverse. Neither is a copy of the other — both are
 functions of the same source.
 
-It is also the cheap projection, which matters because hashes exist to keep
+It is also the cheap projection, which matters because labels exist to keep
 context small and the dereference should not undo that. That graph, measured:
 
 ```
@@ -282,7 +282,7 @@ A mermaid statement the reader cannot read costs itself the same way. Mermaid
 reaches the engine unprompted, in a reply, where a refused drawing's error
 reaches nobody who can fix it; so the statement is left out whole, nothing of
 it behind, and `render --hash` names it on a `left` line that the mod draws
-beside the hash and under an open canvas. Only a source with nothing left to
+beside the version and under an open canvas. Only a source with nothing left to
 draw, or a diagram that is not a flowchart, is refused. The round trip is held
 to more: what `to_mermaid` writes must read back with nothing left out.
 
@@ -399,13 +399,13 @@ Fourteen hooks in `mod/hooks/register.tsx`, by job:
 | `ui.render{UserMessage}`, `ui.render{AssistantMessage}` | draw a fence where it stands; unfurl a message that names a graph |
 | `ui.render{ToolResult}` | draw the graphs of a plan as it is presented |
 | `prompt.attachment{plan_mode}` | tell plan mode a plan's diagram goes in a fence |
-| `session.append{response}` | write each version's hash and parent into a reply before it is stored |
-| `prompt.submit` | correct the `hash=` of a graph changed by hand in the prompt box |
-| `session.compact` | carry each end and its history into what the conversation becomes |
+| `session.append{response}` | write each version's label and exact parent into a reply before it is stored |
+| `prompt.submit` | number a canvas send, and its line, as the prompt is sent |
+| `session.compact` | carry each graph and its history into what the conversation becomes |
 | `ui.render{Pane, requestId=ligament}` | the canvas pane, and the only place a real pane size exists |
 | `ui.message`, `ui.scroll` | pointer and key events from the pane into control lines |
-| `command.run{graph}` | `/graph`, `/graph list`, `/graph <hash>`, `/graph <path>`, `/graph close` |
-| `tool.call{mcp__ligament__graph}` | the model fetching a graph by hash |
+| `command.run{graph}` | `/graph`, `/graph list`, `/graph <version>`, `/graph <name>`, `/graph <path>`, `/graph close` |
+| `tool.call{mcp__ligament__graph}` | the model fetching a version by label, or a graph's newest by name |
 | `session.start` | resolve the theme, register the tool and the command |
 | `ui.close` | tell the canvas child to quit |
 
@@ -423,13 +423,20 @@ behind it, and nothing in a mod can see a terminal's background — so one bit i
 all there is to pass, and `auto` resolves to the host's own default with the
 `theme` option as the override.
 
-**Two caches, both keyed by content.** `frames` holds rendered frames under
-`"<emitter>:<source>"`, so scrolling past a drawing does not re-run the binary.
-`described` holds what the engine said about each source — its hash and a
-one-line summary — keyed by the source text. Neither can hold a stale entry,
-because a changed graph is a different key — so there is no invalidation to get
-right. Both are module-level and emptied by a reload, and
-neither holds anything that cannot be computed again.
+**Caches of pure answers, not records of the conversation.** `frames` holds
+rendered frames under `"<emitter>:<width>:<source>"`, so scrolling past a
+drawing does not re-run the binary. `described` holds what the engine said
+about each source — its content hash, title and a one-line summary. `cut`
+holds each message text cut into prose and fences. `drawnIn` holds the width
+each source was last drawn at, so a canvas opens laid out as the transcript
+showed it. Each entry is a function of its key, written once on a miss and
+never changed, so none can go stale and a compaction leaves nothing to fix: an
+entry for a graph the conversation no longer holds is unused, not wrong, and
+every lookup by label reads the conversation. What is in the conversation is
+never answered from here. Each cache forgets its oldest entry past
+`CACHE_MAX` (256), which bounds memory, since a cells or SVG frame can run to
+128 KB; forgetting costs a spawn, never an answer. All are module-level and
+emptied by a reload.
 
 **What is mutable and cannot be derived** is short: the running child process
 and its private directory, the control file's sequence number, the pane's last
@@ -474,19 +481,18 @@ drawing, re-enters the hook, and writes again. Centring is rataflow's deferred
 fit-view, requested and applied after `set_canvas_area`, with zoom pinned to 1.0
 at both ends so a fit becomes a centring.
 
-## Hashes name graphs; they do not carry them
+## Labels name versions; they do not carry them
 
-A graph's hash is `g` plus six hex characters of FNV-1a over its canonical
-mermaid source: `g49107b`. The `g` keeps it from ever passing for a
-repository's commit hash. **Derive it, don't keep it**: a name computed from
-the thing it names needs no store, so there is nothing to invalidate, nothing to
-reset, and no second copy to disagree with the first.
+A version is named by a label, `login-flow@4`: its graph's name, made from the
+graph's first title, and its number in that graph. The engine works the label
+out from the conversation and writes it into the fence when the message is
+stored, so the transcript holds it and nothing else does (see **Versions**).
 
-A hash is an address, not a compression scheme. The graph it names travels in
+A label is an address, not a compression scheme. The graph it names travels in
 the message, both when a model writes one and when a person sends one back from
-the canvas; the hash is how either side points at it afterwards.
+the canvas; the label is how either side points at it afterwards.
 
-A hash alone on a send costs *more* than the graph — the line, plus the tool
+A label alone on a send costs *more* than the graph — the line, plus the tool
 call, plus the result, which is a transcript row like any other — and it only
 pays off if the model chooses not to fetch, which for a graph someone just
 deliberately edited is the wrong outcome. A graph in the conversation is not
@@ -498,15 +504,14 @@ So the rule, applied when the canvas fills the prompt:
 | Sent | Prompt carries | Because |
 | :- | :- | :- |
 | a graph the conversation has not seen | the sentence **and** the graph | nobody has the content, and the message is its only durable copy |
-| a graph it has already seen | the sentence alone | the content is already in the conversation, and the hash resolves from the message that carried it |
+| a graph it has already seen | the sentence alone | the content is already in the conversation, and the label resolves from the message that carried it |
 
-Telling those apart needs the name to be computed from the content: a counter
-would mint a new name for identical content and a repeat would be
-indistinguishable from a change.
+Telling those apart takes a name computed from the content, beside the label:
+the content hash, which never leaves the code.
 
 ### The diff line is a receipt, not a transport
 
-The sentence beside the hash says what the person just did: `renamed …;
+The sentence beside the label says what the person just did: `renamed …;
 connected `dim source` to `cells``. It is not how the graph travels, and it does
 a job the graph cannot — the graph is the *state*, the sentence is *which part
 they touched*. Recovering that from the state alone means finding the parent
@@ -543,7 +548,7 @@ falsify.
 ### No size threshold
 
 An obvious optimisation is to inline only up to some size and fall back to a
-hash beyond it. It is not here, and the reasons are worth keeping:
+label beyond it. It is not here, and the reasons are worth keeping:
 
 - **Nothing about the engine needs it.** rataflow renders orders of magnitude
   more than anyone draws by hand, and a canvas pans, so size is not a
@@ -560,10 +565,20 @@ hash beyond it. It is not here, and the reasons are worth keeping:
 If a real one turns up, the shape of the fix is a size check and a status line
 saying which path ran — not a summary that tries to stand in for content.
 
-Pointing is free and looking costs once. Mentioning `g49107b` is seven
-characters; resolving one through the `graph` tool is a fetch, which is the
+Pointing is free and looking costs once. Mentioning `login-flow@4` is a word;
+resolving one through the `graph` tool is a fetch, which is the
 right price for an old version that turned out to matter. Most never do, and the
 tool's traffic should be close to nothing.
+
+### The content hash
+
+A graph's content hash is `g` plus six hex characters of FNV-1a over its
+canonical mermaid source: `g49107b`. It is never written into a message. It
+tells a graph drawn again from a change, so a repeat is the version it already
+was and a canvas send that changed nothing goes by its label; and it keeps a
+label honest, since a label claimed on a graph whose content is not that
+version's does not count. **Derive it, don't keep it**: a name computed from
+the thing it names needs no store, so there is nothing to invalidate.
 
 **What is hashed** is the graph's canonical spelling, which the engine decides.
 A hash of the text as typed names *spellings*, not graphs: `a[A] --> b[B]` and
@@ -574,13 +589,13 @@ output — declarations, then edges, then comments — and the hash goes over th
 Normalising is idempotent, or every round trip would mint a new name.
 
 The engine computes it — `Graph::hash_of` over `to_mermaid`'s output — and
-`render --hash` answers with the name beside the picture, because that call has
+`render --hash` answers with it beside the picture, because that call has
 already parsed the text and the parse is the work. A host that hashed the text
 it was handed would be naming spellings, and would need a parser of its own to
 stop. So nothing outside the engine hashes: the host keeps a cache of
-source-to-name and never computes one. `ligament hash` covers the single case a
-drawing cannot, a canvas send, where a name is needed before any message
-carries the graph.
+source-to-hash and never computes one. `ligament hash` covers the single case a
+drawing cannot, a canvas send, which is compared with the conversation's
+versions before any message carries it.
 
 **Within that spelling, what is hashed** is the graph, not the fence: not the
 markers, not the language word, not the info string. `hash_of` trims every line
@@ -602,45 +617,44 @@ agree across a seam: the transcript holds a message's raw text while a render
 hook is handed the text as it will be drawn, and those are not promised to be
 the same string.
 
-**Why not a counter.** A counter needs somewhere to keep the count and there is
-nowhere right. `$.state` is the session's, and `/clear`, `/resume` and
+### The conversation is the counter
+
+A number needs somewhere to keep the count, and there is nowhere right outside
+the conversation. `$.state` is the session's, and `/clear`, `/resume` and
 `/branch` reset it *without* firing `session.start` again. `$.store` outlives
 the session but is documented as one store that every session on the machine
 shares, so the key has to be the project's directory — too wide: two sessions
-in one repo both read the list, both mint `g3`, and the second write replaces
-the first, because a `get` followed by a `set` is not atomic. What the key
-wanted to name was the *conversation*, and nothing stable does; the session id
-is the thing that changes on a resume.
+in one repo both read the count, both mint `login-flow@3`, and the second write
+replaces the first, because a `get` followed by a `set` is not atomic. What the
+key wanted to name was the *conversation*, and nothing stable does; the session
+id is the thing that changes on a resume.
 
-So the graph names itself. Stable, unique within a conversation, the same on
-both sides of a seam, with nothing to keep, nothing to reset and nothing to
-race. It also removes the need for a recorder: the label over a drawing is
-computed from the text being drawn rather than looked up, so it cannot be
-missing, and nothing has to observe messages to assign a name. That matters
-because the obvious place to assign one — a `ui.render` hook — cannot, since
-`state.set` is refused while one draws.
+So the count is the conversation's own: the engine reads every label the
+conversation holds, and the next version of a graph is one past the highest.
+The label is then written into the stored message, so it is read back, never
+worked out again, and a later read cannot renumber it. Nothing is kept, reset
+or raced; a resume reads the same transcript and gets the same numbers.
 
 **Resolution** reads the live conversation, which is the only record that
-belongs to this conversation alone and survives a resume. It is bounded because
-one path runs inside a render hook: a scan caches every graph it passes rather
-than the one it was asked for, and a hash no scan can find is remembered as
-missing.
-Measured — the hot path is two substring scans and no I/O at 0.31 µs, a full
-scan is 0.17 ms at 200 messages and 3.4 ms at the 4,096 the API caps it to.
+belongs to this conversation alone and survives a resume: `lineage --list`
+answers every version in it with its label, parent and source.
+Measured, for the scan the listing replaced — the hot path is two substring
+scans and no I/O at 0.31 µs, a full scan is 0.17 ms at 200 messages and 3.4 ms
+at the 4,096 the API caps it to.
 
-**A hash is scoped to a conversation, and a compaction decides what the
+**A label is scoped to a conversation, and a compaction decides what the
 conversation still holds.** A compaction replaces the messages before it with
 a summary: they leave the model's context *and* the list the interface draws
 from, so scrolling back does not reach them either. The carry puts back each
-end, its parent and its first version, in a message after the summary
-(see **Versions**), and those resolve as before. Any
-other version is gone: its history row says what it was, and its hash
-resolves to nothing. Nothing dangles — the message that drew it is gone too.
+version nothing was built on, its parent and its graph's `@1`, in a message
+after the summary (see **Versions**), and those resolve as before. Any other
+version is gone: its history row says what it was, and its label resolves to
+nothing. Nothing dangles — the message that drew it is gone too. Its number
+stays taken: the rows count it.
 
 This is the behaviour and not a gap, and durability is the alternative that
-does not work. A `$.store` keyed by `graph:<cwd>:<hash>` would survive
-compaction, and a content hash needs no coordination so it would even be
-race-free — but the key has to be the project, and then `g49107b` from an
+does not work. A `$.store` keyed by `graph:<cwd>:<label>` would survive
+compaction — but the key has to be the project, and then `login-flow@2` from an
 unrelated session in the same directory resolves. The model would receive a
 graph with none of the reasoning
 around it and nothing marking it as foreign, which is worse than a denial:
@@ -653,62 +667,73 @@ every path says so in the same sentence, naming compaction because that is the
 surprising half.
 
 **The collision story.** Twenty-four bits is about seven in a hundred thousand
-for a conversation with fifty graphs, which is not worth more characters. It is
-worth detecting, because a collision would be a confident wrong answer: if two
-different sources in one conversation hash alike, the `graph` tool says so
-instead of answering.
+for a conversation with fifty graphs. A label is unique by construction, so a
+collision can no longer answer the `graph` tool wrongly; at worst a changed
+graph whose content hashes alike reads as drawn again, and keeps its old label.
 
 ## Versions
 
-A hash names one graph. History is a second fact beside it: which version a
-graph was edited from. It works like git's commits, without branch names:
+History is which version a graph was edited from. Five words, the same for the
+model, the person and the code:
 
-| Word | In git | Means | In a fence |
+| Word | Looks like | Means | Who writes it |
 | :- | :- | :- | :- |
-| version | commit | one graph as a fence draws it | |
-| hash | commit hash | computed from the graph, naming that version and no other | `hash=` |
-| parent | parent | the version edited to get this one | `parent=` |
-| first version | root commit | a graph drawn from scratch, with no parent | |
-| end | branch tip | a version nothing was built on yet | |
-| history | `git log` | a version and its parents, back to its first version | |
+| graph | `login-flow` | one diagram across all its versions | the engine, from the first title, never changed |
+| version | `login-flow@4` | the graph as one fence draws it; `@1` is where it started | the engine, as `version=` |
+| parent | `parent=login-flow@2` | the version edited to get this one | the model, as `parent=login-flow` or an exact version |
+| title | `title: Login flow` | a display label, in mermaid's frontmatter | the model |
+| history | | a version and its parents, back to its `@1` | |
 
-"Commit" is not taken: in a coding agent it is the repository's verb. Nor are
-branch names. A name would save the model copying a hash on a plain revision
-and nothing else, and it brings naming, conflicts, a version shared by two
-names, and versions with no name. A version that points at its parent is the
-whole of lineage, and a graph's history is its chain of parents.
+No hashes in the text, no branches and no merges. A version that points at its
+parent is the whole of lineage, and the graph's name groups its versions the way
+a model and a person already talk about them ("the login flow"). Combining two
+versions is said in prose beside a version with one parent: one parent per
+version keeps the history a list a reader can follow, and a version made from
+two is, read plainly, the next version of the one built on.
 
 **The model chooses; the engine writes.** Whether a graph continues another is
 intent, so it is the model's call, as whether to draw at all is. It writes
-`parent=<hash>`, copied from the opening line of the version it edited, and
-that one act covers continuing, going back and starting a variant. A version
-that combines two names both, the one built on first
-(`parent=g8afebc,g199fd2`), as a git merge does. A graph may also carry a
-title, mermaid's own frontmatter `title:`, which labels it across its versions
-for both sides and identifies nothing. When a
-reply is stored, `lineage --freeze` writes every version's own hash into the
-fence's info string, outside the body the hash is computed from, and keeps a
-`parent=` only if it is the hash of a version in the conversation: a parent
-that points at nothing is false, and the model reads it back as a fact. From
-then on the transcript holds every parent exactly and nothing is looked up
-again. A canvas send carries its hash and the version opened as its parent,
-so the person's edit is a version like any other.
+`parent=login-flow` for that graph's newest version, its highest number, or `parent=login-flow@2` for an exact one, and that one act covers
+continuing, going back and starting a variant. When a reply is stored,
+`lineage --freeze` writes each fence's `version=` and makes its parent exact,
+in the fence's info string, outside the body:
 
-**Which graphs count as versions.** What the model wrote, and anything else
-only by a `hash=` its body still hashes to: a canvas send, a carried version.
-A summary retelling a graph, an instruction or a pasted document does not.
+- a graph with a parent that names a version here is its graph's next number,
+  whichever version it was built on;
+- a graph with none is a new graph, named from its title, made unique with
+  `-2`, `-3`;
+- a graph drawn again, equal to its parent or with no parent to an existing
+  version, is that version, not a new one;
+- a `parent=` that names nothing is taken out, and the graph is new: a parent
+  that points at nothing is false, and the model reads it back as a fact.
+
+From then on the transcript holds every label and parent, and nothing is
+worked out again. A canvas send carries `parent=` the version opened and is
+numbered as it is sent, by `lineage --mend`, so the person's edit is a version
+like any other.
+
+**Which graphs count as versions.** What the model wrote, a plan, and a carried
+version, at the label they hold or, with none, the label they would be given.
+Anything else only by a label the conversation would have given it: an existing
+version with the same content, or its graph's next number with a parent in the
+same graph. A summary retelling a graph, an instruction or a pasted document
+does not count.
 
 **Across a compaction.** `session.compact` hands a hook the conversation it is
 about to become, and the hook puts one message after the summary, written by
 `lineage --carry`. It lists the history, a row per version, each once, oldest
-first: its hash, its parent, who made it (`by the assistant`, `by the user`)
-and what changed from its parent in the one change grammar. Below it each end
-is drawn with its parent and its first version, which says what the graph was
-about however much of the middle is folded. Past eight rows an end's history
-folds its middle into one counted row. Within 12 KB, the newest end goes in
-whole whatever it costs; every other end goes in with its three versions if
-they fit, newest first, and is named as left out if not; then the middle rows.
-The next compaction reads the rows back, so a history is relayed by the
+first: its label, its parent, who made it (`by the assistant`, `by the user`)
+and what changed from its parent in the one change grammar. Below it each
+version nothing was built on is drawn with its parent and its graph's `@1`,
+as room allows, which says what the graph was about however much of the
+middle is folded. Past eight rows a graph's history folds its middle into one
+counted row. Within 20 KB: the newest version is drawn with its history
+whatever it costs; every other one is drawn if it fits, newest first; then
+their parents and `@1`s; then the middle rows. A history is listed only beside
+a drawing of it, since rows say what changed and never what a graph looked
+like. A version left out is named, in that carry and every later one, so its
+number stays taken and a rebuild of it can name it as parent. The next compaction reads the rows
+back, numbers included, so a history and its count are relayed by the
 conversation alone: there is no archive and no store.
 
 ## What is deliberately absent
@@ -724,7 +749,7 @@ conversation alone: there is no archive and no store.
   for itself.
 - **No second transport.** A sent canvas fills the prompt with the graph and a
   sentence, the same way a drawn graph arrives in a message — one artifact and
-  one path in both directions. Hashes name graphs; they do not carry them.
+  one path in both directions. Labels name versions; they do not carry them.
 - **No node renderer of our own.** rataflow takes a custom `NodeContent`, so
   real outlines — a diamond, a cylinder — are available and not taken: a
   diamond needs six rows for a six-character label against three for a bordered

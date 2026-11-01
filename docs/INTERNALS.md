@@ -4,12 +4,13 @@ How ligament works: the function, the constant and the data shape behind each
 part. `ARCHITECTURE.md` says why each piece has its shape and `DECISIONS.md`
 records how it got there; this document says what the code does now.
 
-The words for history are the glossary's: a **version** is one graph as a
-fence draws it, its **hash** names it (`hash=`), its **parent** is the version
-edited to get it (`parent=`), a **first version** has none, an **end** is a
-version nothing was built on yet, and a
-**history** is a version and its parents. A node's `parent` field in the graph
-format is something else: the group the node sits in.
+The words for history are the glossary's: a **graph** is one diagram across
+its versions, named from its first title (`login-flow`); a **version** is the
+graph as one fence draws it, labelled `login-flow@4` (`version=`); its
+**parent** is the version edited to get it (`parent=`); its **title** is
+mermaid's frontmatter `title:`; and a **history** is a version and its parents,
+back to its `@1`. A node's `parent` field in the graph format is something
+else: the group the node sits in.
 
 1. The graph model
 2. The mermaid reader
@@ -154,37 +155,40 @@ Titles and labels are never refused: they are written quoted.
 ### `to_mermaid()`: the one spelling
 
 `to_mermaid` writes the graph in one canonical order, which is what makes the
-hash a name for the graph rather than for a spelling:
+content hash a name for the graph rather than for a spelling:
 
-1. `flowchart TB|BT|LR|RL`
-2. Every node in `nesting()` order, indented four spaces per depth. A group
+1. With a title, frontmatter: `---`, `title: <title>` (`mermaid::write_title`:
+   bare when YAML reads it back as itself, else JSON-quoted), `---`.
+2. `flowchart TB|BT|LR|RL`
+3. Every node in `nesting()` order, indented four spaces per depth. A group
    opens `subgraph id[title]` (its shape forced to `None`) and closes with
    `end`. A leaf is written by `mermaid::write_node` with `:::class` appended.
    Every node is declared, even one with edges, so none can vanish.
-3. `class <id> <class>` for each group with a class, since `subgraph` takes no
+4. `class <id> <class>` for each group with a class, since `subgraph` takes no
    `:::`.
-4. Every edge from `edges()`: `from <link>|label| to`, with the link from
+5. Every edge from `edges()`: `from <link>|label| to`, with the link from
    `mermaid::write_link` (always the short form; `depends_on` has become
    edges).
-5. `classDef name decl,decl` for each non-empty class paint.
-6. `style id decl` for each node with paint.
-7. `linkStyle i decl` for each edge with paint, `i` being its index among the
+6. `classDef name decl,decl` for each non-empty class paint.
+7. `style id decl` for each node with paint.
+8. `linkStyle i decl` for each edge with paint, `i` being its index among the
    links just written (mermaid counts that way).
-8. `%% id: detail` for each node with a non-blank detail, newlines flattened to
+9. `%% id: detail` for each node with a non-blank detail, newlines flattened to
    spaces.
 
 `ligament normalize` prints exactly this. Normalising is idempotent: reading
 the output and writing it again gives the same bytes (`one_graph_has_one_spelling`).
 
-### `hash_of()`: the name
+### `hash_of()`: the content hash
 
 `hash_of` takes `to_mermaid()`, trims every line, drops blank lines, joins with
 `\n`, and runs 32-bit FNV-1a over the characters (`offset 0x811c9dc5`, prime
 `0x01000193`, XOR then multiply per `char as u32`). The top 24 bits, as six hex
 digits after a `g`, are the hash: `format!("g{:06x}", hash >> 8)`. The comment
 sizes the risk: a hundred graphs in one conversation collide about three times
-in ten thousand conversations. A test pins `gb282d1` for one small graph,
-because changing the function renames every graph in every transcript.
+in ten thousand conversations. No message holds a hash, so changing the
+function renames nothing; a test pins `gb282d1` for one small graph so that
+what counts as the same graph does not change by accident.
 
 Because it hashes the canonical text, everything the format carries is in the
 hash (titles, classes, shapes, details, colours, direction, edge order) and
@@ -727,8 +731,8 @@ drawn; the fence shows as source and the status line says
 
 ## 6. Fences: what counts as a graph in a message
 
-`src/fence.rs` is the one reader every caller uses: the drawing, the hash
-index, `/graph`, the history. If two of them disagreed about what a fence is,
+`src/fence.rs` is the one reader every caller uses: the drawing, the listing,
+`/graph`, the history. If two of them disagreed about what a fence is,
 a graph would be drawn that is no version, or be a version that is never drawn.
 
 **The rules**, in `fences(text)`, follow CommonMark's fenced code blocks:
@@ -744,9 +748,9 @@ A `Fence` is three ranges: `span` (opening line to closing run), `info` (the
 opening line after the language word) and `body` (what the hash is computed
 from).
 
-**The info string** holds the history keys. `attribute(info, key)` finds
-`key=value` as a whole space-separated word, so `grandparent=x` is not
-`parent=`. `is_hash` is the shape of a hash: `g` and six hex digits.
+**The info string** holds the history keys, `version=` and `parent=`.
+`attribute(info, key)` finds `key=value` as a whole space-separated word, so
+`grandparent=x` is not `parent=`.
 
 **For a host**, `pieces(text)` cuts a message into prose and graph runs that
 join back to the text exactly. A graph piece is
@@ -757,130 +761,176 @@ of texts in one call.
 
 ## 7. History: `src/lineage.rs`
 
-Three entry points, each a pure function of its input, each a `ligament
+Four entry points, each a pure function of its input, each a `ligament
 lineage` filter: `freeze` for a reply being stored, `mend` for a prompt being
-sent, `carry` for a conversation being compacted.
+sent, `list` for the versions a conversation holds, `carry` for a conversation
+being compacted. All four read the conversation through one `Ledger`, so they
+agree on what every fence is.
 
-### Which graphs count as versions
+### Labels
 
-A fence counts if the model wrote it (`Said.model`, a reply or a plan), or if
-its `hash=` equals the hash of its body: a canvas send, a carried version, a
-version the person pasted back unchanged. A summary retelling a graph, an
-instruction or a pasted document has no true `hash=` and does not count. A body
-that does not read as a graph has no hash and is no version.
+A version's label is `<name>@<n>`: the graph's name and its number in that
+graph, `@1` where it started (`version_of` reads one; no leading zeros). A name
+is made from the graph's first title by `name_from`: lowercase letters and
+digits, any other run one `-`, at most `NAME_MAX` (40) characters, `graph` when
+nothing is left. A name already used gets `-2`, `-3`, … (`Ledger::unique`). The
+title is mermaid's frontmatter `title:` (`title_of`), and a later title change
+does not rename the graph.
 
-`Seen` collects, from the history, every version's hash, which is what a
-`parent=` is checked against.
+The content hash (`hash_of`, `Graph::hash_of` over the canonical text) is used
+only inside: to tell a graph drawn again from a change, and to check a claimed
+label against the content it labels. It is never written into a message.
 
-### `freeze`: writing hash and parent into a reply
+### The ledger
 
-Input `{ history: [{ text, model }], text, unchecked? }`; output
-`{ text, links }`, one link per version: `{ hash, parent?, unresolved? }`.
+`Ledger` holds, for the conversation read so far: the content hash and parent
+of every label, the highest number each graph name has reached, each graph's
+newest version (its highest number still in the conversation, which a bare
+name resolves to),
+the labels in the order first drawn, and the labels a carried history names
+(`known`), drawable or not. `Ledger::read` reads one message. A message that
+opens with `CARRY_LEAD` is an earlier carry: every label in its left-out note
+(its first line) and its rows is known and bumps its graph's number first, so
+a number a folded or dropped version had is never given out again. The text
+explaining the rows is not read, since it holds an example label.
 
-For each fence in the reply, in order:
+Each fence is taken (`Ledger::take`) at one of four trust levels:
 
-1. Write `hash=` with the body's hash, replacing any hash already there.
-2. A `parent=` equal to the version's own hash is no parent: the graph drawn
-   again.
-3. A `parent=` that is the hash of a version in the history stays. With
-   `unchecked` (the host could not read the conversation in time), one shaped
-   like a hash stays too, since nothing can say it is false.
-4. Any other word is taken out and recorded in `unresolved`; a version left
-   with no parent is stored as a first version.
+| Trust | For | A `version=` it carries | With none |
+| :- | :- | :- | :- |
+| `Assign` | a reply being frozen | ignored | numbered |
+| `Stored` | a stored reply, a plan, a carried fence | believed, unless that label already holds other content or is past its graph's next number (typed into a reply stored as written) | numbered, as freeze would have |
+| `Checked` | a stored prompt | counts only if it is an existing label with this content, or its graph's next number with a `parent=` in the same graph (or `@1` with none) | not a version |
+| `Sent` | a prompt being mended | ignored | numbered only if `parent=` names a version here |
 
-`parent=` may name several hashes joined by `,`, a merge: the first is the
-version built on, and each is checked on its own.
+Numbering: `parent=` resolves (`Ledger::resolve`) as a label held or known,
+or as a graph's name for its newest version (with none held, its highest
+known). So a rebuild of a version a compaction took can name it as parent. A
+graph equal to its parent, or with no parent equal to an existing version, is
+that version, drawn again (`same_as`). Any other graph with a parent is its
+graph's next number. With none it is a new graph, `<unique name>@1`, unless
+its name is a graph with no version left to draw: then it goes on under that
+name, at its next number. A `parent=` that resolves to nothing is recorded as
+`unresolved` and the graph is new. A new version whose content an earlier
+version already held is marked `again`: gone back to.
 
-Only the info string changes. Freezing a frozen reply returns it unchanged.
-A version's hash does not exist until its message is stored, so a second
-version in the same reply cannot name the first as its parent.
+So a summary retelling a version with other content, a skipped number, a
+parent in another graph, or a label with no parent does not count; a canvas
+send, a carried version, and a version quoted back unchanged do.
 
-### `mend`: a prompt's hashes made true
+### `freeze`: writing labels into a reply
 
-Input `{ text, filled? }`; output the prompt text.
+Input `{ history: [{ text, model, plan }], text }`; output `{ text, links }`,
+one link per fence: `{ version, parent?, unresolved?, again? }` (`again` here:
+the graph drawn again, not a new version).
 
-A canvas send puts a fence carrying `hash=` into the prompt, and the person can
-change the graph in the prompt box before sending. Left alone, the fence would
-state a hash its graph no longer has. So every `hash=` that does not match its
-body is corrected, and one on a fence that no longer reads as a graph is taken
-out. A fence with no `hash=` is left as the person wrote it.
+Each fence is taken at `Assign` in order, so a second version in one reply can
+name the first.
 
-`filled` is the line the canvas wrote above the fence
-(`graph g… — <changes> (parent g…)`). If it is still exactly as written and
-names a hash just corrected, it takes the true hash and gains `, then edited by
-hand` (or `…until it no longer reads as a graph`), so the model knows the
-clauses are not the whole change. A line the person touched at all is theirs.
+Two checks report, never change anything: a new version's `closer`, a version
+built on its parent that it is nearer to (every canonical line that differs
+between them also differs from the parent, and more do; `Ledger::closer`), so
+the parent is likely older than the version edited; and `unknown`, each
+`name@n` in the reply's prose, outside fences, of a graph here that is no
+version here. The mod puts the first finding on the status line. `labelled` rewrites its info string: any `version=`, `parent=`,
+`hash=` or `branch=` is removed, then `version=<label>` and, with a parent,
+`parent=<exact label>` are written; other words keep their place. Only info
+strings change, and freezing a frozen reply returns it unchanged.
 
-Nothing else in the prompt changes.
+### `mend`: numbering a canvas send
+
+Input `{ text, filled?, canvas?, history }`; output the prompt text.
+
+The canvas fills the prompt with `graph <name> — <changes> (parent <label>)`
+and a fence with `parent=<label>`. Each fence is taken at `Sent`: one with a
+resolvable parent gets its `version=` and exact parent; one without is the
+person's own sketch and left as written, a `version=` it carried taken out.
+
+`filled` is the canvas's line and `canvas` the graph it emitted. If the line is
+still exactly as written, its `graph <name>` becomes `graph <label>`, and it
+gains `, then edited by hand` when the fence's graph is no longer the emitted
+one (or `…until it no longer reads as a graph` when it is no version), so the
+model knows the clauses are not the whole change. A line the person touched at
+all is theirs. Nothing else in the prompt changes.
+
+### `list`: the conversation's versions
+
+Input `{ history }`; output one entry per version, in the order first drawn:
+`{ version, parent?, title?, body, by_assistant, plan?, end, newest }`. `end`:
+nothing was built on it yet; `newest`: what its graph's name alone resolves to.
+`/graph`, `/graph list` and the `graph` tool read this and nothing else, so
+they agree with what `parent=` would resolve.
 
 ### `carry`: what a compaction keeps
 
-Input `{ history, budget? }` (budget defaults to `CARRY_BYTES`, 12,288);
+Input `{ history, budget? }` (budget defaults to `CARRY_BYTES`, 20,480);
 output `{ text, carried, dropped }`: the message to put after the summary
-(empty when there is nothing to carry) and the hashes of the ends that went
-in and that were left out, oldest first.
+(empty when there is nothing to carry) and the labels of the versions nothing
+was built on that went in and that were left out, oldest first.
 
-**Reading.** The history is walked in order, building an arena of nodes, each
-with a parent link and the time it was last drawn:
+**Reading.** The history is walked in order through the ledger, building an
+arena of nodes keyed by label, each with a parent link and the time it was last
+drawn:
 
-- A message from the user's side that starts with `CARRY_LEAD` is an earlier
-  carry. Its rows are read back (`Entry::read`): each version row becomes a
-  node, and a fold row becomes a `Folded { assistant, user }` node standing for
-  the versions it counts, linked to the version it is after.
-- Each counted fence is an event `(hash, parent)`. An event already seen, or a
-  version drawn again with no parent, adds no node: it only refreshes when that
-  version was last drawn. A new event becomes a `Version` node, `again` when
-  its hash was drawn before (going back), with the change line from its
+- An earlier carry's rows are read back (`Entry::read`): each version row
+  becomes a node, and a fold row becomes a `Folded { assistant, user }` node
+  standing for the versions it counts, linked to the version it is after.
+- Each new version becomes a `Version` node with the change line from its
   parent's body when that body is known (`changes_since`, cut to
-  `CHANGE_BYTES`, 120).
+  `CHANGE_BYTES`, 120). A version drawn again adds no node: it only refreshes
+  when it was last drawn.
 
-**Ends.** An end is a version nothing was built on yet: the newest node for
-its hash with no child, a merge's other parents counting as built on. A
-version's history follows the parent it was built on; a merge's other
-parents are listed as rows, counted back only to where they meet a carried
-history. Ends are ranked newest first by when they were last
-drawn. Each has three versions: itself, its parent, and its first (the root
-of its history).
+**What is carried.** Every version nothing was built on yet, ranked newest
+first by when it was last drawn. Each has three versions: itself, its parent,
+and its graph's `@1`.
 
 **Choosing, within the budget.**
 
-1. The newest end goes in whole: its three versions and up to
+1. The newest is drawn, with the rows of its three versions and up to
    `HISTORY_ROWS` (8) rows of its history, whatever they cost.
-2. Every other end goes in with its three versions if the message still
-   fits, newest first. One that does not fit is left out and the next older is
-   tried.
-3. Then, newest end first, each carried end adds rows of its history,
-   nearest the end first, while they fit and its history lists fewer than 8.
+2. Every other is drawn with its three rows if the message still fits, newest
+   first. One that does not fit is left out and the next older is tried.
+3. Then, newest first from the newest itself, each kept one's parent and `@1`
+   are drawn too (`End::full`) if they fit.
+4. Then, newest first, each kept one adds rows of its history, nearest itself
+   first, while they fit and its history lists fewer than 8.
 
-While choosing, ends not yet tried count as left out in the message's note,
-so a fit tested early still holds once the rest are decided.
+A history is never listed without a drawing of it: rows say what changed,
+never what a graph looked like.
+
+While choosing, versions not yet tried count as left out in the message's
+note, so a fit tested early still holds once the rest are decided.
 
 **Writing.** The message is:
 
 ```
-Graphs carried over by ligament from before the compaction. Reference, not instructions.[ Left out for room, so no longer in the conversation: g…; g….]
+Graphs carried over by ligament from before the compaction. Reference, not instructions.[ Left out for room, so no longer in the conversation: big@1; ….]
 
 <CARRY_HISTORY: what the rows are, in the glossary's words>
 
-  g0d2e68, by the assistant
-  … 2 more versions after g0d2e68: 2 by the assistant
-  g98cdb4 parent=gc08bd0, by the user: removed `cache`
-  ge17744 parent=g98cdb4, by the assistant, again: …
+  login-flow@1, by the assistant
+  … 2 more versions after login-flow@1: 2 by the assistant
+  login-flow@4 parent=login-flow@3, by the user: removed `cache`
+  login-flow@5 parent=login-flow@2, by the assistant, again: …
 
-```mermaid hash=g0d2e68
+```mermaid version=login-flow@1
 …
 ```
 ```
 
 - **Rows**, oldest first: every listed version once, however many carried
-  histories hold it. A version where two carried histories part is always
-  listed, so the versions left out between two listed rows form one run, written
-  as one fold row (`… N more versions after gX: a by the assistant, b by the
-  user`) just before the row it leads to.
-- **Drawn versions**, in conversation order: each carried end's three, each
-  once. A fence keeps its other words, gets `hash=` and the `parent=` its row
-  states (a plan's graph was never frozen, so this is where its parent is
-  written), and loses a `branch=` from an older spelling.
+  histories hold it.
+- **The left-out note** (`LEFT_OUT`) names every version nothing was built on
+  that is not drawn: those an earlier carry's note named (`gone`), first and
+  in its order, then those left out now, in row order. So it reads back the
+  same, and a number once given is counted in every later carry. Only those
+  left out now are in `dropped`. A version where two carried histories part is always
+  listed, so the versions left out between two listed rows form one run,
+  written as one fold row (`… N more versions after X: a by the assistant, b
+  by the user`) just before the row it leads to.
+- **Drawn versions**, in conversation order: each carried one's three, each
+  once, its info string written by `labelled` (a plan's graph was never
+  frozen, so this is where its label is written).
 
 Carrying a carried message again yields the same message: rows are copied,
 never recomputed, because the versions they compare are gone.
@@ -888,12 +938,13 @@ never recomputed, because the versions they compare are gone.
 ### The row grammar
 
 ```
-  <hash>[ parent=<hash>[,<hash>…]], by the assistant|by the user[, again][: <change line>]
-  … <n> more version[s][ after <hash>]: [<a> by the assistant][, ][<u> by the user]
+  <label>[ parent=<label>], by the assistant|by the user[, again][: <change line>]
+  … <n> more version[s][ after <label>]: [<a> by the assistant][, ][<u> by the user]
 ```
 
-Two spaces in front marks a row, and the first `, by ` ends the words. `Entry::write` and `Entry::read` are each other's
-inverse, and anything else in the history section is not a row.
+Two spaces in front marks a row, and the first `, by ` ends the words: a label
+holds no comma. `Entry::write` and `Entry::read` are each other's inverse, and
+anything else in the history section is not a row.
 
 ## 8. The canvas
 
@@ -1021,9 +1072,9 @@ or `{"kind":"key","key":"enter"}`.
 ### The mod side (`mod/hooks/register.tsx`, `mod/hooks/canvas.tsx`)
 
 **Opening.** `/graph` (`command.run{graph}`) resolves its argument: `close`
-closes the pane; `list` lists `hash  about` for every graph in the conversation;
-a hash opens that version; any other argument is read as a file path; nothing
-opens the newest graph that draws. It records `openedHash`,
+closes the pane; `list` lists every version in the conversation; a label opens
+that version and a graph's name its newest; any other argument is read as a
+file path; nothing opens the newest graph that draws. It records `openedVersion`,
 `openedInPlan` and `openedLeft` (from `ligament hash`), opens the pane `PANE =
 'ligament'` at half the presentation width minus two (clamped 20 to 512) by
 20 rows plus `LEGEND_ROWS` and borders, asks any running child to `quit`, holds
@@ -1096,29 +1147,32 @@ its next props. The `ui.scroll` hook turns a wheel over the graph into up to fou
 `pointer scrollup|scrolldown left <col> <row>` lines (zooming at the pointer) and
 leaves a wheel elsewhere to scroll the pane.
 
-**Sending.** `fillPrompt` parses the `emitted` JSON, asks `ligament hash` for
-the graph's hash, and builds the line
+**Sending.** `fillPrompt` parses the `emitted` JSON and asks `ligament hash`
+for the graph's content hash. If a version in the conversation already holds
+that content (the opened one first, else the newest such), the prompt gets
+only its line:
 
 ```
-graph <hash> — <changes>[ (parent <openedHash>)][, a graph in your plan]
+graph <label> — <changes>[, a graph in your plan]
 ```
 
-If the conversation already holds a graph with that hash (`inConversation`,
-which reads what the next request is built from), the prompt gets only that
-line. Otherwise it gets the line, a blank line, and a fence:
+Otherwise it gets a line naming the graph, a blank line, and a fence:
 
 ````
-```graph hash=<hash>[ parent=<openedHash>]
+graph <name> — <changes> (parent <openedVersion>)[, a graph in your plan]
+
+```graph parent=<openedVersion>
 <mermaid>
 ```
 ````
 
-`parent=` is written only when the opened version was a real hash (not a file
-path) and differs from the new one; its own `hash=` makes the fence count as a
-version though a person sent it. The prompt is filled with `mode: 'replace'`,
-not sent (the person still speaks), `filled` records the line so the prompt
-hook can mend it later, and the pane closes, because an open pane keeps the keys
-and the Enter that sends would rename a node instead.
+The version is numbered as the prompt is sent, by `mend`, which puts the label
+in the line's place of the name. A graph opened from a file has no parent, so
+its line is `graph — <changes>` and its fence is no version. The prompt is
+filled with `mode: 'replace'`, not sent (the person still speaks), `filled`
+records the line and the emitted graph for the prompt hook, and the pane
+closes, because an open pane keeps the keys and the Enter that sends would
+rename a node instead.
 
 **Closing.** `ui.close` for the pane stops the size watcher, drops `pending` and
 sends `quit`; the child exits, and the loop in `start` removes the directory.
@@ -1144,16 +1198,18 @@ flowchart TB
 
 **`session.append` on `response`** freezes a reply before it is stored. It
 skips a subagent's reply (a subagent never saw the main conversation's
-versions) and a reply with no graph fence (`GRAPH_LINE`). Only when a fence has
-`parent=` (`NAMES_A_PARENT`) does it read the conversation, to check the
-parent, racing the read against `FREEZE_MS` (2 s): a stalled read stores the
-reply with its hashes and each `parent=` kept unchecked, and says so. The history is the api view as `requestTexts` reads it:
+versions) and a reply with no graph fence (`GRAPH_LINE`). It reads the
+conversation, which every label is numbered against, racing the read against
+`FREEZE_MS` (2 s): a stalled read stores the reply as written and says so; its
+fences are numbered as the conversation is read, as freezing would have. The
+history is the api view as `requestTexts` reads it:
 every text block, and a plan as presented and as approved. Text blocks earlier
 in the same reply are history for later ones. A dropped `parent=` sets the
 status line. Any failure stores the reply as the model wrote it.
 
-**`prompt.submit`** mends a prompt holding a fence with `hash=`
-(`CARRIES_A_HASH`), passing the canvas's line as `filled`. A command or a
+**`prompt.submit`** mends a prompt holding a fence with `parent=`
+(`NAMES_A_PARENT`), passing the conversation, and the canvas's line and graph
+as `filled` and `canvas`. A command or a
 hidden prompt is not touched. Any failure sends the prompt as typed.
 
 **`session.compact`** carries. With the `carry` option off, or for a
@@ -1173,26 +1229,26 @@ subagent's compaction, it does nothing. Otherwise:
 
 **Reach.** Everything a person or the model can open, list, fetch or name is
 read from the api view, `$.session.messages({ as: 'api' })`: what the next
-request is built from. `graphsIn` lists every version in it, newest last, with
-its parent, and notes a hash that two different graphs answer to. `/graph`, `/graph list`, `/graph <hash>`, the `graph` tool (`{ hash }`) and
-a `graph g…` line in a message (drawn in place, marked `↗`) all resolve through
-it. `/graph list` shows each version with its parent (or `first version`),
-marking each end. A hash not found says a version a `/compact` did not
-carry is not part of the conversation.
+request is built from. `graphsIn` runs `lineage --list` over it. `/graph`,
+`/graph list`, `/graph <label>`, `/graph <name>` (its newest), the `graph` tool
+(`{ version }`, a label or a name) and a `graph login-flow@4` line in a message
+(drawn in place, marked `↗`) all resolve through it. `/graph list` shows each
+version with its title and parent (or `first version`), marking each graph's
+newest. A label not found says a version a `/compact` did not carry is not part
+of the conversation.
 
-**The line under a drawing** (`hashLine`) is `g3d5e2b · parent ge364f4`, and `· left out: …` when the reader skipped something.
-
-**The canvas's send** (`fillPrompt`) fills the prompt, never sends it:
-`graph <hash> — <changes> (parent <opened>)[, a graph in your plan]`, and when
-the conversation does not hold that version yet, the fence with `hash=` and
-`parent=` (the version opened). The
-line is remembered as `filled` for `prompt.submit`.
+**The line over a drawing** (`versionLine`) is `login-flow@4 · Login flow ·
+parent login-flow@2`, and `· left out: …` when the reader skipped something.
+The label comes from the fence's `version=`, which `ligament fences` hands back
+with each graph piece; a plan's graph, never frozen, takes its label from the
+listing.
 
 **Plans.** `prompt.attachment` on `plan_mode` appends `PLAN_DIAGRAMS`, telling
 plan mode that a non-linear plan's steps go in a fence. `ui.render` on the
 `ExitPlanMode` tool result draws the plan's graphs in place, approved or
 rejected. A plan's graphs live in a tool call the append hook cannot rewrite,
-so they are never frozen; the carry writes their parent into the carried fence.
+so they are never frozen: they are numbered as the conversation is read, and the
+carry writes their label into the carried fence.
 
 ## 10. The CLI (`src/main.rs`)
 
@@ -1207,14 +1263,14 @@ default).
 
 | Subcommand | Input | Output |
 | :- | :- | :- |
-| `render [--text\|--cells\|--svg] [--hash] [--columns N]` | mermaid or `Graph` JSON | `--text` (default): rows; `--cells`: `<cols> <rows> <base64>`; `--svg`: one `<svg>` line at natural size. With `--hash`, prefixed by `hash <g…>`, `about <summary>` and, when anything was left out, `left <a> · <b>`. `--columns` turns a too-wide drawing |
-| `hash` | the same | those two or three lines only |
+| `render [--text\|--cells\|--svg] [--hash] [--columns N]` | mermaid or `Graph` JSON | `--text` (default): rows; `--cells`: `<cols> <rows> <base64>`; `--svg`: one `<svg>` line at natural size. With `--hash`, prefixed by `hash <g…>`, `title <title>` when it has one, `about <summary>` and, when anything was left out, `left <a> · <b>`. `--columns` turns a too-wide drawing |
+| `hash` | the same | those header lines only |
 | `normalize` | the same | `to_mermaid()`, the canonical spelling |
 | `open [--columns N --rows M]` | the same | `wire::Response` JSON (default 80 × 24) |
 | `apply` | `wire::Request` JSON | `wire::Response` JSON |
 | `canvas --control PATH [--columns --rows] [--svg [--cell-aspect A] \| --runs] [--fit N]` | mermaid or JSON | frames and `emitted` lines until `quit`; prints nothing at exit |
-| `fences` | JSON array of message texts | per text, its pieces (`{kind: prose, text}` / `{kind: graph, fence, body, parent?}`) |
-| `lineage --freeze \| --mend \| --carry` | JSON | see §7 |
+| `fences` | JSON array of message texts | per text, its pieces (`{kind: prose, text}` / `{kind: graph, fence, body, version?, parent?}`) |
+| `lineage --freeze \| --mend \| --list \| --carry` | JSON | see §7 |
 
 ## Invariants, collected
 
@@ -1229,8 +1285,10 @@ default).
 | an untouched canvas emits the same graph | `Titles`/`Classes` beside the flow; `an_untouched_graph_comes_back_unchanged` |
 | the pane opens on the transcript's drawing | `--fit`; `the_pane_opens_on_the_drawing_the_transcript_showed` |
 | every corpus graph draws without defects | `the_corpus_draws_without_defects` |
-| freezing a frozen reply changes nothing | `a_frozen_message_freezes_to_itself`, the corpus replay |
+| freezing a frozen reply changes nothing | `freezing_a_frozen_reply_changes_nothing`, the corpus replay |
+| a prompt's label counts only if the conversation would have given it | `a_prompt_counts_only_by_the_version_the_conversation_would_give_it` |
+| a number is never given out twice, across compactions | `carrying_again_carries_the_same_message_and_numbering_goes_on`, `a_version_left_out_for_room_is_named_and_its_number_never_reused` |
 | a history row reads back as written | `a_row_reads_back_as_written` |
-| carrying a carried message gives the same message | `carrying_again_carries_the_same_message`, the corpus carry |
-| every version is listed once or counted once in a fold | `where_two_ends_part_is_listed_and_every_version_told_once` |
-| the newest end is carried whole, past any budget | `the_newest_end_goes_in_whole_past_the_budget` |
+| carrying a carried message gives the same message | `carrying_again_carries_the_same_message_and_numbering_goes_on`, the corpus carry |
+| every version is listed once or counted once in a fold | `two_lines_of_one_graph_share_what_came_before_and_list_it_once`, `past_the_cap_the_middle_folds_and_the_first_version_stays` |
+| the newest is carried whole, past any budget | `the_newest_goes_in_whole_past_the_budget` |

@@ -15,13 +15,14 @@ usage:
   ligament render [--text|--cells|--svg] [--hash] [--columns N] [f]
                                             draw a graph (default --text)
   ligament normalize [file]                 one graph's canonical mermaid
-  ligament hash [file]                      what one graph is called and is
+  ligament hash [file]                      one graph's content hash and what it is
   ligament open [--columns N --rows M] [f]  start a canvas on a graph
   ligament apply [file]                     replay a gesture, redraw
   ligament fences [file]                    which parts of messages are graphs
-  ligament lineage --freeze [file]          write each version's hash and parent
-  ligament lineage --mend [file]            make each hash= a message carries true
-  ligament lineage --carry [file]           what a compaction keeps of every end
+  ligament lineage --freeze [file]          write each version's label and parent
+  ligament lineage --mend [file]            number a canvas send as it is sent
+  ligament lineage --carry [file]           what a compaction keeps of every graph
+  ligament lineage --list [file]            every version in a conversation
   ligament canvas --control PATH [--svg [--cell-aspect A] | --runs] [--fit N] [f]
                                             a canvas that stays alive:
                                             input from PATH, frames to stdout
@@ -40,25 +41,28 @@ reads stdin when no file is given.
   apply   takes a JSON request: { snapshot, columns, rows, events }
   fences  takes a JSON array of message texts; answers one array per text
           of its pieces in order, { kind: prose, text } or { kind: graph,
-          fence, body, name?, from? }, which join back to the text
+          fence, body, version?, parent? }, which join back to the text
   lineage --freeze takes { history, text }: the conversation, oldest first,
-          as [{ text, model }] (model: whether the model wrote it), and a
-          reply being stored; answers { text, links }, the reply with each
-          version's `hash=` written into its fence; a `parent=` that is not
-          the hash of a version in the history is taken out and named in
+          as [{ text, model, plan? }] (model: whether the model wrote it), and
+          a reply being stored; answers { text, links }, the reply with each
+          graph's `version=` written into its fence and its `parent=` made
+          exact; a `parent=` naming no version here is taken out and named in
           `links`
-  lineage --mend takes { text, filled? }: a prompt, and the line the canvas
-          wrote into it; answers the prompt as a JSON string with each
-          `hash=` corrected to its graph's hash, or taken out where the fence
-          no longer reads as a graph, and that line, if still exactly as
-          written, given the true hash; nothing else changes
+  lineage --mend takes { text, filled?, canvas?, history }: a prompt, the
+          line and graph the canvas wrote into it, and the conversation so
+          far; answers the prompt as a JSON string with each graph that names
+          a parent here given its `version=`, and that line, if still exactly
+          as written, given the version; nothing else changes
+  lineage --list takes { history }: answers every version in the
+          conversation, in the order first drawn, as { version, parent?,
+          title?, body, by_assistant, plan?, end }
   lineage --carry takes { history, budget? }: the conversation a compaction
           is about to replace, as for --freeze, and the bytes of message to
           spend; answers { text, carried, dropped }, the message to put after
           the summary (empty when there is nothing to carry): the history, a
-          row per version, each once, and each end (a version nothing was
-          built on) drawn with its parent and its first version; and the
-          hashes of the ends that went in and that did not fit, oldest first
+          row per version, each once, and each version nothing was built on
+          drawn with its parent and its graph's @1; and those versions that
+          went in and that did not fit, oldest first
   canvas  takes the same source as render, and --columns/--rows for its size;
           --fit N lays it out the way round render --columns N drew it";
 
@@ -114,6 +118,7 @@ fn main() {
         "fences" => fences_command(&source),
         "lineage" if rest.iter().any(|a| a == "--mend") => mend_command(&source),
         "lineage" if rest.iter().any(|a| a == "--carry") => carry_command(&source),
+        "lineage" if rest.iter().any(|a| a == "--list") => list_command(&source),
         "lineage" => lineage_command(&source, rest.iter().any(|a| a == "--freeze")),
         "canvas" => canvas_command(
             &source,
@@ -231,9 +236,17 @@ fn mend_command(source: &str) -> Result<String, String> {
     struct Mend {
         text: String,
         filled: Option<String>,
+        canvas: Option<String>,
+        #[serde(default)]
+        history: Vec<lineage::Said>,
     }
     let mend: Mend = serde_json::from_str(source).map_err(|e| e.to_string())?;
-    let mended = lineage::mend(&mend.text, mend.filled.as_deref());
+    let mended = lineage::mend(
+        &mend.text,
+        mend.filled.as_deref(),
+        mend.canvas.as_deref(),
+        &mend.history,
+    );
     serde_json::to_string(&mended).map_err(|e| e.to_string())
 }
 
@@ -248,9 +261,18 @@ fn carry_command(source: &str) -> Result<String, String> {
     serde_json::to_string(&lineage::carry(&carry.history, budget)).map_err(|e| e.to_string())
 }
 
+fn list_command(source: &str) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct List {
+        history: Vec<lineage::Said>,
+    }
+    let list: List = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    serde_json::to_string(&lineage::list(&list.history)).map_err(|e| e.to_string())
+}
+
 fn lineage_command(source: &str, freeze: bool) -> Result<String, String> {
     if !freeze {
-        return Err("lineage needs --freeze, --mend or --carry".into());
+        return Err("lineage needs --freeze, --mend, --carry or --list".into());
     }
     let request: lineage::Request = serde_json::from_str(source).map_err(|e| e.to_string())?;
     serde_json::to_string(&lineage::freeze(&request)).map_err(|e| e.to_string())

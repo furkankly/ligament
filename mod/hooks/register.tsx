@@ -62,14 +62,37 @@ const PANE = 'ligament'
 const LEGEND_ROWS = 1
 
 /**
- * A graph under its hash.
+ * A version of a graph, as `ligament lineage --list` reads the conversation:
+ * its label (`login-flow@4`), the version it was made from, and its source.
  *
- * Hashes are what let a prompt carry a reference instead of a whole graph: the
- * message says what changed and which graph it was, and either end resolves
+ * Labels are what let a prompt carry a reference instead of a whole graph: the
+ * message says what changed and which version it was, and either end resolves
  * that to the thing itself — the person to a picture, the model through the
  * `graph` tool.
  */
-type Stored = { hash: string; source: string; about: string; inPlan: boolean; parent?: string; title?: string }
+type Stored = {
+  version: string
+  parent?: string
+  title?: string
+  source: string
+  about: string
+  inPlan: boolean
+  /** Nothing was built on it yet. */
+  end: boolean
+  /** The version its graph's name alone names, as `parent=login-flow` does. */
+  newest: boolean
+}
+
+/** One version as the engine lists it. */
+type Listed = {
+  version: string
+  parent?: string
+  title?: string
+  body: string
+  plan?: boolean
+  end: boolean
+  newest: boolean
+}
 
 /**
  * A run of a message as the engine cuts it: prose, or a graph fence with its
@@ -77,7 +100,30 @@ type Stored = { hash: string; source: string; about: string; inPlan: boolean; pa
  */
 type Piece =
   | { kind: 'prose'; text: string }
-  | { kind: 'graph'; fence: string; body: string; parent?: string }
+  | { kind: 'graph'; fence: string; body: string; version?: string; parent?: string }
+
+/**
+ * How many entries each cache holds before it forgets its oldest. Every entry
+ * is a function of its key, so forgetting one costs a spawn, never an answer;
+ * the cap only bounds memory, since a cells or SVG frame can run to 128 KB.
+ * A few hundred is more graphs than a session draws, so in practice nothing
+ * is forgotten but in a long one.
+ */
+const CACHE_MAX = 256
+
+/**
+ * Sets `key` in a cache, as the newest entry, and forgets the oldest past
+ * `CACHE_MAX`. A Map keeps insertion order, so the first key is the oldest.
+ */
+function remember<V>(cache: Map<string, V>, key: string, value: V) {
+  cache.delete(key)
+  cache.set(key, value)
+  while (cache.size > CACHE_MAX) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
 
 /**
  * Each text's pieces, by the text. The answer is a function of the text alone,
@@ -87,8 +133,7 @@ const cut = new Map<string, Piece[]>()
 
 /**
  * Texts cut into pieces by the engine, one call for all of them, so that what
- * is drawn, what is indexed under a hash and what is linked to a parent are the
- * same fences. Throws when the engine does not answer; a caller decides what
+ * is drawn and what is labelled are the same fences. Throws when the engine does not answer; a caller decides what
  * that costs.
  */
 async function piecesOf($: EngineInterface, texts: string[]): Promise<Piece[][]> {
@@ -102,7 +147,7 @@ async function piecesOf($: EngineInterface, texts: string[]): Promise<Piece[][]>
     const answers = JSON.parse(stdout) as Piece[][]
     missing.forEach((text, i) => {
       const pieces = answers[i]
-      if (pieces !== undefined) cut.set(text, pieces)
+      if (pieces !== undefined) remember(cut, text, pieces)
     })
   }
   return texts.map(text => (mayFence(text) ? cut.get(text) : undefined) ?? [{ kind: 'prose', text }])
@@ -114,7 +159,7 @@ function graphsOf(pieces: Piece[]): Extract<Piece, { kind: 'graph' }>[] {
 }
 
 /**
- * The tool a plan is presented with. Its graphs answer to hashes like any
+ * The tool a plan is presented with. Its graphs are versions like any
  * message's, so one can be opened and edited before the plan is approved.
  */
 const PLAN_TOOL = 'ExitPlanMode'
@@ -152,7 +197,8 @@ function resultText(content: unknown): string {
 }
 
 /**
- * What the engine answers about a graph: its name, one line about it, and
+ * What the engine answers about a graph's content: its hash, which is how two
+ * sources are told apart and never shown, its title, one line about it, and
  * what of the mermaid it left out of the drawing, if anything.
  */
 type Described = { hash: string; about: string; title?: string; left?: string }
@@ -168,7 +214,7 @@ type Described = { hash: string; about: string; title?: string; left?: string }
 const described = new Map<string, Described>()
 
 /**
- * Asks the engine what a source is called and is, spawning on a cache miss.
+ * Asks the engine what a source is, spawning on a cache miss.
  *
  * For a command, a tool call or a canvas send. A render hook reads
  * `described` instead, which its own drawing has already filled.
@@ -183,7 +229,7 @@ async function describe($: EngineInterface, source: string): Promise<Described |
     })
     if (exitCode !== 0) return undefined
     const { said } = readDescribed(stdout)
-    if (said !== undefined) described.set(source, said)
+    if (said !== undefined) remember(described, source, said)
     return said
   } catch {
     return undefined
@@ -211,19 +257,16 @@ function readDescribed(stdout: string): { said?: Described; body: string } {
 }
 
 /**
- * A version's hash as shown with its drawing: the hash first, as the word a
- * person gives `/graph`, then its title, then its parent, which the transcript
- * holds and the person otherwise never sees, then what the drawing left out.
+ * The line shown with a drawing: its version first, as the word a person gives
+ * `/graph`, then its title, then its parent, which the fence holds and the
+ * person otherwise never sees, then what the drawing left out. A graph that is
+ * no version, a person's own sketch, shows the rest.
  */
-function hashLine(said: Described, version: { parent?: string } = {}): string {
+function versionLine(said: Described, version: { version?: string; parent?: string } = {}): string {
   return [
-    said.hash,
+    version.version,
     said.title,
-    version.parent === undefined
-      ? undefined
-      : version.parent.includes(',')
-        ? `parents ${version.parent.split(',').join(', ')}`
-        : `parent ${version.parent}`,
+    version.parent === undefined ? undefined : `parent ${version.parent}`,
     said.left ? `left out: ${said.left}` : undefined,
   ]
     .filter(part => part !== undefined)
@@ -231,94 +274,66 @@ function hashLine(said: Described, version: { parent?: string } = {}): string {
 }
 
 /**
- * Every version in the conversation, newest last.
+ * Every version in the conversation, in the order first drawn, numbered by the
+ * engine.
  *
- * The conversation is what the model reads, so a graph a person can open,
+ * The conversation is what the model reads, so a version a person can open,
  * list, fetch or name is one the model has too: a compaction takes the same
- * graphs from both, whether or not the session restarts after it. `mayAsk`
- * says whether this caller may spawn to name a graph this load has not drawn
- * yet; without it, such a graph is skipped.
+ * graphs from both, whether or not the session restarts after it. Read from
+ * what the next request is built from, not the rows: a graph a compaction took
+ * is still in the rows, and named it would reach the model as a label to
+ * nothing. No index in front of it either: a second record answers for graphs
+ * in prompts never sent, and outlives a compaction that forgot them.
+ *
+ * `mayAsk` says whether this caller may spawn to describe a graph this load
+ * has not drawn yet; without it, such a version is listed with no line about it.
  */
 async function graphsIn($: EngineInterface, mayAsk: boolean): Promise<Stored[]> {
-  const found = new Map<string, Stored>()
-  const keep = (said: Described, source: string, inPlan: boolean, parent?: string) => {
-    const { hash, about, title } = said
-    const already = found.get(hash)
-    if (already === undefined) {
-      found.set(hash, { hash, source, about, inPlan, parent, title })
-    } else if (already.source === source) {
-      // Drawn again without its parent, it keeps the one it first had.
-      if (already.parent === undefined) already.parent = parent
-    } else {
-      // Two different graphs under one hash: rare, and worth catching, since
-      // the alternative is the `graph` tool confidently answering the wrong one.
-      ambiguous.add(hash)
-    }
-  }
   try {
-    const runs = await conversationTexts($)
-    const cuts = await piecesOf($, runs.map(run => run.text))
-    for (const [i, { inPlan }] of runs.entries()) {
-      for (const { body, parent } of graphsOf(cuts[i] ?? [])) {
-        const said = mayAsk ? await describe($, body) : described.get(body)
-        if (said !== undefined) keep(said, body, inPlan, parent)
-      }
+    const history = await conversationTexts($)
+    const { exitCode, stdout } = await $.process.run([binary, 'lineage', '--list'], {
+      stdin: JSON.stringify({ history }),
+      timeoutMs: 5000,
+    })
+    if (exitCode !== 0) return []
+    const stored: Stored[] = []
+    for (const listed of JSON.parse(stdout) as Listed[]) {
+      const said = mayAsk ? await describe($, listed.body) : described.get(listed.body)
+      stored.push({
+        version: listed.version,
+        parent: listed.parent,
+        title: listed.title,
+        source: listed.body,
+        about: said?.about ?? '',
+        inPlan: listed.plan ?? false,
+        end: listed.end,
+        newest: listed.newest,
+      })
     }
+    return stored
   } catch {
     // A transcript that will not answer costs the list, not the session.
+    return []
   }
-  return [...found.values()]
-}
-
-/** Hashes that two different graphs in this conversation both answer to. */
-const ambiguous = new Set<string>()
-
-/**
- * Whether what the model reads already carries this graph, which decides
- * between sending the graph and sending its name. Read from what the next
- * request is built from, not the rows: a graph a compaction took is still in
- * the rows, and sent by name it would reach the model as a hash to nothing.
- *
- * On failure it answers no, so the graph goes in. A duplicate costs tokens; a
- * missing graph costs the turn.
- */
-async function inConversation($: EngineInterface, hash: string): Promise<boolean> {
-  try {
-    const texts = (await conversationTexts($)).map(said => said.text)
-    for (const pieces of await piecesOf($, texts)) {
-      for (const { body } of graphsOf(pieces)) {
-        if ((await describe($, body))?.hash === hash) return true
-      }
-    }
-  } catch {
-    // Unanswerable, so answer the safe way.
-  }
-  return false
 }
 
 /**
- * The source behind a hash, straight from the conversation.
- *
- * No index in front of it: a second record of what the conversation holds
- * answers for graphs in prompts never sent, and outlives a compaction that
- * forgot them.
+ * The version a word names: a label, or a graph's name alone for that graph's
+ * newest version, as `parent=` reads it.
  */
-async function sourceFor(
-  $: EngineInterface,
-  hash: string,
-  mayAsk: boolean,
-): Promise<string | undefined> {
-  return (await graphsIn($, mayAsk)).find(graph => graph.hash === hash)?.source
+function named(kept: readonly Stored[], word: string): Stored | undefined {
+  return kept.find(g => g.version === word) ?? kept.find(g => g.newest && g.version.startsWith(`${word}@`))
 }
 
 /**
  * What every path says when there is nothing to resolve.
  *
  * It names compaction because that is the surprising half: a compaction
- * carries each end, its parent and its first version, and any
- * other version drawn before it is not in this conversation any more. That is
- * the behaviour rather than a gap. A store that kept answering would resolve a
- * hash from an unrelated session, with none of the reasoning around it.
+ * draws each version nothing was built on, its parent and its graph's first
+ * version, and any other version drawn before it is not in this conversation
+ * any more. That is the behaviour rather than a gap. A store that kept
+ * answering would resolve a label from an unrelated session, with none of the
+ * reasoning around it.
  */
 const GONE = 'a version a /compact did not carry is not part of it'
 
@@ -359,15 +374,15 @@ async function resolveLook($: EngineInterface, options: PluginOptions) {
   }
 }
 
-/** Which hash the open canvas came from, for the prompt it emits. */
-let openedHash: string | undefined
-/** The name that graph went by, which its edit goes on under. */
+/** Which version the open canvas came from, for the prompt it emits. */
+let openedVersion: string | undefined
 /**
- * The line the canvas last wrote above a graph in the prompt, until the next
- * send: only the mod knows which words in the prompt box are its own, and
- * `mend` corrects that line only while it is still exactly this.
+ * The line the canvas last wrote above a graph in the prompt, and the graph it
+ * emitted, until the next send: only the mod knows which words in the prompt
+ * box are its own, and `mend` numbers that line only while it is still exactly
+ * this, and says so when the graph under it is no longer the one emitted.
  */
-let filled: string | undefined
+let filled: { line: string; graph: string } | undefined
 /**
  * What of the open graph's mermaid the canvas does not hold, said under the
  * picture: a send gives back only what the canvas holds.
@@ -377,18 +392,18 @@ let openedLeft: string | undefined
 /** Whether that graph is part of a plan, which the agent revises rather than answers. */
 let openedInPlan = false
 
-/** What a hash looks like on its own, so a path is not mistaken for one. */
-const HASH_SHAPE = /^g[0-9a-f]{6}$/
+/** What a version's label looks like, so a path is not mistaken for one. */
+const VERSION_SHAPE = /^[a-z0-9-]+@[1-9][0-9]*$/
 
 /**
- * The mark on a drawing unfurled from a hash rather than carried in the
+ * The mark on a drawing unfurled from a label rather than carried in the
  * message, as a chat client unfurls a link. `↗` already reads as "from
  * elsewhere".
  */
 const UNFURLED = '↗'
 
 /** The line a message refers to a version by. */
-const HASH_LINE = /^graph (g[0-9a-f]{6})\b/m
+const VERSION_LINE = /^graph ([a-z0-9-]+@[1-9][0-9]*)(?![\w@-])/m
 
 /**
  * The frame on screen.
@@ -569,7 +584,7 @@ async function frameFor(
   room?: number,
 ): Promise<Drawn> {
   const fit = kind === 'svg' || room === undefined ? [] : ['--columns', String(room)]
-  if (fit.length > 0) drawnIn.set(source, room as number)
+  if (fit.length > 0) remember(drawnIn, source, room as number)
   const key = `${kind}:${fit.join(' ')}:${source}`
   const cached = frames.get(key)
   if (cached !== undefined) return { frame: cached }
@@ -591,7 +606,7 @@ async function frameFor(
     })
     // The header, then the picture: one parse answers all of it.
     const { said, body } = readDescribed(stdout)
-    if (said !== undefined) described.set(source, said)
+    if (said !== undefined) remember(described, source, said)
     if (exitCode !== 0) {
       error = `exit ${exitCode}: ${(stderr || stdout).trim().slice(0, 80)}`
     } else if (kind === 'svg') {
@@ -621,7 +636,7 @@ async function frameFor(
     error = `spawn failed: ${String(err).slice(0, 80)}`
   }
   if (frame === undefined) return { error }
-  frames.set(key, frame)
+  remember(frames, key, frame)
   return { frame }
 }
 
@@ -670,10 +685,11 @@ async function paint($: EngineInterface, next: NonNullable<typeof frame>) {
 /**
  * Puts the graph a canvas emitted into the prompt.
  *
- * In full when the conversation has not seen it, because the model needs it
- * now and the message is the only durable copy: a canvas graph is in no
- * transcript until a message carries it. By name when it has, because the hash
- * resolves from the earlier message and sending it twice is duplication.
+ * In full when the conversation holds no version with its content, because the
+ * model needs it now and the message is the only durable copy: a canvas graph
+ * is in no transcript until a message carries it. By label when it does,
+ * because the label resolves from the earlier message and sending it twice is
+ * duplication.
  *
  * Filled, not sent: the graph proposes, the person still speaks.
  */
@@ -689,29 +705,40 @@ async function fillPrompt($: EngineInterface, payload: string) {
   const graph = emitted.graph
   const hash = (await describe($, graph))?.hash
   if (hash === undefined) {
-    $.ui.status('graph: the edited graph has no hash — the engine refused it')
+    $.ui.status('graph: the edited graph did not read — the engine refused it')
     return
   }
   const changed = typeof emitted.changes === 'string' && emitted.changes ? emitted.changes : 'edited'
-  const opened = openedHash !== undefined && openedHash !== hash ? ` (parent ${openedHash})` : ''
-  // The parent goes in the fence's info string too, where lineage reads it:
-  // the canvas knows exactly which version it opened, so nothing is guessed.
-  // A file opened by path has no hash, and so no parent.
-  const parent =
-    openedHash !== undefined && openedHash !== hash && HASH_SHAPE.test(openedHash) ? ` parent=${openedHash}` : ''
   // A plan's graph is changed by revising the plan, prose and all, and
   // presenting it again: the agent writes the plan, so it stays one piece.
   const where = openedInPlan ? ', a graph in your plan' : ''
-  const line = `graph ${hash} — ${changed}${opened}${where}`
-  const seen = await inConversation($, hash)
-  // Its own hash goes in too, as the engine writes one on every stored version:
-  // it is what lets this fence count as a version though the person sent it.
-  const text = seen
-    ? line
-    : `${line}\n\n\`\`\`graph hash=${hash}${parent}\n${graph.trimEnd()}\n\`\`\``
-  filled = seen ? undefined : line
-  await $.prompt.fill({ text, mode: 'replace' })
-  $.ui.status(`graph: ${hash} put in the prompt ${seen ? 'by name' : 'in full'} — edit it or send it`)
+  // The version that already holds this content, the opened one first, as the
+  // engine takes a graph drawn again.
+  const kept = await graphsIn($, true)
+  const holds = (g: Stored) => described.get(g.source)?.hash === hash
+  const same = kept.find(g => g.version === openedVersion && holds(g)) ?? [...kept].reverse().find(holds)
+  if (same !== undefined) {
+    filled = undefined
+    await $.prompt.fill({ text: `graph ${same.version} — ${changed}${where}`, mode: 'replace' })
+    $.ui.status(`graph: ${same.version} put in the prompt by label — edit it or send it`)
+  } else {
+    // The parent goes in the fence's info string, where lineage reads it: the
+    // canvas knows exactly which version it opened, so nothing is guessed. The
+    // version is numbered as the prompt is sent, by `mend`, which puts it in
+    // the line's place of the graph's name. A file opened by path is no
+    // version, and so neither is what it became.
+    const name = openedVersion?.slice(0, openedVersion.lastIndexOf('@'))
+    const line = name
+      ? `graph ${name} — ${changed} (parent ${openedVersion})${where}`
+      : `graph — ${changed}${where}`
+    const parent = openedVersion ? ` parent=${openedVersion}` : ''
+    filled = { line, graph }
+    await $.prompt.fill({
+      text: `${line}\n\n\`\`\`graph${parent}\n${graph.trimEnd()}\n\`\`\``,
+      mode: 'replace',
+    })
+    $.ui.status(`graph: ${name ?? 'the graph'} put in the prompt in full — edit it or send it`)
+  }
   // Closed, because the pane keeps the keys while it is open: the Enter that
   // sends the prompt would rename a node instead. No call hands them back.
   await $.ui.close({ id: PANE })
@@ -851,31 +878,31 @@ function fits(frame: Frame | undefined, room: number): boolean {
 async function draw($: EngineInterface, e: any, next: (input: unknown) => unknown) {
   const text = e.props.text
 
-  // The hot path, run for every message on every redraw: two substring scans
-  // and no I/O before a message with neither a fence nor a hash leaves.
+  // The hot path, run for every message on every redraw: two scans and no
+  // I/O before a message with neither a fence nor a version's line leaves.
   const hasFence = mayFence(text)
-  if (!hasFence && !text.includes('graph g')) return next(e)
+  if (!hasFence && !text.includes('graph ')) return next(e)
 
-  // A message that names a graph instead of carrying one: draw what it names,
-  // so a prompt can be a reference and still read as a picture.
-  const named = hasFence ? undefined : text.match(HASH_LINE)?.[1]
-  if (named !== undefined) {
+  // A message that names a version instead of carrying one: draw what it
+  // names, so a prompt can be a reference and still read as a picture.
+  const label = hasFence ? undefined : text.match(VERSION_LINE)?.[1]
+  if (label !== undefined) {
     // Each bail says why; a silent fall-through looks identical to the mod not
     // running.
-    const source = await sourceFor($, named, false)
+    const source = (await graphsIn($, false)).find(g => g.version === label)?.source
     if (source === undefined) {
-      $.ui.status(`graph: ${named} is not in this conversation — ${GONE}`)
+      $.ui.status(`graph: ${label} is not in this conversation — ${GONE}`)
       return next(e)
     }
     const room = e.viewport?.columns ?? FALLBACK_COLUMNS
     const { frame, error } = await frameFor($, source, kindFor(e.surface), room)
     if (frame === undefined) {
-      $.ui.status(`graph: ${named} did not draw — ${error}`)
+      $.ui.status(`graph: ${label} did not draw — ${error}`)
       return next(e)
     }
     if (!fits(frame, room)) {
       const size = frame.kind === 'cells' ? `${frame.columns}x${frame.rows}` : `${frame.columns} wide`
-      $.ui.status(`graph: ${named} not drawn — ${size} in ${room} cols`)
+      $.ui.status(`graph: ${label} not drawn — ${size} in ${room} cols`)
       return next(e)
     }
     const { Box, Markdown, Text } = $.ui.resolve(e)
@@ -888,9 +915,9 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
           reading.
         */}
         <Text key="note" dimColor>
-          {`${UNFURLED} ${named}`}
+          {`${UNFURLED} ${label}`}
         </Text>
-        {elementFor($, e, frame, 'hash')}
+        {elementFor($, e, frame, 'unfurled')}
       </Box>
     )
   }
@@ -918,9 +945,9 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
     ),
   )
   const drawn = answers.map(a => a?.frame)
-  // The names came back with the frames, from the call that drew them.
+  // The titles came back with the frames, from the call that drew them.
   const saids = parts.map(p => (p.kind === 'graph' ? described.get(p.body) : undefined))
-  const hashes = saids.map(said => said?.hash)
+  const versions = parts.map(p => (p.kind === 'graph' ? p.version : undefined))
   const sizes = drawn
     .filter((f): f is Frame => f !== undefined)
     .map(f => (f.kind === 'cells' ? `${f.columns}x${f.rows}` : `${f.columns} wide`))
@@ -936,14 +963,15 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
   parts.forEach((part, i) => {
     const frame = drawn[i]
     if (part.kind === 'graph' && fits(frame, room) && frame !== undefined) {
-      // The hash on its own line above the drawing, so the person can name the
-      // graph to `/graph`, and beside it what the drawing leaves out of what
-      // was written.
+      // The version on its own line above the drawing, so the person can name
+      // it to `/graph`, and beside it what the drawing leaves out of what was
+      // written.
       const said = saids[i]
-      if (said !== undefined) {
+      const line = said === undefined ? '' : versionLine(said, part)
+      if (line) {
         children.push(
           <Text key={`r${i}`} dimColor>
-            {hashLine(said, part)}
+            {line}
           </Text>,
         )
       }
@@ -964,8 +992,8 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
   })
 
   $.ui.status(
-    `graph: drew ${sizes} as ${kind} in ${room} cols · ${hashes
-      .filter(r => r !== undefined)
+    `graph: drew ${sizes} as ${kind} in ${room} cols · ${versions
+      .filter(v => v !== undefined)
       .join(' ')}`,
   )
 
@@ -974,7 +1002,7 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
 
 /**
  * A plan's text with each graph that draws in place of its fence, under its
- * hash, and the hashes.
+ * version, and the versions.
  *
  * Text, not elements, because on approval the box is Claude Code's and takes
  * the plan as Markdown; so the drawing is the text kind in a plain block. A
@@ -984,28 +1012,31 @@ async function drawnPlan(
   $: EngineInterface,
   plan: string,
   room: number,
-): Promise<{ text: string; hashes: string[] }> {
+): Promise<{ text: string; versions: string[] }> {
   const pieces = (await piecesOf($, [plan]))[0] ?? []
   const answers = await Promise.all(
     pieces.map(p => (p.kind === 'graph' ? frameFor($, p.body, 'rows', room) : undefined)),
   )
-  const hashes: string[] = []
+  // A plan is not rewritten as it is stored, so its graphs carry no label;
+  // the engine numbers them as it reads the conversation.
+  const kept = await graphsIn($, false)
+  const versions: string[] = []
   let text = ''
   pieces.forEach((piece, i) => {
     if (piece.kind === 'prose') {
       text += piece.text
       return
     }
-    // The names came back with the frames, from the call that drew them.
+    // The titles came back with the frames, from the call that drew them.
     const said = described.get(piece.body)
     const frame = answers[i]?.frame
-    if (said !== undefined) {
-      hashes.push(said.hash)
-      text += `\`${hashLine(said, piece)}\`\n`
-    }
+    const stored = [...kept].reverse().find(g => g.source === piece.body)
+    if (stored !== undefined) versions.push(stored.version)
+    const line = said === undefined ? '' : versionLine(said, stored ?? piece)
+    if (line) text += `\`${line}\`\n`
     text += frame?.kind === 'rows' && fits(frame, room) ? `\`\`\`\n${frame.text}\n\`\`\`` : piece.fence
   })
-  return { text, hashes }
+  return { text, versions }
 }
 
 /** The plan a call presented, from the transcript, which keeps the call's input. */
@@ -1020,7 +1051,7 @@ async function presented($: EngineInterface, toolUseId: string): Promise<string>
 
 /**
  * Draws a plan's graphs in its result box, in place of their fences, each
- * under its hash.
+ * under its version.
  *
  * In the box rather than beside it, so a graph shows once, where the plan put
  * it. Approved, the box is Claude Code's, given the plan with its graphs
@@ -1039,15 +1070,15 @@ async function drawPlan($: EngineInterface, e: any, next: (input: unknown) => un
   const plan: string = approved ? output.plan : await presented($, e.props.tool_use_id)
   if (!mayFence(plan)) return next(e)
   const room = e.viewport?.columns ?? FALLBACK_COLUMNS
-  let drawn: { text: string; hashes: string[] }
+  let drawn: { text: string; versions: string[] }
   try {
     drawn = await drawnPlan($, plan, room)
   } catch (error) {
     $.ui.status(`graph: plan not drawn — ${String(error)}`)
     return next(e)
   }
-  const { text, hashes } = drawn
-  if (hashes.length > 0) $.ui.status(`graph: plan ${hashes.join(' ')}`)
+  const { text, versions } = drawn
+  if (versions.length > 0) $.ui.status(`graph: plan ${versions.join(' ')}`)
   if (approved) return next({ ...e, props: { ...e.props, output: { ...output, plan: text } } })
   if (text.length > TEXT_MAX) return next(e)
 
@@ -1085,11 +1116,11 @@ async function newestThatDraws(
     const drawn = await frameFor($, graph.source, 'rows')
     if (drawn.frame !== undefined) {
       if (skipped.length > 0) {
-        $.ui.status(`graph: opened ${graph.hash}, skipped ${skipped.join(', ')} — ${error}`)
+        $.ui.status(`graph: opened ${graph.version}, skipped ${skipped.join(', ')} — ${error}`)
       }
       return graph
     }
-    skipped.push(graph.hash)
+    skipped.push(graph.version)
     error = drawn.error
   }
   return undefined
@@ -1103,25 +1134,25 @@ async function newestThatDraws(
 const GRAPH_LINE = /^ {0,3}(?:`{3,}|~{3,})(?:graph|mermaid)\b/m
 
 /**
- * A graph fence with `parent=` in its info string: only then is the
- * conversation read, to check that the parent is a version there. A fence's
- * own hash needs no reading.
+ * A prompt graph fence naming a `parent=`, which is what the canvas fills one
+ * with: only such a prompt is mended, since a graph that builds on nothing
+ * here is the person's own and no version.
  */
 const NAMES_A_PARENT = /^ {0,3}(?:`{3,}|~{3,})(?:graph|mermaid)\b[^\n]*\sparent=/m
 
 /**
- * A prompt holding a graph fence that carries `hash=`, which is what the canvas
- * fills one with: only such a prompt is mended.
+ * A prompt with each graph that names a parent here numbered by the engine,
+ * and the canvas's own line above it, while untouched, given the number too.
+ * Nothing else changes. Anything that goes wrong sends the prompt as typed.
  */
-const CARRIES_A_HASH = /^ {0,3}(?:`{3,}|~{3,})(?:graph|mermaid)\b[^\n]*\shash=/m
-
-/**
- * A prompt with each `hash=` it carries made true by the engine, which changes
- * nothing else. Anything that goes wrong sends the prompt as typed.
- */
-async function mend($: EngineInterface, text: string, filled?: string): Promise<string> {
+async function mend(
+  $: EngineInterface,
+  text: string,
+  history: Said[],
+  filled?: { line: string; graph: string },
+): Promise<string> {
   const { exitCode, stdout } = await $.process.run([binary, 'lineage', '--mend'], {
-    stdin: JSON.stringify({ text, filled }),
+    stdin: JSON.stringify({ text, filled: filled?.line, canvas: filled?.graph, history }),
     timeoutMs: 5000,
   })
   if (exitCode !== 0) return text
@@ -1130,20 +1161,19 @@ async function mend($: EngineInterface, text: string, filled?: string): Promise<
 }
 
 /**
- * A message's text and whether the model wrote it, which decides how the
- * engine weighs its graphs: the model's own count as versions, anything else
- * only by a `hash=` its body still hashes to.
+ * A run of text that can carry a graph: whether the model wrote it, which
+ * decides how the engine weighs its graphs, and whether it is a plan. A
+ * reply's and a plan's graphs are versions; anything else counts only by a
+ * `version=` the conversation would have given it.
  */
-type Said = { text: string; model: boolean }
-
-/** A run of text that can carry a graph, and whether it is in a plan. */
-type Run = Said & { inPlan: boolean }
+type Said = { text: string; model: boolean; plan: boolean }
 
 /**
- * How long a reply waits for its versions' parents before it is stored as
- * written. Reading the conversation from this hook answers in about 2ms and the
- * engine in about 7ms, so this only trips on a stall; a `$` call's wait does
- * not count against a hook's budget, so without it a stall would hold the row.
+ * How long a reply waits for the conversation, which numbers its versions,
+ * before it is stored as written. Reading the conversation from this hook
+ * answers in about 2ms and the engine in about 7ms, so this only trips on a
+ * stall; a `$` call's wait does not count against a hook's budget, so without
+ * it a stall would hold the row.
  */
 const FREEZE_MS = 2000
 
@@ -1155,55 +1185,62 @@ const FREEZE_MS = 2000
  * A plan is read twice: as the call presented it, and as its result, which is
  * the plan as approved, with whatever the person changed at the dialog.
  */
-function requestTexts(messages: ApiMessage[]): Run[] {
+function requestTexts(messages: ApiMessage[]): Said[] {
   const plans = new Set<unknown>()
   return messages.flatMap(message => {
     const model = message.role === 'assistant'
-    return message.content.flatMap((block): Run[] => {
+    return message.content.flatMap((block): Said[] => {
       if (block.type === 'text' && typeof block.text === 'string') {
-        return [{ text: block.text, model, inPlan: false }]
+        return [{ text: block.text, model, plan: false }]
       }
       if (block.type === 'tool_use' && block.name === PLAN_TOOL) {
         plans.add(block.id)
-        return [{ text: planText(block.input), model, inPlan: true }]
+        return [{ text: planText(block.input), model, plan: true }]
       }
       if (block.type === 'tool_result' && plans.has(block.tool_use_id)) {
-        return [{ text: resultText(block.content), model, inPlan: true }]
+        return [{ text: resultText(block.content), model, plan: true }]
       }
       return []
     })
   })
 }
 
-async function conversationTexts($: EngineInterface): Promise<Run[]> {
+async function conversationTexts($: EngineInterface): Promise<Said[]> {
   return requestTexts(await $.session.messages({ as: 'api' })).filter(run => mayFence(run.text))
 }
 
 /**
- * Writes each version's hash and parent into a reply before it is stored, so
- * the transcript holds every history exactly and the model never types a
- * hash it did not copy. Anything that goes wrong stores the reply as written.
+ * Writes each version's label and exact parent into a reply before it is
+ * stored, so the transcript holds every history exactly and the model never
+ * numbers a version itself. Anything that goes wrong stores the reply as
+ * written.
  */
-async function freeze(
-  $: EngineInterface,
-  history: Said[],
-  text: string,
-  unchecked = false,
-): Promise<string> {
+async function freeze($: EngineInterface, history: Said[], text: string): Promise<string> {
   const { exitCode, stdout } = await $.process.run([binary, 'lineage', '--freeze'], {
-    stdin: JSON.stringify({ history, text, unchecked }),
+    stdin: JSON.stringify({ history, text }),
     timeoutMs: 5000,
   })
   if (exitCode !== 0) return text
-  const frozen = JSON.parse(stdout) as { text?: unknown; links?: unknown }
-  // A `parent=` that named nothing is taken out of what is stored; the person
-  // is told, since the stored fence no longer shows what was written.
-  const links = Array.isArray(frozen.links) ? (frozen.links as { unresolved?: string }[]) : []
+  const frozen = JSON.parse(stdout) as { text?: unknown; links?: unknown; unknown?: unknown }
+  type Link = { version: string; parent?: string; unresolved?: string; closer?: string }
+  const links = Array.isArray(frozen.links) ? (frozen.links as Link[]) : []
+  const unknown = Array.isArray(frozen.unknown) ? (frozen.unknown as string[]) : []
+  // What the engine found, the worst first, for the person, since the stored
+  // fence no longer shows what was written: a `parent=` that named nothing
+  // and was taken out; a parent older than the version edited; a label in
+  // the prose that names no version.
   const dropped = links.find(link => typeof link.unresolved === 'string')
+  const older = links.find(link => typeof link.closer === 'string')
   if (dropped) {
     $.ui.status(
-      `graph: parent=${dropped.unresolved} names no version in the conversation; stored as a first version`,
+      `graph: parent=${dropped.unresolved} names no version in the conversation; stored as a new graph, ${dropped.version}`,
     )
+  } else if (older) {
+    $.ui.status(
+      `graph: ${older.version} is built on ${older.parent}, but holds all of ${older.closer} — was ${older.closer} the version edited?`,
+    )
+  } else if (unknown.length > 0) {
+    $.ui.status(`graph: the reply names ${unknown.join(', ')}, which is no version in the conversation`)
   }
   return typeof frozen.text === 'string' ? frozen.text : text
 }
@@ -1216,7 +1253,7 @@ async function freeze(
 const SUMMARY_NOTE =
   'A message from ligament after this summary carries the conversation\'s graphs (its ' +
   '```mermaid and ```graph fences) exactly, with their history. Refer to a graph by its ' +
-  'hash; do not copy a fence into the summary.'
+  'version, such as login-flow@2; do not copy a fence into the summary.'
 
 /** How the engine's carried message opens, which marks one already added. */
 const CARRY_LEAD = 'Graphs carried over by ligament from before the compaction.'
@@ -1230,14 +1267,14 @@ function compactedTexts(messages: readonly SessionMessage[]): Said[] {
   const plans = new Set<string>()
   return messages.flatMap(message => {
     const model = message.role === 'assistant'
-    const said: Said[] = [{ text: message.text, model }]
+    const said: Said[] = [{ text: message.text, model, plan: false }]
     for (const use of message.toolUses) {
       if (use.tool !== PLAN_TOOL) continue
       plans.add(use.tool_use_id)
-      said.push({ text: planText(use.input), model })
+      said.push({ text: planText(use.input), model, plan: true })
     }
     for (const result of message.toolResults ?? []) {
-      if (plans.has(result.tool_use_id)) said.push({ text: result.text, model })
+      if (plans.has(result.tool_use_id)) said.push({ text: result.text, model, plan: true })
     }
     return said.filter(run => mayFence(run.text))
   })
@@ -1245,7 +1282,7 @@ function compactedTexts(messages: readonly SessionMessage[]): Said[] {
 
 type Carried = { text: string; carried: string[]; dropped: string[] }
 
-/** What a compaction keeps of every end, by `ligament lineage --carry`. */
+/** What a compaction keeps of every graph, by `ligament lineage --carry`. */
 async function carry($: EngineInterface, history: Said[]): Promise<Carried | undefined> {
   const { exitCode, stdout } = await $.process.run([binary, 'lineage', '--carry'], {
     stdin: JSON.stringify({ history }),
@@ -1283,25 +1320,21 @@ export const register: Register = (on, options) => {
     const graphs = (block: { type: string; text?: unknown }) =>
       texts(block) && GRAPH_LINE.test(String(block.text))
     if (!e.message.content.some(graphs)) return next(e)
-    const names = e.message.content.some(
-      block => texts(block) && NAMES_A_PARENT.test(String(block.text)),
-    )
-    const read = names
-      ? await Promise.race([
-          conversationTexts($).catch(() => undefined),
-          $.clock.sleep(FREEZE_MS).then(() => undefined),
-        ])
-      : []
-    // Late, the hashes are still written; only the parents are missing, and the
-    // status line says so.
-    // Late, the hashes are still written and each `parent=` is kept as the
-    // model wrote it, unchecked; the status line says so.
-    const unchecked = read === undefined
-    if (unchecked) {
-      $.ui.status('graph: parents kept unchecked — the conversation could not be read in time')
+    // Every graph is numbered against the conversation: a new one needs a
+    // name not taken, and one drawn again is the version it already was.
+    const read = await Promise.race([
+      conversationTexts($).catch(() => undefined),
+      $.clock.sleep(FREEZE_MS).then(() => undefined),
+    ])
+    // Late, the reply is stored as written: a reply's fence with no `version=`
+    // is numbered as the conversation is read, `parent=` and all, which is
+    // what writing it in now would have done.
+    if (read === undefined) {
+      $.ui.status('graph: stored unlabelled — the conversation could not be read in time')
+      return next(e)
     }
     // Blocks earlier in this row are history for the later ones.
-    const history: Said[] = (read ?? []).map(({ text, model }) => ({ text, model }))
+    const history: Said[] = [...read]
     const content = []
     for (const block of e.message.content) {
       if (!texts(block)) {
@@ -1309,8 +1342,8 @@ export const register: Register = (on, options) => {
         continue
       }
       const text = String(block.text)
-      const frozen = graphs(block) ? await freeze($, history, text, unchecked).catch(() => text) : text
-      history.push({ text: frozen, model: true })
+      const frozen = graphs(block) ? await freeze($, history, text).catch(() => text) : text
+      history.push({ text: frozen, model: true, plan: false })
       content.push({ ...block, text: frozen })
     }
     return next({ ...e, message: { ...e.message, content } })
@@ -1318,26 +1351,26 @@ export const register: Register = (on, options) => {
     // Whatever went wrong, the reply is stored as the model wrote it.
     .catch(($, e, next) => next(e))
 
-  // A graph the canvas put in the prompt carries its hash, and the person may
-  // change the graph by hand before sending; left alone, the transcript would
-  // state a hash the graph no longer has. Here, before the prompt is recorded,
-  // is where a prompt's words are changed: the fence's hash, and the canvas's
-  // own line while it is untouched, never the person's words. A command's
-  // line and a hidden prompt take no rewrite.
+  // A graph the canvas put in the prompt names the version it was opened
+  // from, and is numbered here, as it is sent, so the transcript holds its
+  // label as a reply's graph does. Here, before the prompt is recorded, is
+  // where a prompt's words are changed: the fence's `version=`, and the
+  // canvas's own line while it is untouched, never the person's words. A
+  // command's line and a hidden prompt take no rewrite.
   on('prompt.submit', async ($, e, next) => {
     if (e.command !== undefined || e.isMeta) return next(e)
     // The canvas's line is for the prompt it filled, sent or not.
-    const line = filled
+    const canvas = filled
     filled = undefined
-    if (!CARRIES_A_HASH.test(e.text)) return next(e)
-    const text = await mend($, e.text, line)
+    if (!NAMES_A_PARENT.test(e.text)) return next(e)
+    const text = await mend($, e.text, await conversationTexts($), canvas)
     return next(text === e.text ? e : { ...e, text })
   })
     // Whatever went wrong, the prompt is sent as typed.
     .catch(($, e, next) => next(e))
 
   // A compaction replaces the conversation, and with it every graph, which
-  // `/graph`, the tool and a hash read from the conversation alone. So the
+  // `/graph`, the tool and a label read from the conversation alone. So the
   // engine's carry goes into what the transcript becomes, after the summary:
   // stored like any message, it survives a resume, and the next compaction
   // reads its rows back, with nothing kept anywhere but the conversation.
@@ -1396,19 +1429,25 @@ export const register: Register = (on, options) => {
     await $.tool.register({
       name: 'graph',
       description:
-        'Read a graph this conversation drew, by the hash shown above it (g1a2b3c). ' +
-        'Answers its mermaid source. Called with no hash, lists every graph and its hash. ' +
+        'Read a version of a graph this conversation drew, by the label shown above it ' +
+        '(login-flow@2), or by the graph\'s name alone for its newest version (login-flow). ' +
+        'Answers its mermaid source. Called with no version, lists every version and its parent. ' +
         'Use it when a message refers to a graph you cannot see the whole of.',
       inputSchema: {
         type: 'object',
-        properties: { hash: { type: 'string', description: 'A hash such as `g1a2b3c`.' } },
+        properties: {
+          version: {
+            type: 'string',
+            description: 'A version such as `login-flow@2`, or a graph name such as `login-flow`.',
+          },
+        },
       },
     })
 
     await $.command.register({
       name: 'graph',
       description: 'Open the last graph of this conversation as an editable canvas',
-      argumentHint: '[hash | file | list | close]',
+      argumentHint: '[version | name | file | list | close]',
       immediate: true,
     })
     return next(e)
@@ -1426,30 +1465,27 @@ export const register: Register = (on, options) => {
       if (kept.length === 0) return { text: NONE }
       // A header first: the host prefixes this output with the plugin's name,
       // which would otherwise push the first entry out of the column.
-      // Each version with its parent, and which are ends: versions nothing
-      // was built on yet, the ones a revision usually starts from.
-      const built = new Set(kept.flatMap(g => (g.parent ? g.parent.split(',') : [])))
+      // Each version with its parent, and which is its graph's newest: what
+      // the graph's name alone opens, and what a revision usually starts from.
       const lines = kept.map(g => {
-        const from = g.parent
-          ? `${g.parent.includes(',') ? 'parents' : 'parent'} ${g.parent.split(',').join(', ')}`
-          : 'first version'
-        const end = built.has(g.hash) ? '' : ' · end'
-        return `  ${g.hash}  ${g.title ? `${g.title} · ` : ''}${from}${end} · ${g.about}`
+        const from = g.parent ? `parent ${g.parent}` : 'first version'
+        const newest = g.newest ? ' · newest' : ''
+        return `  ${g.version}  ${g.title ? `${g.title} · ` : ''}${from}${newest} · ${g.about}`
       })
       return {
-        text: [`${kept.length} graph${kept.length === 1 ? '' : 's'}:`, ...lines].join('\n'),
+        text: [`${kept.length} version${kept.length === 1 ? '' : 's'}:`, ...lines].join('\n'),
       }
     }
 
-    // A hash opens that version, a path opens a file, nothing opens the newest
-    // one that draws.
-    const stored = arg ? kept.find(g => g.hash === arg) : await newestThatDraws($, kept)
-    const source = stored?.source ?? (arg && !HASH_SHAPE.test(arg) ? await $.fs.read(arg).catch(() => '') : '')
+    // A label opens that version, a graph's name its newest, a path a file,
+    // and nothing the newest one that draws.
+    const stored = arg ? named(kept, arg) : await newestThatDraws($, kept)
+    const source = stored?.source ?? (arg && !VERSION_SHAPE.test(arg) ? await $.fs.read(arg).catch(() => '') : '')
     if (!source) {
       if (arg) return { text: `graph: no ${arg} in this conversation — ${GONE}; /graph list shows what is` }
       return { text: NONE }
     }
-    openedHash = stored?.hash ?? arg
+    openedVersion = stored?.version
     openedInPlan = stored?.inPlan ?? false
 
     // A canvas is panned, not scaled: it opens at the pane's size and the
@@ -1459,7 +1495,7 @@ export const register: Register = (on, options) => {
     openedLeft = (await describe($, source))?.left
     await $.ui.open({
       id: PANE,
-      title: openedHash ? `graph ${openedHash}` : 'graph',
+      title: `graph ${stored?.version ?? arg}`.trimEnd(),
       focus: true,
       columns: columns + 2,
       rows: rows + LEGEND_ROWS + 2,
@@ -1668,24 +1704,20 @@ export const register: Register = (on, options) => {
   })
 
   on('tool.call', { tool: 'mcp__ligament__graph' }, async ($, e) => {
-    const hash = typeof (e as { hash?: unknown }).hash === 'string' ? (e as { hash: string }).hash : ''
+    const asked = (e as { version?: unknown }).version
+    const word = typeof asked === 'string' ? asked.trim() : ''
     const kept = await graphsIn($, true)
-    if (!hash) {
-      const lines = kept.map(g => `${g.hash}: ${g.about}`)
+    if (!word) {
+      const lines = kept.map(g => `${g.version}${g.parent ? ` parent=${g.parent}` : ''}: ${g.about}`)
       return { result: lines.length ? lines.join('\n') : NONE }
     }
-    if (ambiguous.has(hash)) {
-      return {
-        deny: `${hash} names more than one graph in this conversation — ask for the one you mean by its titles, or ask for the graph to be drawn again`,
-      }
-    }
-    const source = kept.find(g => g.hash === hash)?.source
+    const source = named(kept, word)?.source
     if (source === undefined) {
-      const has = kept.map(g => g.hash).join(', ')
+      const has = kept.map(g => g.version).join(', ')
       return {
         deny: has
-          ? `no graph ${hash} in this conversation, which has ${has}; ${GONE}`
-          : `no graph ${hash}. ${NONE}`,
+          ? `no version ${word} in this conversation, which has ${has}; ${GONE}`
+          : `no version ${word}. ${NONE}`,
       }
     }
     return { result: source }

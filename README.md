@@ -79,14 +79,15 @@ option.
 
 ```bash
 ligament render [--text|--cells|--svg] [f]  # draw a graph
-ligament hash [file]                       # its name and one line about it
+ligament hash [file]                       # its content hash and one line about it
 ligament normalize [file]                 # its one canonical mermaid spelling
 ligament canvas --control PATH [--svg] [f]  # a live, editable canvas
 ligament open [--columns N --rows M] [f]  # stateless canvas: first frame
 ligament apply [file]                     # stateless canvas: replay a gesture
 ligament fences [file]                    # which parts of messages are graphs
-ligament lineage --freeze [file]          # write each version's hash and parent
-ligament lineage --carry [file]           # what a compaction keeps of each end
+ligament lineage --freeze [file]          # write each version's label and parent
+ligament lineage --list [file]            # every version in a conversation
+ligament lineage --carry [file]           # what a compaction keeps of each graph
 ```
 
 Each takes the native JSON graph or mermaid flowchart source, except `apply`,
@@ -96,7 +97,7 @@ which takes a JSON snapshot and gesture. `canvas` is what the plugin runs;
 Reads stdin when given no file.
 
 In Claude Code, the plugin does the calling. A fenced `mermaid` block in any
-message is drawn where it stood, with its hash under it; `/graph` opens the
+message is drawn where it stood, labelled with its version; `/graph` opens the
 last one as a canvas, and sending it back puts the graph and what you changed
 into your next prompt. The bundled `draw` skill is what decides a drawing is
 worth it in the first place — the mechanism exists either way, but a mechanism
@@ -104,48 +105,50 @@ nobody reaches for draws nothing.
 
 ### Versions
 
-Graphs have a history, and it works like git's commits. Each graph drawn is a
-**version**, named by its **hash** (`hash=g3d5e2b`), computed from the graph.
-Its **parent** (`parent=`) is the version edited to get it, and a graph drawn
-from scratch is a **first version**, with none.
+Graphs have a history. A **graph** is one diagram across its versions, named
+from its first **title**, mermaid's own frontmatter: `title: Login flow`
+makes `login-flow`. Each time it is drawn is a **version**, numbered in that
+graph: `login-flow@4`, where `@1` is where it started. A version's **parent**
+(`parent=`) is the version edited to get it.
 
-To revise a graph, the model copies the hash of the version it edited into the
-new fence's opening line, `` ```mermaid parent=ge364f4 ``: continuing, going
-back to an older version and starting a variant are the same act, and a
-version combining two names both. A graph can also carry a title in mermaid's
-own frontmatter, `title: Login flow`, a label shown beside its hash. When a
-message is stored, the plugin writes each version's own hash beside it,
-`parent=ge364f4 hash=g3d5e2b`, and keeps the parent only if the conversation
-holds that version. Nobody types a version's own hash. A version you send
-from `/graph` carries the version you opened as its parent, so the model's
-next version builds on yours, whichever version you opened.
+To revise a graph, the model names what it edited in the new fence's opening
+line: `` ```mermaid parent=login-flow `` for the graph's newest version, or
+`` ```mermaid parent=login-flow@2 `` for an exact one. Continuing, going back
+and starting a variant are the same act. When a message is stored, the plugin
+writes each version's label and makes its parent exact,
+`version=login-flow@5 parent=login-flow@2`, and keeps the parent only if the
+conversation holds that version. Nobody types a version's number. A version
+you send from `/graph` carries the version you opened as its parent and is
+numbered as you send it, so the model's next version builds on yours.
 
 The pane is the way to edit a graph. If you change one by hand in the prompt
-box before sending, the plugin corrects its hash as the prompt is sent, so the
-transcript never names a graph by a hash it does not have. That is the only
-change it makes to what you send: the `hash=` word in a graph fence's opening
-line, and the line the canvas wrote above it if you left that line exactly as
-written, which then says the graph was edited by hand. Your own words are
-never changed.
+box before sending, it is still numbered as the prompt is sent, and the line
+the canvas wrote above it, if you left that line exactly as written, says the
+graph was edited by hand. That is the only change the plugin makes to what you
+send: the `version=` and `parent=` words in a graph fence's opening line, and
+that line. Your own words are never changed.
 
 What you can reach is what the model can see. `/graph`, `/graph list`, the
-`graph` tool and a `graph g…` line in a prompt all read the conversation the
-next request is built from, so a graph no longer in it is out of reach for
-both of you. Its drawing stays in your scrollback, but opening it says it is
-no longer in the conversation.
+`graph` tool and a `graph login-flow@4` line in a prompt all read the
+conversation the next request is built from, so a graph no longer in it is out
+of reach for both of you. Its drawing stays in your scrollback, but opening it
+says it is no longer in the conversation.
 
 ### Across a compaction
 
 A compaction replaces the conversation with a summary, which would take every
 version with it. So when one runs, the plugin adds a message after the
 summary that carries them on. It lists the history, a row per version, each
-once, with its hash, its parent, who made it (`by the assistant`, `by the
-user`) and what changed. Below it, each end (a version nothing was built on
-yet) is drawn with its parent and its first version, and can still be opened,
-so what a graph was about survives however many compactions fold its middle
-into a count. The end being worked on always goes in whole; past 12 KB, older
-ends give up their middle rows and then go, newest kept longest, and the
-message names any it left out. The summarizer is also told the graphs are
+once, with its label, its parent, who made it (`by the assistant`, `by the
+user`) and what changed. Below it, each version nothing was built on yet is
+drawn, with its parent and its graph's `@1` as room allows, and can still be
+opened, so what a
+graph was about survives however many compactions fold its middle into a
+count. The version being worked on is always drawn; past 20 KB, older
+ones give up their middle rows, then their parents' and first versions'
+drawings, then go, newest kept longest. Every graph kept is drawn, never
+listed as changes alone, and the message names any it left out. Numbering
+goes on where it was. The summarizer is also told the graphs are
 carried, so it does not copy them.
 
 The message is an ordinary part of the conversation: it survives a resume,
@@ -161,8 +164,8 @@ this off, set the plugin's `carry` option to false.
 
 `docs/ARCHITECTURE.md` covers the standing choices: why mermaid is the
 agent-facing format and JSON the canonical one, why layout is derived rather
-than stored, how the canvas runs as a process, how hashes name versions by
-their content, how versions work and cross a compaction, and
+than stored, how the canvas runs as a process, how labels name versions and
+the conversation counts them, how versions cross a compaction, and
 where a second renderer would attach. `docs/INTERNALS.md` is how each part
 works, function by function. `docs/DECISIONS.md` is every decision with its
 reasons, measurements and the alternatives turned down. `docs/TODO.md` is
