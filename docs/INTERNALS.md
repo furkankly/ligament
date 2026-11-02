@@ -827,12 +827,9 @@ the graph drawn again, not a new version).
 Each fence is taken at `Assign` in order, so a second version in one reply can
 name the first.
 
-Two checks report, never change anything: a new version's `closer`, a version
-built on its parent that it is nearer to (every canonical line that differs
-between them also differs from the parent, and more do; `Ledger::closer`), so
-the parent is likely older than the version edited; and `unknown`, each
-`name@n` in the reply's prose, outside fences, of a graph here that is no
-version here. The mod puts the first finding on the status line. `labelled` rewrites its info string: any `version=`, `parent=`,
+One check reports, never changes anything: `unknown`, each `name@n` in the
+reply's prose, outside fences, of a graph here that is no version here. The
+mod puts it on the status line after a dropped `parent=`, which comes first. `labelled` rewrites its info string: any `version=`, `parent=`,
 `hash=` or `branch=` is removed, then `version=<label>` and, with a parent,
 `parent=<exact label>` are written; other words keep their place. Only info
 strings change, and freezing a frozen reply returns it unchanged.

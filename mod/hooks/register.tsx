@@ -1228,22 +1228,16 @@ async function freeze($: EngineInterface, history: Said[], text: string): Promis
   })
   if (exitCode !== 0) return text
   const frozen = JSON.parse(stdout) as { text?: unknown; links?: unknown; unknown?: unknown }
-  type Link = { version: string; parent?: string; unresolved?: string; closer?: string }
+  type Link = { version: string; parent?: string; unresolved?: string }
   const links = Array.isArray(frozen.links) ? (frozen.links as Link[]) : []
   const unknown = Array.isArray(frozen.unknown) ? (frozen.unknown as string[]) : []
   // What the engine found, the worst first, for the person, since the stored
   // fence no longer shows what was written: a `parent=` that named nothing
-  // and was taken out; a parent older than the version edited; a label in
-  // the prose that names no version.
+  // and was taken out; a label in the prose that names no version.
   const dropped = links.find(link => typeof link.unresolved === 'string')
-  const older = links.find(link => typeof link.closer === 'string')
   if (dropped) {
     $.ui.status(
       `graph: parent=${dropped.unresolved} names no version in the conversation; stored as a new graph, ${dropped.version}`,
-    )
-  } else if (older) {
-    $.ui.status(
-      `graph: ${older.version} is built on ${older.parent}, but holds all of ${older.closer} — was ${older.closer} the version edited?`,
     )
   } else if (unknown.length > 0) {
     $.ui.status(`graph: the reply names ${unknown.join(', ')}, which is no version in the conversation`)

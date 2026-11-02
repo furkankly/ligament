@@ -157,53 +157,11 @@ struct Ledger {
     /// Versions a carried history names, drawn or not: a parent may name one
     /// whose drawing a compaction took, as a graph drawn again from its row.
     known: HashSet<String>,
-    /// What each version here holds, as written.
-    bodies: HashMap<String, String>,
     /// Every version with content, in the order first drawn.
     order: Vec<String>,
 }
 
 impl Ledger {
-    /// A version of the same graph built on `parent` that `version` is closer
-    /// to: everything that differs between it and `version` also differs
-    /// between `parent` and `version`, and more does. So it lies between the
-    /// two, and `parent` is likely an older version than the one edited. A
-    /// version drawn back to an ancestor is not one: that is a revert.
-    fn closer(&self, version: &str, parent: &str) -> Option<String> {
-        let lines = |label: &str| -> Option<HashSet<String>> {
-            let graph = crate::read(self.bodies.get(label)?).ok()?.graph;
-            Some(
-                graph
-                    .to_mermaid()
-                    .lines()
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(str::to_string)
-                    .collect(),
-            )
-        };
-        let now = lines(version)?;
-        let apart = |label: &str| lines(label).map(|then| &now ^ &then);
-        let from_parent = apart(parent)?;
-        let built_on = |label: &str| {
-            let mut up = self.parent.get(label).cloned().flatten();
-            while let Some(at) = up {
-                if at == parent {
-                    return true;
-                }
-                up = self.parent.get(&at).cloned().flatten();
-            }
-            false
-        };
-        self.order
-            .iter()
-            .filter(|v| v.as_str() != version && built_on(v))
-            .filter_map(|v| apart(v).map(|d| (d, v)))
-            .filter(|(d, _)| d.len() < from_parent.len() && d.is_subset(&from_parent))
-            .min_by_key(|(d, _)| d.len())
-            .map(|(_, v)| v.clone())
-    }
-
     /// The version a `parent=` word names: a version as itself, if drawn here,
     /// or a graph's newest.
     fn resolve(&self, word: &str) -> Option<String> {
@@ -243,12 +201,11 @@ impl Ledger {
         }
     }
 
-    fn record(&mut self, version: &str, hash: &str, body: &str, parent: Option<String>) {
+    fn record(&mut self, version: &str, hash: &str, parent: Option<String>) {
         self.number(version);
         if self.content.contains_key(version) {
             return;
         }
-        self.bodies.insert(version.to_string(), body.to_string());
         self.content.insert(version.to_string(), hash.to_string());
         self.parent.insert(version.to_string(), parent);
         self.order.push(version.to_string());
@@ -328,7 +285,7 @@ impl Ledger {
                         let parent = word.filter(|w| version_of(w).is_some()).map(str::to_string);
                         taken.again = self.content.values().any(|h| h == hash);
                         taken.new = true;
-                        self.record(version, hash, body, parent);
+                        self.record(version, hash, parent);
                     }
                 }
                 taken.parent = self.parent[version].clone();
@@ -350,7 +307,7 @@ impl Ledger {
                 if n == next && (parent.is_some() || (n == 1 && word.is_none())) {
                     taken.again = self.content.values().any(|h| h == hash);
                     taken.new = true;
-                    self.record(version, hash, body, parent.clone());
+                    self.record(version, hash, parent.clone());
                     taken.parent = parent;
                     taken.version = Some(version.to_string());
                 }
@@ -388,7 +345,7 @@ impl Ledger {
                 let version = format!("{name}@{n}");
                 taken.again = self.content.values().any(|h| h == hash);
                 taken.new = true;
-                self.record(&version, hash, body, parent.clone());
+                self.record(&version, hash, parent.clone());
                 taken.parent = parent;
                 taken.version = Some(version);
             }
@@ -464,10 +421,6 @@ pub struct Link {
     /// The graph drawn again, rather than a new version of it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub again: bool,
-    /// A version built on the parent that this one is closer to: the parent
-    /// is likely one older than the version edited.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub closer: Option<String>,
 }
 
 /// The message as it is stored, and what was decided about each graph in it.
@@ -489,9 +442,9 @@ pub struct Frozen {
 /// reported in `unresolved`, and the graph is a new one: a parent that points
 /// at nothing is false, and the model reads it back as a fact. A graph drawn
 /// again unchanged is that version, not a new one: its parent's content, or a
-/// version built on that same parent, or with no parent any version's. Graphs earlier in the message
-/// are history for later ones, so `parent=login-flow` after a new version of
-/// it names that one.
+/// version built on that same parent, or with no parent any version's. Graphs
+/// earlier in the message are history for later ones, so `parent=login-flow`
+/// after a new version of it names that one.
 ///
 /// Only the info string changes, by its `version=` and `parent=` words, so
 /// everything else in the message is stored as the model wrote it.
@@ -516,16 +469,11 @@ pub fn freeze(request: &Request) -> Frozen {
         if written != info {
             edits.push((fence.info.clone(), written));
         }
-        let closer = match (&taken.parent, taken.new) {
-            (Some(parent), true) => ledger.closer(&version, parent),
-            _ => None,
-        };
         links.push(Link {
             version,
             parent: taken.parent,
             unresolved: taken.unresolved,
             again: !taken.new,
-            closer,
         });
     }
     let mut unknown: Vec<String> = Vec::new();
@@ -1554,8 +1502,7 @@ mod tests {
     #[test]
     fn a_copy_of_a_version_naming_another_parent_is_a_new_version() {
         // `flow@3` is built on `flow@2`; written on `flow@1`, its content
-        // claims another history, which is `closer`'s to report, not ours to
-        // rewrite.
+        // claims another history, which is not ours to rewrite.
         let history = drawn(&[
             fence("", &titled("Flow", A)),
             fence(" parent=flow@1", &titled("Flow", B)),
@@ -1590,27 +1537,6 @@ mod tests {
         )));
         let listed: Vec<String> = list(&history).into_iter().map(|l| l.version).collect();
         assert_eq!(listed, ["flow@1", "flow@2"]);
-    }
-
-    #[test]
-    fn a_parent_older_than_the_version_edited_is_reported() {
-        let history = drawn(&[
-            fence("", &titled("Flow", A)),
-            fence(" parent=flow", &titled("Flow", B)),
-        ]);
-        // Meant flow@2, wrote flow@1: the graph holds all of flow@2 and more.
-        let slip = freeze_after(&history, &fence(" parent=flow@1", &titled("Flow", C)));
-        assert_eq!(slip.links[0].closer.as_deref(), Some("flow@2"));
-        // Going back to flow@1 for a different change is not.
-        let other = "flowchart LR\n  a --> b\n  a --> x\n";
-        let back = freeze_after(&history, &fence(" parent=flow@1", &titled("Flow", other)));
-        assert_eq!(back.links[0].closer, None);
-        // Nor is undoing flow@2: flow@1 is behind it, not built on it.
-        let undo = freeze_after(
-            &history,
-            &fence(" parent=flow@2", &titled("Flow", &chain(1))),
-        );
-        assert_eq!(undo.links[0].closer, None);
     }
 
     #[test]
