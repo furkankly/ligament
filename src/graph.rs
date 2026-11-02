@@ -1462,9 +1462,9 @@ impl Graph {
         // Everything above the same, the text can still differ by the order
         // it lists nodes and edges in, which its hash is computed from; saying
         // so keeps a line from calling two hashes the same graph.
-        // Nodes go out nested, but their details and colours in the order
-        // the graph holds them, so those orders count too.
-        let order = |graph: &Graph| -> [Vec<String>; 4] {
+        // Nodes go out nested, but their details, colours and groups'
+        // classes in the order the graph holds them, so those orders count too.
+        let order = |graph: &Graph| -> [Vec<String>; 5] {
             let held = |keep: &dyn Fn(&Node) -> bool| {
                 graph
                     .nodes
@@ -1477,6 +1477,7 @@ impl Graph {
                 graph.nesting().iter().map(|(n, _)| n.id.clone()).collect(),
                 held(&|n| detail(n).is_some()),
                 held(&|n| !n.paint.is_empty()),
+                held(&|n| n.class.is_some() && graph.is_group(&n.id)),
                 graph.edges().iter().map(|e| format!("{e:?}")).collect(),
             ]
         };
@@ -1768,6 +1769,20 @@ mod tests {
             ),
             "reordered"
         );
+    }
+
+    #[test]
+    fn classed_groups_stored_in_the_other_order_are_reordered() {
+        // One group inside the other, so the declarations read the same either
+        // way and only the groups' `class` statements change places.
+        let read = |text: &str| crate::read(text).unwrap().graph;
+        let was = read(
+            "flowchart LR\n  subgraph o [outer]\n    subgraph i [inner]\n      x\n    end\n  end\n  class o done\n  class i doing",
+        );
+        let mut now = was.clone();
+        now.nodes.reverse();
+        assert_ne!(now.hash_of(), was.hash_of());
+        assert_eq!(now.changes_since(&was), "reordered");
     }
 
     #[test]
