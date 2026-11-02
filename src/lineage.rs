@@ -275,12 +275,20 @@ impl Ledger {
             .expect("a free name")
     }
 
-    /// The version drawn again, if `hash` is what an existing one holds: its
-    /// parent's, when it has one, or the newest such.
+    /// The version drawn again, if `hash` is what an existing one holds: with
+    /// a parent, that parent, or a version built on that same parent, whose
+    /// stored line a copy carries its parent from; with none, the newest such.
     fn same_as(&self, hash: &str, parent: Option<&String>) -> Option<String> {
         match parent {
             Some(parent) => {
-                (self.content.get(parent).map(String::as_str) == Some(hash)).then(|| parent.clone())
+                if self.content.get(parent).map(String::as_str) == Some(hash) {
+                    return Some(parent.clone());
+                }
+                self.order
+                    .iter()
+                    .rev()
+                    .find(|v| self.content[*v] == hash && self.parent[*v].as_ref() == Some(parent))
+                    .cloned()
             }
             None => self
                 .order
@@ -480,8 +488,8 @@ pub struct Frozen {
 /// no version here, an unknown version or any other word, is taken out and
 /// reported in `unresolved`, and the graph is a new one: a parent that points
 /// at nothing is false, and the model reads it back as a fact. A graph drawn
-/// again unchanged, its parent's content or with no parent an existing
-/// version's, is that version, not a new one. Graphs earlier in the message
+/// again unchanged is that version, not a new one: its parent's content, or a
+/// version built on that same parent, or with no parent any version's. Graphs earlier in the message
 /// are history for later ones, so `parent=login-flow` after a new version of
 /// it names that one.
 ///
@@ -1527,6 +1535,36 @@ mod tests {
             assert_eq!(frozen.links[0].version, "flow@1", "{info:?}");
             assert!(frozen.links[0].again, "{info:?}");
         }
+    }
+
+    #[test]
+    fn a_copy_of_a_version_naming_its_parent_is_that_version() {
+        // A model repeating a version it was shown copies the stored line's
+        // parent: `flow@2`'s content, written `parent=flow@1`.
+        let history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow@1", &titled("Flow", B)),
+        ]);
+        let frozen = freeze_after(&history, &fence(" parent=flow@1", &titled("Flow", B)));
+        assert_eq!(frozen.links[0].version, "flow@2");
+        assert_eq!(frozen.links[0].parent.as_deref(), Some("flow@1"));
+        assert!(frozen.links[0].again);
+    }
+
+    #[test]
+    fn a_copy_of_a_version_naming_another_parent_is_a_new_version() {
+        // `flow@3` is built on `flow@2`; written on `flow@1`, its content
+        // claims another history, which is `closer`'s to report, not ours to
+        // rewrite.
+        let history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow@1", &titled("Flow", B)),
+            fence(" parent=flow@2", &titled("Flow", C)),
+        ]);
+        let frozen = freeze_after(&history, &fence(" parent=flow@1", &titled("Flow", C)));
+        assert_eq!(frozen.links[0].version, "flow@4");
+        assert_eq!(frozen.links[0].parent.as_deref(), Some("flow@1"));
+        assert!(!frozen.links[0].again);
     }
 
     #[test]
