@@ -1,0 +1,99 @@
+# Canvas
+
+`/graph <name>` opens a version as an editable canvas in a pane. A person
+selects, drags, connects, renames, marks and removes nodes, then sends: the
+pane closes and the prompt holds a line saying what changed and the graph,
+which is stored with the next version number when sent.
+
+## Sub-features
+
+- `canvas-open` `/graph <name>` opens the newest version, the person's or the model's, titled `<name>@n · <Title> · parent … · newest when opened`.
+- `canvas-select` a click selects a node: `●` handles on its border, its title and detail under the picture.
+- `canvas-drag` dragging a node moves it and re-routes its edges.
+- `canvas-connect` dragging from a selected node's `●` handle to another node's handle adds an edge.
+- `canvas-rename` `enter` on a selected node edits its name, `enter` again keeps the edit.
+- `canvas-mark` `x` steps the selected node through `done` ✓, `doing` ●, `skipped` ○, `failed` ✗.
+- `canvas-delete` `delete` removes the selected node.
+- `canvas-send` `s` closes the pane and puts `graph <name> — <changes> (parent <name>@n)` and the graph in the prompt; sending stores it as `<name>@n+1`.
+- `canvas-close` `q` closes the pane without sending.
+
+Checked by `scripts/journeys/canvas.sh`: each edit on the pane as it happens,
+then again in the line the send stores (`canvas-send-connect`,
+`canvas-send-rename`, `canvas-send-mark`, `canvas-send-delete`), and
+`canvas-open-newest` for the person's version opening as the newest. The
+journey deletes `build` rather than `ship`, so the connection to `ship` is
+still there to be named.
+
+## How to get to it (user POV)
+
+- Type `/graph <name>` or `/graph <name>@n`.
+- Click and drag over the pane; keys go to the canvas once it has been clicked.
+
+## Driving it with verify
+
+Preconditions:
+
+- The run from [versions.md](versions.md) continued: `verify-one@3` is the
+  newest version, with nodes `parse`, `valid?`, `build`, `fail`, `ship`.
+- The terminal is 120x48, as `launch` leaves it.
+
+`<row> <col>` below is what `$V find` prints first: the rightmost hit, which
+is the one in the pane. The coordinates in the results are from the
+2026-11-02 run.
+
+- **Open (`canvas-open`).** Run `$V ask '/graph verify-one' open`. The pane
+  opens right of the transcript, titled
+  `verify-one@3 · Verify one · parent verify-one@1 · ne…`: at 120 columns the
+  pane cuts `newest when opened` short. The graph is drawn with
+  `click a node for its detail` under it.
+- **Select (`canvas-select`).** `$V find parse` (21 70), then
+  `$V click <col+1> <row>` and `$V screen select`: the node reads `●parse●`
+  and the lines under the picture read `parse` and `no detail`.
+- **Drag (`canvas-drag`).** `$V drag <col+1> <row> <col+1> <row+6>` and
+  `$V screen drag`: `parse` sits six rows lower (27) and its edge to `valid?`
+  bends down to reach it.
+- **Connect (`canvas-connect`).** With `parse` selected, `$V find '●parse●'`
+  gives its left handle (27 69); the right handle, where an edge starts, is 6
+  columns after it (75). `$V find ship` (18 115) gives the word; the target
+  handle is the left border, one column before it (114). Run
+  `$V drag 75 27 114 18` with your numbers and `$V screen connect`: an edge
+  runs from `parse` into `ship`.
+- **Rename (`canvas-rename`).** Click `fail` as in Select, then `$V key enter`
+  to edit its name, `$V key backspace backspace backspace backspace` to clear
+  it, `$V type reject`, `$V key enter`, `$V screen rename`: the node reads
+  `reject`, and so does the line under the picture.
+- **Mark (`canvas-mark`).** Click `parse`, then `$V type x` and
+  `$V screen mark`: the node reads `✓ parse`.
+- **Delete (`canvas-delete`).** Click `ship`, then `$V key delete` and
+  `$V screen delete`: `ship` and its edges are gone from the pane.
+- **Send (`canvas-send`).** `$V type s` and `$V screen sent`: the pane is
+  closed and the prompt holds the line and a `graph parent=verify-one@3`
+  fence. Then `$V key enter` and `$V wait sent`. `$V labels` ends with
+  ``user: graph verify-one@4 — removed `ship`; renamed `fail` to `reject`; marked `parse` done (parent verify-one@3)``
+  and ``user: ```graph version=verify-one@4 parent=verify-one@3``.
+- **Close (`canvas-close`).** `$V ask '/graph verify-one' reopen`: the title
+  now reads `verify-one@4 · Verify one · parent verify-one@3 · ne…`, the
+  person's version being the newest. Click a node, `$V type q`,
+  `$V screen closed`: no `✕` on screen and the prompt is empty.
+
+## Gotchas
+
+- The mouse must go in as pixel reports; `click` and `drag` do that. Cell
+  reports select nothing, and the pane gives no sign it ignored them.
+- At 80x24, the size of a tab no app shows, the pane has no rows for the
+  picture and draws only its title and legend. `launch` resizes to 120x48.
+- Keys reach the canvas only after a click on the graph. Before that, `x` or
+  `s` are typed into the prompt.
+- A connection ends only within 2 cells of the target's handle, strictly. A
+  release in the middle of a five-letter node is 2 away and adds nothing,
+  silently; release on the border.
+- `enter` keeps the old name with the cursor at its end: typing appends
+  (`failreject`). Clear it first.
+- At 120 columns the pane cuts its legend short, so `typing a name — enter to
+  finish` never shows. Judge a rename by the node.
+- After a send or a reply, the prompt may show a grey suggested reply such as
+  `yes, add log back as @5`. Never press enter on it: type, then press enter.
+- A drag is a change the send line does not report: only marks, renames,
+  connections, deletions and selections are named. A connection to a node
+  removed later is not named either.
+- The desktop app draws the canvas as SVG or text and is not reached here.

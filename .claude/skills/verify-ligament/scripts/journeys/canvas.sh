@@ -1,0 +1,60 @@
+# Canvas: features/canvas.md. Every edit is checked twice: on the pane as it
+# happens, and in the line the send stores.
+. "$(dirname "$0")/lib.sh"
+
+# The rightmost hit is the pane's, at 120 columns.
+at() { "$V" find "$1" | head -1; }
+rowOf() { at "$1" | cut -d' ' -f1; }
+clickOn() { local r c; read -r r c < <(at "$1"); "$V" click "$((c + 1))" "$r"; }
+isAtRow() { [ "$(rowOf "$1")" = "$2" ] || { echo "$1 is at row $(rowOf "$1"), not $2" >&2; return 1; }; }
+
+"$V" ask "$FIRST" first >/dev/null
+need 'verify-one@1 stored' "$V" expect-label '^assistant: ```mermaid version=verify-one@1$'
+
+"$V" ask '/graph verify-one' open >/dev/null
+check canvas-open "$V" expect-pane 'verify-one@1 · Verify one'
+
+clickOn parse
+check canvas-select "$V" expect-pane '●parse●'
+
+read -r row col < <(at parse)
+"$V" drag "$((col + 1))" "$row" "$((col + 1))" "$((row + 6))"
+check canvas-drag isAtRow parse "$((row + 6))"
+
+# From parse's right handle to ship's left border, its target handle.
+read -r hrow hcol < <(at '●parse●')
+read -r srow scol < <(at ship)
+"$V" drag "$((hcol + 6))" "$hrow" "$((scol - 1))" "$srow"
+
+clickOn fail
+"$V" key enter
+"$V" key backspace backspace backspace backspace
+"$V" type reject
+"$V" key enter
+check canvas-rename "$V" expect-pane 'reject'
+
+clickOn parse
+"$V" type x
+check canvas-mark "$V" expect-pane '✓ parse'
+
+clickOn build
+"$V" key delete
+check canvas-delete "$V" expect-pane --absent 'build'
+
+"$V" type s
+check canvas-send-prompt "$V" expect-screen '^❯.{1,2}graph verify-one — '
+"$V" key enter
+"$V" wait sent >/dev/null
+check canvas-send-stored "$V" expect-label '^user: ```graph version=verify-one@2 parent=verify-one@1$'
+check canvas-send-connect "$V" expect-label '^user: graph verify-one@2 — .*connected `parse` to `ship`'
+check canvas-send-rename "$V" expect-label '^user: graph verify-one@2 — .*renamed `fail` to `reject`'
+check canvas-send-mark "$V" expect-label '^user: graph verify-one@2 — .*marked `parse` done'
+check canvas-send-delete "$V" expect-label '^user: graph verify-one@2 — .*removed `build`'
+
+"$V" ask '/graph verify-one' reopen >/dev/null
+check canvas-open-newest "$V" expect-pane 'verify-one@2 · Verify one · parent verify-one@1'
+clickOn parse
+"$V" type q
+check canvas-close "$V" expect-no-pane
+
+finish

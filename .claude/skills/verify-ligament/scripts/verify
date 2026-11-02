@@ -1,0 +1,352 @@
+#!/usr/bin/env bash
+# Drives a Claude Code session with the ligament mod loaded, through rex, and
+# keeps what it saw under target/verify/<run>/. Every subcommand is shown in
+# the skill's SKILL.md; run `verify help` for the list.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/../../../.." && pwd)
+EVIDENCE="$ROOT/target/verify"
+RUN="${VERIFY_RUN:-$EVIDENCE/latest}"
+# A busy session shows one of these; an idle one shows none.
+BUSY='esc to interrupt|Compacting|Running SessionStart|running SessionStart'
+
+die() { echo "verify: $*" >&2; exit 1; }
+nap() { perl -e "select(undef,undef,undef,$1)"; }
+
+load() {
+  [ -f "$RUN/run.env" ] || die "no run at $RUN; start one with \`verify launch\`"
+  # `latest` is a symlink, and find does not descend into one it is given.
+  RUN=$(cd "$RUN" && pwd -P)
+  # shellcheck disable=SC1091
+  . "$RUN/run.env"
+}
+
+grab() { rex capture -s "$SESSION" -b "$BLOCK" | tail -n "$(rex block call -s "$SESSION" -b "$BLOCK" size | jq -r .rows)"; }
+isBusy() { grab | grep -qE "$BUSY"; }
+
+# Waits for the turn to start and then end: two quiet polls in a row, since a
+# fast reply can finish before the first poll sees it busy.
+settle() {
+  local quiet=0 waited=0
+  nap 1.5
+  while [ "$quiet" -lt 2 ]; do
+    if isBusy; then quiet=0; else quiet=$((quiet + 1)); fi
+    nap 1.5
+    waited=$((waited + 1))
+    [ "$waited" -lt 160 ] || die "still busy after 4 minutes"
+  done
+}
+
+# Saves the screen under a numbered name, so the run reads in order.
+keep() {
+  local n
+  n=$(find "$RUN/screens" -type f | wc -l | tr -d ' ')
+  local path
+  path="$RUN/screens/$(printf '%02d' "$((n + 1))")-$1.txt"
+  grab > "$path"
+  echo "$path"
+}
+
+px() { # col row -> "x;y" in pixels, at the cell's centre
+  local size cw ch
+  size=$(rex block call -s "$SESSION" -b "$BLOCK" size)
+  cw=$(jq -r .cell_width_px <<<"$size")
+  ch=$(jq -r .cell_height_px <<<"$size")
+  echo "$((($1 - 1) * cw + cw / 2));$((($2 - 1) * ch + ch / 2))"
+}
+mouse() { rex block call -s "$SESSION" -b "$BLOCK" write "{\"data\":\"\\u001b[<$1\"}" >/dev/null; nap 0.05; }
+
+transcripts() { find "$PROJECT" -maxdepth 1 -name '*.jsonl' 2>/dev/null; }
+
+# The canvas pane's own text: the rows from its `✕` down, the columns from its
+# left border on. Empty when no pane is open.
+pane() {
+  grab | python3 -I -c '
+import sys
+lines = sys.stdin.read().split("\n")
+top = next((i for i, l in enumerate(lines) if "✕" in l), None)
+if top is not None:
+    x = lines[top].index("✕")
+    left = max(lines[top].rfind("│", 0, x), lines[top].rfind("╭", 0, x)) + 1
+    print("\n".join(l[left:] for l in lines[top:]))
+'
+}
+
+labelLines() {
+  for f in $(transcripts); do
+    jq -r 'select(.type == "user" or .type == "assistant") | .type as $role
+      | .message.content | if type == "string" then . else (map(.text? // empty) | join("\n")) end
+      | split("\n")[] | select(test("^```(mermaid|graph)|^graph [a-z0-9-]+@[0-9]+ —"))
+      | "\($role): \(.)"' "$f"
+  done
+}
+
+carryText() {
+  for f in $(transcripts); do
+    jq -r 'select(.type == "user") | .message.content | if type == "string" then . else (map(.text? // empty) | join("\n")) end
+      | select(startswith("Graphs carried over by ligament"))' "$f"
+  done
+}
+
+# A screen redraws after the input that changed it: a check of the screen
+# gets five seconds to come true, and the last try's complaint is the one kept.
+soon() {
+  for _ in $(seq 1 10); do "$@" 2>/dev/null && return 0; nap 0.5; done
+  "$@"
+}
+
+# Fails with what was there instead, so a FAIL line says what it saw.
+match() { # what, regex, text
+  grep -qE -- "$2" <<<"$3" && return 0
+  echo "no $1 matches /$2/; last lines:" >&2
+  tail -n 4 <<<"$3" >&2
+  return 1
+}
+
+cmd=${1:-help}
+shift || true
+case "$cmd" in
+doctor)
+  bad=0
+  ok() { echo "ok    $*"; }
+  fail() { echo "FAIL  $*"; bad=1; }
+  [ -n "${REX_SESSION:-}" ] && rex whoami --json >/dev/null 2>&1 && ok "rex reachable, session $REX_SESSION" \
+    || fail "not inside a reachable Rex session (REX_SESSION unset or rex whoami failed)"
+  command -v claude >/dev/null && ok "claude $(claude --version 2>/dev/null | head -1)" || fail "claude not on PATH"
+  for tool in jq python3 perl; do command -v "$tool" >/dev/null || fail "$tool not on PATH"; done
+  if bin=$(command -v ligament); then
+    newer=$(find "$ROOT/src" "$ROOT/Cargo.toml" "$ROOT/Cargo.lock" "$ROOT/../rataflow/src" "$ROOT/../rataflow/Cargo.toml" \
+      -type f -newer "$bin" 2>/dev/null | head -5)
+    [ -z "$newer" ] && ok "ligament at $bin is newer than every engine source" \
+      || fail "ligament at $bin is older than: $(echo "$newer" | tr '\n' ' ')— run \`cargo install --path .\`"
+    out=$(printf 'flowchart LR\n  a[alpha] --> b[beta]\n' | ligament render --text 2>&1) || true
+    grep -q alpha <<<"$out" && grep -q '╭' <<<"$out" && ok "ligament render draws a graph" \
+      || fail "ligament render did not draw: $out"
+  else
+    fail "ligament not on PATH"
+  fi
+  link=$(readlink "$HOME/.claude/skills/ligament" 2>/dev/null || true)
+  [ "$link" = "$ROOT/mod" ] && ok "mod loaded from this checkout ($link)" \
+    || fail "~/.claude/skills/ligament points at '${link:-nothing}', not $ROOT/mod"
+  if [ -f "$RUN/run.env" ]; then
+    load
+    if grab >/dev/null 2>&1; then
+      grab | grep -q '^❯' && ok "run $(basename "$(cd "$RUN" && pwd -P)"): session at a prompt" \
+        || fail "run $(basename "$(cd "$RUN" && pwd -P)"): no prompt on screen — capture it with \`verify screen\`"
+    else
+      echo "info  run $RUN has no live pane (cleaned up or closed)"
+    fi
+  fi
+  exit "$bad"
+  ;;
+
+launch)
+  model=haiku
+  [ "${1:-}" = "--model" ] && model=$2
+  stamp=$(date +%Y%m%d-%H%M%S)
+  RUN="$EVIDENCE/$stamp"
+  mkdir -p "$RUN/screens" "$RUN/transcript"
+  dir=$(cd "$(mktemp -d -t ligament-verify)" && pwd -P)
+  project="$HOME/.claude/projects/$(printf '%s' "$dir" | sed 's/[^A-Za-z0-9]/-/g')"
+  args=(claude)
+  [ "$model" = default ] || args+=(--model "$model")
+  made=$(rex window new -s "$REX_SESSION" "verify-ligament" -c "$dir" --focus=false --json -- "${args[@]}")
+  SESSION=$REX_SESSION
+  BLOCK=$(jq -r '.block_ids[0]' <<<"$made")
+  WINDOW=$(jq -r '.window_id' <<<"$made")
+  # An unshown tab is 80x24, too short for the canvas to draw anything.
+  rex block call -s "$SESSION" -b "$BLOCK" resize '{"columns":120,"rows":48}' >/dev/null
+  printf 'SESSION=%q\nBLOCK=%q\nWINDOW=%q\nDIR=%q\nPROJECT=%q\nMODEL=%q\n' \
+    "$SESSION" "$BLOCK" "$WINDOW" "$dir" "$project" "$model" > "$RUN/run.env"
+  ln -sfn "$stamp" "$EVIDENCE/latest"
+  for _ in $(seq 1 40); do nap 0.5; grab | grep -q 'Yes, I trust this folder' && break; done
+  grab | grep -q 'Yes, I trust this folder' || die "no trust prompt; see \`verify screen\`"
+  # The prompt defaults to "No, exit".
+  rex send-key -s "$SESSION" -b "$BLOCK" down enter
+  for _ in $(seq 1 60); do nap 0.5; grab | grep -q '^❯' && ! isBusy && break; done
+  grab | grep -q '^❯' || die "no prompt after trusting the folder; see \`verify screen\`"
+  keep launched >/dev/null
+  echo "run $RUN · model $model · block $BLOCK · folder $dir"
+  ;;
+
+ask)
+  load
+  [ -n "${1:-}" ] || die "ask needs text: enter on an empty prompt sends Claude Code's suggested prompt"
+  rex send -s "$SESSION" -b "$BLOCK" "$1"
+  nap 0.3
+  rex send-key -s "$SESSION" -b "$BLOCK" enter
+  settle
+  keep "${2:-ask}"
+  ;;
+
+wait)
+  load
+  settle
+  keep "${1:-wait}"
+  ;;
+
+type)
+  load
+  rex send -s "$SESSION" -b "$BLOCK" "$1"
+  nap 0.8
+  ;;
+
+key)
+  load
+  rex send-key -s "$SESSION" -b "$BLOCK" "$@"
+  nap 0.8
+  ;;
+
+screen)
+  load
+  path=$(keep "${1:-screen}")
+  cat "$path"
+  echo "saved $path" >&2
+  ;;
+
+find)
+  load
+  grab | python3 -I -c '
+import sys
+word = sys.argv[1]
+for row, line in enumerate(sys.stdin.read().split("\n"), 1):
+    start = line.find(word)
+    while start != -1:
+        print(row, start + 1)
+        start = line.find(word, start + 1)
+' "$1" | sort -k2,2nr -k1,1n
+  ;;
+
+click)
+  load
+  at=$(px "$1" "$2")
+  mouse "35;${at}M"
+  mouse "0;${at}M"
+  mouse "0;${at}m"
+  nap 0.8
+  ;;
+
+drag)
+  load
+  c=$1 r=$2 tc=$3 tr=$4
+  mouse "0;$(px "$c" "$r")M"
+  while [ "$c" -ne "$tc" ] || [ "$r" -ne "$tr" ]; do
+    [ "$c" -lt "$tc" ] && c=$((c + 1)); [ "$c" -gt "$tc" ] && c=$((c - 1))
+    [ "$r" -lt "$tr" ] && r=$((r + 1)); [ "$r" -gt "$tr" ] && r=$((r - 1))
+    mouse "32;$(px "$c" "$r")M"
+  done
+  mouse "0;$(px "$tc" "$tr")m"
+  nap 0.8
+  ;;
+
+paste)
+  load
+  # Bracketed, so the newlines in a fence stay in the prompt instead of sending it.
+  rex block call -s "$SESSION" -b "$BLOCK" write \
+    "$(jq -Rsc '{data: ("\u001b[200~" + . + "\u001b[201~")}' <<<"$1")" >/dev/null
+  nap 0.5
+  rex send-key -s "$SESSION" -b "$BLOCK" enter
+  settle
+  keep "${2:-paste}"
+  ;;
+
+labels)
+  load
+  labelLines
+  ;;
+
+carry)
+  load
+  carryText
+  ;;
+
+expect-label)
+  load
+  match "stored line" "$1" "$(labelLines)"
+  ;;
+
+expect-carry)
+  load
+  match "carry line" "$1" "$(carryText)"
+  ;;
+
+expect-status)
+  load
+  statusHas() { match "status line" "$1" "$(grab | grep 'ligament: graph:' || true)"; }
+  soon statusHas "$1"
+  ;;
+
+expect-pane)
+  load
+  if [ "$1" = "--absent" ]; then
+    paneLacks() { ! grep -qE -- "$1" <<<"$(pane)" || { echo "pane still shows /$1/" >&2; return 1; }; }
+    soon paneLacks "$2"
+  else
+    paneHas() { match "pane line" "$1" "$(pane)"; }
+    soon paneHas "$1"
+  fi
+  ;;
+
+expect-no-pane)
+  load
+  noPane() { [ -z "$(pane)" ] || { echo "a pane is still open" >&2; return 1; }; }
+  soon noPane
+  ;;
+
+# Looks on screen, then a page further up at a time: what a compaction or a
+# long reply pushed above the view is still on screen, only scrolled. Pages
+# back down afterwards.
+expect-screen)
+  load
+  pages=0
+  [ "$1" = "--scroll" ] && { pages=$2; shift 2; }
+  up=0
+  found=1
+  screenHas() { grep -qE -- "$1" <<<"$(grab)"; }
+  while :; do
+    if { [ "$up" -eq 0 ] && soon screenHas "$1"; } || screenHas "$1"; then found=0; keep found >/dev/null; break; fi
+    [ "$up" -lt "$pages" ] || break
+    rex send-key -s "$SESSION" -b "$BLOCK" pageup
+    nap 0.6
+    up=$((up + 1))
+  done
+  for _ in $(seq 1 "$up"); do rex send-key -s "$SESSION" -b "$BLOCK" pagedown; nap 0.3; done
+  [ "$found" -eq 0 ] || { echo "nothing on screen matches /$1/ within $pages pages up" >&2; exit 1; }
+  ;;
+
+# One fresh session per feature: launch, its journey, cleanup. Exit status 0
+# only when every check of every feature passed.
+run)
+  features=("$@")
+  [ "${#features[@]}" -gt 0 ] || features=(drawing versions compaction canvas)
+  journeys="$(cd "$(dirname "$0")" && pwd)/journeys"
+  status=0
+  summary=""
+  for feature in "${features[@]}"; do
+    [ -f "$journeys/$feature.sh" ] || die "no journey $journeys/$feature.sh"
+    "$0" launch >/dev/null
+    run=$(cd "$EVIDENCE/latest" && pwd -P)
+    echo "== $feature ($run)"
+    VERIFY_RUN=$run bash "$journeys/$feature.sh" || status=1
+    VERIFY_RUN=$run "$0" cleanup >/dev/null
+    summary+="$(awk -F'\t' -v f="$feature" '{print $1 "\t" f "\t" $2 "\t" $3}' "$run/results.tsv")"$'\n'
+  done
+  echo "== summary"
+  printf '%s' "$summary" | column -t -s $'\t'
+  exit "$status"
+  ;;
+
+cleanup)
+  load
+  for f in $(transcripts); do cp "$f" "$RUN/transcript/"; done
+  rex window close -s "$SESSION" "$WINDOW" 2>/dev/null || true
+  rm -rf "$DIR" "$PROJECT"
+  kept=$(find "$RUN" -type f | wc -l | tr -d ' ')
+  [ "$kept" -gt 1 ] || die "evidence missing under $RUN"
+  echo "closed $WINDOW, removed $DIR and $PROJECT; evidence: $RUN ($kept files)"
+  ;;
+
+help | *)
+  sed -n '/^case/,/^esac/p' "$0" | grep -E '^[a-z|-]+\)' | tr -d ')' | sed 's/^/verify /'
+  ;;
+esac
