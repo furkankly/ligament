@@ -226,7 +226,7 @@ in this order; names within a clause are joined by `, `:
 | 11 | `edited the detail of X` | detail, one line, end-trimmed | |
 | 12 | `recoloured …` | node paint by title, then ``class `x` `` per changed `classDef`, then edge paint | ``recoloured `db`, class `x`, `api` to `db` `` |
 | 13 | `turned <words>` | direction (`Direction::words`) | `turned left to right` |
-| 14 | `reordered` | only when nothing above fired and the nesting order, detail order, paint order or edge order differ | |
+| 14 | `reordered` | only when nothing above fired and the nesting order or edge order differ; classes, styles and details follow the nesting in the text, so they have no order of their own | |
 
 Edges are matched by their ends. `by_ends` groups each graph's edges into
 `(from, to) → Vec<&Edge>`, and `more()` reports each pair once per extra edge,

@@ -1106,8 +1106,9 @@ impl Graph {
         // A node with no edge would vanish, so declare every one of them, each
         // inside its group. A group's class goes in a `class` statement, since
         // `subgraph` takes no `:::`.
+        let nested = self.nesting();
         let mut open = 0;
-        for (node, depth) in self.nesting() {
+        for &(node, depth) in &nested {
             for closing in (depth..open).rev() {
                 out.push_str(&format!("{}end\n", "    ".repeat(closing + 1)));
             }
@@ -1138,7 +1139,10 @@ impl Graph {
         for closing in (0..open).rev() {
             out.push_str(&format!("{}end\n", "    ".repeat(closing + 1)));
         }
-        for node in self.nodes.iter().filter(|n| self.is_group(&n.id)) {
+        // Classes, styles and details draw the same wherever they sit, so they
+        // follow the declarations rather than the order the graph holds nodes
+        // in: two graphs that draw alike read alike, and hash alike.
+        for (node, _) in nested.iter().filter(|(n, _)| self.is_group(&n.id)) {
             if let Some(class) = &node.class {
                 out.push_str(&format!("    class {} {class}\n", node.id));
             }
@@ -1156,7 +1160,7 @@ impl Graph {
         for (name, declared) in self.classes.iter().filter(|(_, p)| !p.is_empty()) {
             out.push_str(&format!("    classDef {name} {}\n", paint::write(declared)));
         }
-        for node in self.nodes.iter().filter(|n| !n.paint.is_empty()) {
+        for (node, _) in nested.iter().filter(|(n, _)| !n.paint.is_empty()) {
             out.push_str(&format!(
                 "    style {} {}\n",
                 node.id,
@@ -1174,7 +1178,7 @@ impl Graph {
                 paint::write(&edge.paint)
             ));
         }
-        for node in self.nodes.iter() {
+        for (node, _) in &nested {
             if let Some(detail) = node.detail.as_deref().filter(|d| !d.trim().is_empty()) {
                 out.push_str(&format!(
                     "    %% {}: {}\n",
@@ -1461,23 +1465,11 @@ impl Graph {
         }
         // Everything above the same, the text can still differ by the order
         // it lists nodes and edges in, which its hash is computed from; saying
-        // so keeps a line from calling two hashes the same graph.
-        // Nodes go out nested, but their details, colours and groups'
-        // classes in the order the graph holds them, so those orders count too.
-        let order = |graph: &Graph| -> [Vec<String>; 5] {
-            let held = |keep: &dyn Fn(&Node) -> bool| {
-                graph
-                    .nodes
-                    .iter()
-                    .filter(|n| keep(n))
-                    .map(|n| n.id.clone())
-                    .collect()
-            };
+        // so keeps a line from calling two hashes the same graph. Every other
+        // line follows the nodes (`to_mermaid`), so these two orders are all.
+        let order = |graph: &Graph| -> [Vec<String>; 2] {
             [
                 graph.nesting().iter().map(|(n, _)| n.id.clone()).collect(),
-                held(&|n| detail(n).is_some()),
-                held(&|n| !n.paint.is_empty()),
-                held(&|n| n.class.is_some() && graph.is_group(&n.id)),
                 graph.edges().iter().map(|e| format!("{e:?}")).collect(),
             ]
         };
@@ -1772,17 +1764,18 @@ mod tests {
     }
 
     #[test]
-    fn classed_groups_stored_in_the_other_order_are_reordered() {
-        // One group inside the other, so the declarations read the same either
-        // way and only the groups' `class` statements change places.
+    fn lines_whose_order_draws_nothing_follow_the_nodes() {
+        // One node inside the next, so the declarations read the same in either
+        // stored order. Groups' classes, styles and details could still move,
+        // and where they sit in the text changes no drawing.
         let read = |text: &str| crate::read(text).unwrap().graph;
         let was = read(
-            "flowchart LR\n  subgraph o [outer]\n    subgraph i [inner]\n      x\n    end\n  end\n  class o done\n  class i doing",
+            "flowchart LR\n  subgraph o [outer]\n    subgraph i [inner]\n      x\n    end\n  end\n  class o done\n  class i doing\n  style o stroke:#f00\n  style x stroke:#0f0\n  %% o: holds\n  %% x: inside",
         );
         let mut now = was.clone();
         now.nodes.reverse();
-        assert_ne!(now.hash_of(), was.hash_of());
-        assert_eq!(now.changes_since(&was), "reordered");
+        assert_eq!(now.to_mermaid(), was.to_mermaid());
+        assert_eq!(now.changes_since(&was), crate::graph::UNCHANGED);
     }
 
     #[test]
