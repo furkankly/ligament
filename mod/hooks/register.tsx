@@ -377,6 +377,12 @@ async function resolveLook($: EngineInterface, options: PluginOptions) {
 /** Which version the open canvas came from, for the prompt it emits. */
 let openedVersion: string | undefined
 /**
+ * That version as the pane names it above the picture: a graph's name alone
+ * opens its newest, so the line says which one that was, or a person reading
+ * `/graph login-flow` as its first version edits the wrong one unknowingly.
+ */
+let openedLine: string | undefined
+/**
  * The line the canvas last wrote above a graph in the prompt, and the graph it
  * emitted, until the next send: only the mod knows which words in the prompt
  * box are its own, and `mend` numbers that line only while it is still exactly
@@ -1431,7 +1437,8 @@ export const register: Register = (on, options) => {
       description:
         'Read a version of a graph this conversation drew, by the label shown above it ' +
         '(login-flow@2), or by the graph\'s name alone for its newest version (login-flow). ' +
-        'Answers its mermaid source. Called with no version, lists every version and its parent. ' +
+        'Answers it as a mermaid fence whose opening line names the version it is and its parent. ' +
+        'Called with no version, lists every version and its parent. ' +
         'Use it when a message refers to a graph you cannot see the whole of.',
       inputSchema: {
         type: 'object',
@@ -1487,6 +1494,18 @@ export const register: Register = (on, options) => {
     }
     openedVersion = stored?.version
     openedInPlan = stored?.inPlan ?? false
+    // Newest as of opening: the agent may draw a newer one while it is open.
+    openedLine =
+      stored === undefined
+        ? undefined
+        : [
+            stored.version,
+            stored.title,
+            stored.parent === undefined ? 'first version' : `parent ${stored.parent}`,
+            stored.newest ? 'newest when opened' : undefined,
+          ]
+            .filter(part => part !== undefined)
+            .join(' · ')
 
     // A canvas is panned, not scaled: it opens at the pane's size and the
     // person moves around inside it.
@@ -1495,10 +1514,10 @@ export const register: Register = (on, options) => {
     openedLeft = (await describe($, source))?.left
     await $.ui.open({
       id: PANE,
-      title: `graph ${stored?.version ?? arg}`.trimEnd(),
+      title: `graph ${stored === undefined ? arg : `${stored.version}${stored.newest ? ' · newest' : ''}`}`.trimEnd(),
       focus: true,
       columns: columns + 2,
-      rows: rows + LEGEND_ROWS + 2,
+      rows: rows + LEGEND_ROWS + (openedLine ? 1 : 0) + 2,
     })
     // One canvas at a time: an open one is asked to quit, and the watcher
     // starts this graph once it has gone. The size asked for is a request;
@@ -1534,7 +1553,11 @@ export const register: Register = (on, options) => {
         4,
         Math.min(
           256,
-          e.props.scroll.bodyRows - LEGEND_ROWS - (openedLeft ? 1 : 0) - (e.surface === 'desktop' ? 2 : 0),
+          e.props.scroll.bodyRows -
+            LEGEND_ROWS -
+            (openedLine ? 1 : 0) -
+            (openedLeft ? 1 : 0) -
+            (e.surface === 'desktop' ? 2 : 0),
         ),
       ),
     }
@@ -1570,6 +1593,12 @@ export const register: Register = (on, options) => {
     const fills = overlay.fills
     return (
       <Box flexDirection="column" width={fills ? '100%' : undefined}>
+        {/* In the body as well as the title, which a host may cut short. */}
+        {openedLine ? (
+          <Text dimColor wrap="truncate-end">
+            {openedLine}
+          </Text>
+        ) : null}
         {fills ? (
           <Text dimColor>{`${lastPointer || 'no pointer yet'} · body ${e.props.bodyColumns}x${e.props.scroll.bodyRows} · measured ${measured ? `${measured.columns}x${measured.rows}` : '?'} · drawn ${shown.columns}x${shown.rows} as ${shown.kind === 'runs' ? 'text' : shown.kind} · ${lastWheel || 'no wheel yet'}`}</Text>
         ) : null}
@@ -1711,8 +1740,8 @@ export const register: Register = (on, options) => {
       const lines = kept.map(g => `${g.version}${g.parent ? ` parent=${g.parent}` : ''}: ${g.about}`)
       return { result: lines.length ? lines.join('\n') : NONE }
     }
-    const source = named(kept, word)?.source
-    if (source === undefined) {
+    const stored = named(kept, word)
+    if (stored === undefined) {
       const has = kept.map(g => g.version).join(', ')
       return {
         deny: has
@@ -1720,7 +1749,11 @@ export const register: Register = (on, options) => {
           : `no version ${word}. ${NONE}`,
       }
     }
-    return { result: source }
+    // As the conversation holds it, so a name alone says which version it
+    // named. A line above the body instead would end up inside a fence the
+    // model copies it into, where it hides the title's frontmatter.
+    const parent = stored.parent === undefined ? '' : ` parent=${stored.parent}`
+    return { result: `\`\`\`mermaid version=${stored.version}${parent}\n${stored.source.trimEnd()}\n\`\`\`` }
   })
 
   on('ui.close', async ($, e, next) => {

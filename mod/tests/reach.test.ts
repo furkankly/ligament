@@ -85,8 +85,10 @@ test('the graph tool reaches what the model reads, an approved plan included', a
   const kept = await $.tool.call({ tool: 'mcp__ligament__graph', version: 'flow@1' })
   const approved = await $.tool.call({ tool: 'mcp__ligament__graph', version: 'plan' })
 
-  expect(kept.result).toBe(KEPT)
-  expect(approved.result, 'the plan as the person approved it').toBe(APPROVED)
+  expect(kept.result).toBe(`\`\`\`mermaid version=flow@1\n${KEPT}\`\`\``)
+  expect(approved.result, 'the plan as the person approved it, named by its version').toBe(
+    `\`\`\`mermaid version=plan@1\n${APPROVED}\`\`\``,
+  )
 })
 
 test('a graph a compaction took is out of reach though the rows still hold it', async ($, on) => {

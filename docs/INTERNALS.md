@@ -1235,7 +1235,13 @@ request is built from. `graphsIn` runs `lineage --list` over it. `/graph`,
 (drawn in place, marked `↗`) all resolve through it. `/graph list` shows each
 version with its title and parent (or `first version`), marking each graph's
 newest. A label not found says a version a `/compact` did not carry is not part
-of the conversation.
+of the conversation. Whatever was asked for, a name alone included, the answer
+names the version it resolved to: the pane's title is `graph login-flow@4 ·
+newest`, the line above its picture is `login-flow@4 · Login flow · parent
+login-flow@3 · newest when opened`, and the `graph` tool answers a fence
+whose opening line is `mermaid version=login-flow@4 parent=login-flow@3`, as
+the conversation holds it, never a line above the body, which a model copying
+it into a fence would put ahead of the title's frontmatter.
 
 **The line over a drawing** (`versionLine`) is `login-flow@4 · Login flow ·
 parent login-flow@2`, and `· left out: …` when the reader skipped something.
