@@ -190,7 +190,8 @@ launch)
   grab | grep -q 'Yes, I trust this folder' || die "no trust prompt; see \`verify screen\`"
   # The prompt defaults to "No, exit".
   rex send-key -s "$SESSION" -b "$BLOCK" down enter
-  for _ in $(seq 1 60); do nap 0.5; grab | grep -q '^❯' && ! isBusy && break; done
+  # Startup runs SessionStart hooks first, which can take most of a minute.
+  for _ in $(seq 1 240); do nap 0.5; grab | grep -q '^❯' && ! isBusy && break; done
   grab | grep -q '^❯' || die "no prompt after trusting the folder; see \`verify screen\`"
   keep launched >/dev/null
   echo "run $RUN · model $model · block $BLOCK · folder $dir"
@@ -375,7 +376,13 @@ run)
   summary=""
   for feature in "${features[@]}"; do
     [ -f "$journeys/$feature.sh" ] || die "no journey $journeys/$feature.sh"
-    "$0" launch >/dev/null
+    if ! "$0" launch >/dev/null; then
+      # A launch that failed may still have opened its tab.
+      "$0" cleanup >/dev/null 2>&1 || true
+      summary+=$'STOP\t'"$feature"$'\tthe session did not start\n'
+      status=1
+      continue
+    fi
     run=$(cd "$EVIDENCE/latest" && pwd -P)
     echo "== $feature ($run)"
     VERIFY_RUN=$run bash "$journeys/$feature.sh" || status=1
