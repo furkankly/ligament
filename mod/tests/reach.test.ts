@@ -99,3 +99,51 @@ test('a graph a compaction took is out of reach though the rows still hold it', 
 
   expect(String(gone?.deny ?? gone?.message ?? gone)).toContain('a /compact did not carry')
 })
+
+const QUEUED = 'flowchart LR\n  sent --> mid\n'
+const OUTPUT = 'flowchart LR\n  cat --> file\n'
+VERSIONS[QUEUED] = 'queued@1'
+VERSIONS[OUTPUT] = 'output@1'
+
+/**
+ * A turn that ran a tool while the person sent a graph: Claude Code hands the
+ * model the prompt inside the tool's result, as a reminder after the output,
+ * and the output itself holds a graph the tool printed.
+ */
+function sentMidTurn(on: On) {
+  const request: ApiMessage[] = [
+    { role: 'user', content: [{ type: 'text', text: 'run the tool' }] },
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'bash1', name: 'Bash', input: { command: 'cat' } }] },
+    {
+      role: 'user',
+      content: [
+        {
+          type: 'tool_result',
+          tool_use_id: 'bash1',
+          content:
+            `${fenced(OUTPUT)}\n\n<system-reminder>\nThe user sent a new message while you were working:\n` +
+            `<pasted_content id="d33c">\n${fenced(QUEUED)}\n</pasted_content id="d33c">\n</system-reminder>`,
+        },
+      ],
+    },
+  ]
+  on('session.messages', (_, e) => ({ value: e.as === 'api' ? request : [] }))
+}
+
+test('a graph sent mid-turn reaches the graph tool, from the reminder it arrived in', async ($, on) => {
+  sentMidTurn(on)
+  engine(on)
+
+  const queued = await $.tool.call({ tool: 'mcp__ligament__graph', version: 'queued@1' })
+
+  expect(queued.result).toBe(`\`\`\`mermaid version=queued@1\n${QUEUED}\`\`\``)
+})
+
+test("a graph in a tool's own output is not part of the conversation", async ($, on) => {
+  sentMidTurn(on)
+  engine(on)
+
+  const printed = await $.tool.call({ tool: 'mcp__ligament__graph', version: 'output@1' }).catch(e => e)
+
+  expect(String(printed?.deny ?? printed?.message ?? printed)).toContain('a /compact did not carry')
+})

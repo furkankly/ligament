@@ -49,6 +49,6 @@ Run them with `$V run`. Each feature's checks are its
 | Feature | Covers | `$V run` on 2026-11-02 |
 |---|---|---|
 | [Drawing in the transcript](drawing.md) | a fence drawn, stored and reported; a line left out; the draw skill firing | 4 pass; `draw-skill-fires` not checked |
-| [Versions and labels](versions.md) | `@1`, revising by name or exact version from the person and from the model, an unknown parent, a revision sent mid-turn, a typed label | 7 pass; `label-unknown-status`, `label-mid-turn-unique` and `label-typed-not-shown` fail (product) |
+| [Versions and labels](versions.md) | `@1`, revising by name or exact version from the person and from the model, an unknown parent, a revision sent mid-turn, a typed label | 9 pass; `label-unknown-status` and `label-typed-not-shown` fail (product) |
 | [Compaction carry](compaction.md) | the carry message and its rows, on screen, numbering after, a second compaction; large graphs and a rebuild (`compaction-large`) | 11 pass; `carry-resume` not scripted |
 | [Canvas](canvas.md) | `/graph`, select, drag, connect, rename, mark, delete, send, close | 14 pass |

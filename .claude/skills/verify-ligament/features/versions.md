@@ -16,6 +16,7 @@ name or by exact version, and a parent that names nothing is dropped.
 - `label-unknown-status` the person is told: `parent=<x> names no version in the conversation; stored as a new graph, <v>`.
 - `label-mid-turn-queued` a revision the person sends while the model answers is numbered as it is sent, and stored as a queued prompt.
 - `label-mid-turn-unique` that revision and the reply the turn ends with do not take the same label.
+- `label-mid-turn-reach` once the turn is over, `/graph <label>` opens that revision.
 - `label-typed-not-shown` a fence stored with a `version=` the engine does not believe is not drawn under that label.
 
 Checked by `scripts/journeys/versions.sh`.
@@ -57,7 +58,9 @@ model in the way, so these checks fail only for ligament's reasons.
   (a precondition). While it runs,
   `$V paste "$(typed 'parent=verify-one' 'ship --> early[early]')" mid-turn`.
   Then ``$V expect-label '^queued: ```mermaid version=verify-one@[0-9]+ parent=verify-one@[0-9]+$'``
-  and `$V expect-unique-labels`.
+  and `$V expect-unique-labels`, then `$V ask "/graph $queued" reach` and
+  `$V expect-pane "$queued · Verify one"`. A precondition between them: the
+  turn ended with a version of its own, or uniqueness proves nothing.
 - **A typed label (`label-typed-not-shown`).**
   `$V paste "$(typed 'version=verify-one@9' 'fail --> retry[retry]')" typed-label`,
   then `$V expect-screen --absent 'verify-one@9 · '`. A fence the person types
@@ -79,6 +82,11 @@ model in the way, so these checks fail only for ligament's reasons.
 - A prompt sent mid-turn is not a user message: Claude Code delivers it into
   the running turn and stores it as a `queued_command` attachment. `labels`
   reads those as `queued:`; a check of `user:` lines never sees them.
-- `label-mid-turn-unique` failed in exploration on 2026-11-02: the queued
-  revision and the turn's reply were both `verify-one@4 parent=verify-one@3`.
+- The queued prompt reaches the model, and the api view, inside the running
+  tool's result as a `<system-reminder>`, not as a text block of its own.
+  Before the mod read those, `label-mid-turn-unique` and `label-mid-turn-reach`
+  failed: both `verify-one@4 parent=verify-one@3`, and `/graph` could not find
+  the queued one.
+- The mid-turn step stops if haiku botches its own opening line (once:
+  ```` ```mermaid title Verify one ````, no `parent=`); rerun it.
 - Haiku's prose about versions can be wrong; judge the stored labels.

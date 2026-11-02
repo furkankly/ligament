@@ -51,6 +51,9 @@ $V launch                  # haiku: dictated fences, labels, canvas, carry
 $V launch --model default  # your default model: only for judgement journeys
 ```
 
+`VERIFY_CLAUDE_ARGS` adds words to the `claude` command, such as
+`--plugin-dir <dir>` to load a probe plugin into that session alone.
+
 It makes an empty folder with `mktemp -d -t ligament-verify`, opens `claude`
 there in a background Rex tab named `verify-ligament`, resizes the terminal to
 120x48, answers the folder-trust prompt (which defaults to "No, exit"), and

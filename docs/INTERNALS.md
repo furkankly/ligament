@@ -1199,9 +1199,12 @@ versions) and a reply with no graph fence (`GRAPH_LINE`). It reads the
 conversation, which every label is numbered against, racing the read against
 `FREEZE_MS` (2 s): a stalled read stores the reply as written and says so; its
 fences are numbered as the conversation is read, as freezing would have. The
-history is the api view as `requestTexts` reads it:
-every text block, and a plan as presented and as approved. Text blocks earlier
-in the same reply are history for later ones. A dropped `parent=` sets the
+history is the api view as `requestTexts` reads it: every text block, a plan
+as presented and as approved, and the `<system-reminder>` sections of any
+other tool result, as the user's. A prompt sent while the model answers
+arrives there, after the output of the tool that was running; a graph the
+tool itself printed is no version. Text blocks earlier in the same reply are
+history for later ones. A dropped `parent=` sets the
 status line. Any failure stores the reply as the model wrote it.
 
 **`prompt.submit`** mends a prompt holding a fence with `parent=`

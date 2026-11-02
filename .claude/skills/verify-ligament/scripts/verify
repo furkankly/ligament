@@ -173,6 +173,10 @@ launch)
   project="$HOME/.claude/projects/$(printf '%s' "$dir" | sed 's/[^A-Za-z0-9]/-/g')"
   args=(claude)
   [ "$model" = default ] || args+=(--model "$model")
+  # Extra words for claude, such as `--plugin-dir <probe>` to load a plugin
+  # into this session alone.
+  # shellcheck disable=SC2206
+  [ -z "${VERIFY_CLAUDE_ARGS:-}" ] || args+=($VERIFY_CLAUDE_ARGS)
   SESSION=$(rexSession)
   made=$(rex window new -s "$SESSION" "verify-ligament" -c "$dir" --focus=false --json -- "${args[@]}")
   BLOCK=$(jq -r '.block_ids[0]' <<<"$made")

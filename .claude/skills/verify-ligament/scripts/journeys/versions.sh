@@ -36,6 +36,13 @@ replyAfterQueued() {
 }
 need 'the turn ended with its own version' replyAfterQueued
 check label-mid-turn-unique "$V" expect-unique-labels
+# Once the turn is over, the revision sent during it can still be opened.
+queued=$("$V" labels | sed -n 's/^queued: ```mermaid version=\([^ ]*\).*/\1/p' | head -1)
+"$V" ask "/graph $queued" reach >/dev/null
+check label-mid-turn-reach "$V" expect-pane "$queued · Verify one"
+read -r row col < <("$V" find parse | head -1)
+"$V" click "$((col + 1))" "$row"
+"$V" type q
 
 # A label typed into a fence that is stored as written. A stalled freeze stores
 # a reply so; a fence the person types with no parent= is stored so too, and

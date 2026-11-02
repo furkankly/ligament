@@ -1184,12 +1184,23 @@ type Said = { text: string; model: boolean; plan: boolean }
 const FREEZE_MS = 2000
 
 /**
+ * What Claude Code appended to a tool's result, after the tool's own output:
+ * a prompt the person sent while the model was answering arrives this way,
+ * as the model reads it. The output is the tool's, and a graph it printed,
+ * a file read or a log, is no version.
+ */
+function reminders(text: string): string[] {
+  return [...text.matchAll(/<system-reminder>([\s\S]*?)<\/system-reminder>/g)].map(found => found[1] ?? '')
+}
+
+/**
  * Every run of text in the request messages that can carry a graph. A summary,
  * an instruction or a pasted document arrives as the user's, so the role is
  * the one mark the request form carries of who wrote it.
  *
  * A plan is read twice: as the call presented it, and as its result, which is
- * the plan as approved, with whatever the person changed at the dialog.
+ * the plan as approved, with whatever the person changed at the dialog. Any
+ * other tool result is read for its reminders alone, as the user's.
  */
 function requestTexts(messages: ApiMessage[]): Said[] {
   const plans = new Set<unknown>()
@@ -1205,6 +1216,9 @@ function requestTexts(messages: ApiMessage[]): Said[] {
       }
       if (block.type === 'tool_result' && plans.has(block.tool_use_id)) {
         return [{ text: resultText(block.content), model, plan: true }]
+      }
+      if (block.type === 'tool_result') {
+        return reminders(resultText(block.content)).map(text => ({ text, model: false, plan: false }))
       }
       return []
     })
