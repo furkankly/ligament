@@ -19,4 +19,28 @@ check label-drawn "$V" expect-screen 'verify-one@4 · Verify one · parent verif
 check label-unknown-parent "$V" expect-label '^assistant: ```mermaid version=orphan@1$'
 check label-unknown-status "$V" expect-status 'parent=nothing-here@4 names no version'
 
+# A revision sent while the model answers. Claude Code delivers it into the
+# running turn as a queued prompt, numbered when it is sent, while the reply
+# that turn ends with is numbered when it is stored.
+"$V" type 'Run the shell command sleep 20 with the Bash tool. After it finishes, reply with only one mermaid fence, opening line ```mermaid parent=verify-one, title Verify one, the newest version of the graph plus build --> late[late].'
+"$V" key enter
+sleep 5
+need 'the model is still answering' "$V" expect-busy
+# Without the quiet line: the turn must still end with its own version, or
+# there is nothing for the queued one to collide with.
+QUIET='' "$V" paste "$(QUIET='' typed 'parent=verify-one' 'ship --> early[early]')" mid-turn >/dev/null
+check label-mid-turn-queued "$V" expect-label '^queued: ```mermaid version=verify-one@[0-9]+ parent=verify-one@[0-9]+$'
+replyAfterQueued() {
+  "$V" labels | sed -n '/^queued: /,$p' | grep -qE '^assistant: ```mermaid version=verify-one@[0-9]+ parent=' ||
+    { echo "the turn ended without a version of its own" >&2; return 1; }
+}
+need 'the turn ended with its own version' replyAfterQueued
+check label-mid-turn-unique "$V" expect-unique-labels
+
+# A label typed into a fence that is stored as written. A stalled freeze stores
+# a reply so; a fence the person types with no parent= is stored so too, and
+# reaches the same drawing, which reads the fence's own version=.
+"$V" paste "$(typed 'version=verify-one@9' 'fail --> retry[retry]')" typed-label >/dev/null
+check label-typed-not-shown "$V" expect-screen --absent 'verify-one@9 · '
+
 finish

@@ -14,6 +14,9 @@ name or by exact version, and a parent that names nothing is dropped.
 - `label-drawn` the drawing's line reads `<name>@n · <Title> · parent <name>@k`.
 - `label-unknown-parent` a `parent=` naming no version is taken out and the graph stored as new.
 - `label-unknown-status` the person is told: `parent=<x> names no version in the conversation; stored as a new graph, <v>`.
+- `label-mid-turn-queued` a revision the person sends while the model answers is numbered as it is sent, and stored as a queued prompt.
+- `label-mid-turn-unique` that revision and the reply the turn ends with do not take the same label.
+- `label-typed-not-shown` a fence stored with a `version=` the engine does not believe is not drawn under that label.
 
 Checked by `scripts/journeys/versions.sh`.
 
@@ -48,6 +51,18 @@ model in the way, so these checks fail only for ligament's reasons.
   `$V ask 'Reply with only one mermaid fence and no other text, opening line ```mermaid parent=nothing-here@4, frontmatter title: Orphan, body flowchart LR, a --> b. Use no tools.' unknown`,
   then ``$V expect-label '^assistant: ```mermaid version=orphan@1$'`` and
   `$V expect-status 'parent=nothing-here@4 names no version'`.
+- **Mid-turn (`label-mid-turn-queued`, `label-mid-turn-unique`).** Start a
+  turn that runs a 20-second `sleep` and ends with a fence
+  `parent=verify-one`: `$V type '…'`, `$V key enter`, then `$V expect-busy`
+  (a precondition). While it runs,
+  `$V paste "$(typed 'parent=verify-one' 'ship --> early[early]')" mid-turn`.
+  Then ``$V expect-label '^queued: ```mermaid version=verify-one@[0-9]+ parent=verify-one@[0-9]+$'``
+  and `$V expect-unique-labels`.
+- **A typed label (`label-typed-not-shown`).**
+  `$V paste "$(typed 'version=verify-one@9' 'fail --> retry[retry]')" typed-label`,
+  then `$V expect-screen --absent 'verify-one@9 · '`. A fence the person types
+  with no `parent=` is stored as written, as a reply is after a stalled
+  freeze, and reaches the same drawing; a stall cannot be made on purpose.
 
 ## Gotchas
 
@@ -61,4 +76,9 @@ model in the way, so these checks fail only for ligament's reasons.
 - `label-unknown-status` failed on 2026-11-02: the stored graph is right, but
   by the end of the turn the status line shows the drawing's
   `drew … · orphan@1` instead. A product gap, not a broken check.
+- A prompt sent mid-turn is not a user message: Claude Code delivers it into
+  the running turn and stores it as a `queued_command` attachment. `labels`
+  reads those as `queued:`; a check of `user:` lines never sees them.
+- `label-mid-turn-unique` failed in exploration on 2026-11-02: the queued
+  revision and the turn's reply were both `verify-one@4 parent=verify-one@3`.
 - Haiku's prose about versions can be wrong; judge the stored labels.

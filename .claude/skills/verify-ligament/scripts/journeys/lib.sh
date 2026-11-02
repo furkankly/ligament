@@ -27,13 +27,29 @@ need() {
   exit 1
 }
 
+# A sub-feature this run could not reach, and why: neither a pass nor a fail.
+skip() { printf 'SKIP\t%s\t%s\n' "$1" "$2" | tee -a "$RESULTS"; }
+
 finish() { exit "$failed"; }
 
 # The first graph of every journey, dictated so the model has nothing to decide.
 FIRST='Reply with only one mermaid fence and no other text. Frontmatter title: Verify one. Body: flowchart LR, nodes parse[parse] --> check{valid?}, check -->|yes| build[build], check -->|no| fail[fail], build --> ship[ship]. Use no tools.'
 
+# Said above every fence the person sends, so the model answers it without
+# drawing a version of its own, which would take the next number.
+QUIET='Reply with only the word ok and draw nothing.'
+
+# A chain of `nodes` steps, typed by the person: large enough to crowd a carry.
+big() { # opening line, title, node prefix, nodes
+  printf '%s\n```mermaid %s\n---\ntitle: %s\n---\nflowchart LR\n' "$QUIET" "$1" "$2"
+  for i in $(seq 2 "$4"); do
+    printf '  %s%d[step %d of %s] --> %s%d[step %d of %s]\n' "$3" $((i - 1)) $((i - 1)) "$2" "$3" "$i" "$i" "$2"
+  done
+  printf '```'
+}
+
 # A revision typed by the person: numbered by the mod as it is sent, with no
 # model in the way.
 typed() { # opening line, extra statement
-  printf '```mermaid %s\n---\ntitle: Verify one\n---\nflowchart LR\n  parse[parse] --> check{valid?}\n  check -->|yes| build[build]\n  check -->|no| fail[fail]\n  build --> ship[ship]\n  %s\n```' "$1" "$2"
+  printf '%s\n```mermaid %s\n---\ntitle: Verify one\n---\nflowchart LR\n  parse[parse] --> check{valid?}\n  check -->|yes| build[build]\n  check -->|no| fail[fail]\n  build --> ship[ship]\n  %s\n```' "$QUIET" "$1" "$2"
 }

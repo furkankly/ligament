@@ -7,11 +7,23 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../../.." && pwd)
 EVIDENCE="$ROOT/target/verify"
 RUN="${VERIFY_RUN:-$EVIDENCE/latest}"
-# A busy session shows one of these; an idle one shows none.
-BUSY='esc to interrupt|Compacting|Running SessionStart|running SessionStart'
+# A busy session shows one of these; an idle one shows none. The spinner line
+# is a verb, an ellipsis and a running time (`✽ Prestidigitating… (5s`); an
+# idle one reads `✻ Cogitated for 2s · done`.
+BUSY='… \([0-9]+[ms]|ctrl\+b to run in background|esc to interrupt|Compacting|Running SessionStart|running SessionStart'
 
 die() { echo "verify: $*" >&2; exit 1; }
 nap() { perl -e "select(undef,undef,undef,$1)"; }
+
+# The Rex session runs open their tabs in: the caller's, inside a Rex pane, or
+# otherwise one of the harness's own, labelled verify-ligament and made once.
+rexSession() {
+  if [ -n "${REX_SESSION:-}" ]; then echo "$REX_SESSION"; return; fi
+  local id
+  id=$(rex ls --json | jq -r '.sessions[] | select(.label == "verify-ligament") | .session_id' | head -1)
+  [ -n "$id" ] || id=$(rex new verify-ligament --json | jq -r '.session_id')
+  echo "$id"
+}
 
 load() {
   [ -f "$RUN/run.env" ] || die "no run at $RUN; start one with \`verify launch\`"
@@ -72,19 +84,26 @@ if top is not None:
 '
 }
 
+# A prompt sent while the model answers is stored as a `queued_command`
+# attachment, not a user message, so it is read too, as `queued:`.
 labelLines() {
   for f in $(transcripts); do
-    jq -r 'select(.type == "user" or .type == "assistant") | .type as $role
-      | .message.content | if type == "string" then . else (map(.text? // empty) | join("\n")) end
+    jq -r '(select(.type == "user" or .type == "assistant")
+        | {role: .type, text: (.message.content | if type == "string" then . else (map(.text? // empty) | join("\n")) end)}),
+      (select(.type == "attachment" and .attachment.type == "queued_command")
+        | {role: "queued", text: (.attachment.prompt | tostring)})
+      | .role as $role | .text
       | split("\n")[] | select(test("^```(mermaid|graph)|^graph [a-z0-9-]+@[0-9]+ —"))
       | "\($role): \(.)"' "$f"
   done
 }
 
+# Every carry message, oldest first; with `last`, only the newest.
 carryText() {
   for f in $(transcripts); do
-    jq -r 'select(.type == "user") | .message.content | if type == "string" then . else (map(.text? // empty) | join("\n")) end
-      | select(startswith("Graphs carried over by ligament"))' "$f"
+    jq -rs '[.[] | select(.type == "user") | .message.content | if type == "string" then . else (map(.text? // empty) | join("\n")) end
+      | select(startswith("Graphs carried over by ligament"))]
+      | if $last then (.[-1] // "") else join("\n") end' --argjson last "${1:-false}" "$f"
   done
 }
 
@@ -110,8 +129,12 @@ doctor)
   bad=0
   ok() { echo "ok    $*"; }
   fail() { echo "FAIL  $*"; bad=1; }
-  [ -n "${REX_SESSION:-}" ] && rex whoami --json >/dev/null 2>&1 && ok "rex reachable, session $REX_SESSION" \
-    || fail "not inside a reachable Rex session (REX_SESSION unset or rex whoami failed)"
+  if rex whoami --json >/dev/null 2>&1; then
+    if [ -n "${REX_SESSION:-}" ]; then ok "rex reachable; runs open tabs in this session, $REX_SESSION"
+    else ok "rex reachable; runs open tabs in the session labelled verify-ligament"; fi
+  else
+    fail "rex is not reachable (rex whoami failed)"
+  fi
   command -v claude >/dev/null && ok "claude $(claude --version 2>/dev/null | head -1)" || fail "claude not on PATH"
   for tool in jq python3 perl; do command -v "$tool" >/dev/null || fail "$tool not on PATH"; done
   if bin=$(command -v ligament); then
@@ -150,8 +173,8 @@ launch)
   project="$HOME/.claude/projects/$(printf '%s' "$dir" | sed 's/[^A-Za-z0-9]/-/g')"
   args=(claude)
   [ "$model" = default ] || args+=(--model "$model")
-  made=$(rex window new -s "$REX_SESSION" "verify-ligament" -c "$dir" --focus=false --json -- "${args[@]}")
-  SESSION=$REX_SESSION
+  SESSION=$(rexSession)
+  made=$(rex window new -s "$SESSION" "verify-ligament" -c "$dir" --focus=false --json -- "${args[@]}")
   BLOCK=$(jq -r '.block_ids[0]' <<<"$made")
   WINDOW=$(jq -r '.window_id' <<<"$made")
   # An unshown tab is 80x24, too short for the canvas to draw anything.
@@ -257,7 +280,7 @@ labels)
 
 carry)
   load
-  carryText
+  if [ "${1:-}" = "--last" ]; then carryText true; else carryText; fi
   ;;
 
 expect-label)
@@ -267,7 +290,19 @@ expect-label)
 
 expect-carry)
   load
-  match "carry line" "$1" "$(carryText)"
+  if [ "$1" = "--last" ]; then match "line of the newest carry" "$2" "$(carryText true)"
+  else match "carry line" "$1" "$(carryText)"; fi
+  ;;
+
+# No two stored graphs share a version label, wherever they were stored.
+expect-unique-labels)
+  load
+  twice=$(labelLines | grep -oE '^[a-z]+: ```(mermaid|graph) version=[^ ]+' | sed 's/.*version=//' | sort | uniq -d)
+  [ -z "$twice" ] || {
+    echo "labels given to two stored graphs: $(tr '\n' ' ' <<<"$twice")" >&2
+    labelLines | grep -F -- "$(head -1 <<<"$twice")" | grep 'version=' >&2
+    exit 1
+  }
   ;;
 
 expect-status)
@@ -287,6 +322,13 @@ expect-pane)
   fi
   ;;
 
+# The model is answering: its spinner or a running tool is on screen.
+expect-busy)
+  load
+  busyNow() { isBusy || { echo "nothing on screen says the model is answering" >&2; return 1; }; }
+  soon busyNow
+  ;;
+
 expect-no-pane)
   load
   noPane() { [ -z "$(pane)" ] || { echo "a pane is still open" >&2; return 1; }; }
@@ -300,6 +342,11 @@ expect-screen)
   load
   pages=0
   [ "$1" = "--scroll" ] && { pages=$2; shift 2; }
+  if [ "$1" = "--absent" ]; then
+    screenLacks() { ! grep -qE -- "$1" <<<"$(grab)" || { echo "the screen shows /$1/" >&2; return 1; }; }
+    soon screenLacks "$2"
+    exit
+  fi
   up=0
   found=1
   screenHas() { grep -qE -- "$1" <<<"$(grab)"; }
@@ -318,7 +365,7 @@ expect-screen)
 # only when every check of every feature passed.
 run)
   features=("$@")
-  [ "${#features[@]}" -gt 0 ] || features=(drawing versions compaction canvas)
+  [ "${#features[@]}" -gt 0 ] || features=(drawing versions compaction compaction-large canvas)
   journeys="$(cd "$(dirname "$0")" && pwd)/journeys"
   status=0
   summary=""

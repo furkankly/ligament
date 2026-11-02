@@ -13,8 +13,10 @@ the `ligament` engine on `PATH`. Everything here goes through one helper,
 V=.claude/skills/verify-ligament/scripts/verify
 ```
 
-It needs Rex (`REX_SESSION` set, as it is in a Rex pane), `claude`, `jq`,
-`python3` and `perl`. The desktop app is a second surface the canvas draws on;
+It needs a reachable Rex server, `claude`, `jq`, `python3` and `perl`. From
+inside a Rex pane, runs open their tabs in that session (`REX_SESSION`);
+otherwise in a Rex session of their own, labelled `verify-ligament`, made the
+first time and reused after. The desktop app is a second surface the canvas draws on;
 nothing here reaches it, so a desktop behaviour stays unverified.
 
 The feature map is in [`features/`](features/README.md): read its README, then
@@ -102,15 +104,24 @@ Each assertion exits 1 and says what it saw instead:
 | Assert | Run |
 |---|---|
 | a stored line matches | `$V expect-label '<regex>'` |
-| the carry message holds | `$V expect-carry '<regex>'` |
+| no two stored graphs share a label | `$V expect-unique-labels` |
+| the carry message holds; with `--last`, the newest carry | `$V expect-carry [--last] '<regex>'` |
+| the model is answering | `$V expect-busy` |
 | the status line says | `$V expect-status '<regex>'` |
 | the canvas pane shows, or no longer shows | `$V expect-pane [--absent] '<regex>'` |
 | no pane is open | `$V expect-no-pane` |
 | the transcript shows, paging up at most N pages | `$V expect-screen [--scroll N] '<regex>'` |
+| the screen does not show | `$V expect-screen --absent '<regex>'` |
 
 Screen checks retry for five seconds before failing, since the screen redraws
 after the input that changed it. The prompt is `❯` and a non-breaking space,
 not a space: match it as `^❯.{1,2}`.
+
+`labels` reads user and assistant messages and prompts queued mid-turn, which
+Claude Code stores as `queued_command` attachments: those lines start
+`queued:`. A turn counts as busy while the spinner line (a verb, `…` and a
+running time) or a running tool is on screen; Claude Code 2.1.310 shows no
+`esc to interrupt`.
 
 Rows and columns are 1-based screen cells, as `find` prints them. The mouse
 goes in as SGR pixel reports, because Claude Code turns on pixel mode (1016):
