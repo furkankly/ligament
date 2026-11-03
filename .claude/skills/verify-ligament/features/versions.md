@@ -13,7 +13,7 @@ name or by exact version, and a parent that names nothing is dropped.
 - `label-by-name-model` the same through the model: a reply with `parent=<name>`.
 - `label-drawn` the drawing's line reads `<name>@n · <Title> · parent <name>@k`.
 - `label-unknown-parent` a `parent=` naming no version is taken out and the graph stored as new.
-- `label-unknown-status` the person is told: `parent=<x> names no version in the conversation; stored as a new graph, <v>`.
+- `label-unknown-said` the graph's line tells the person: `parent=<x> names no version in the conversation; stored as a new graph, <v>`.
 - `label-mid-turn-queued` a revision the person sends while the model answers is numbered as it is sent, and stored as a queued prompt.
 - `label-mid-turn-unique` that revision and the reply the turn ends with do not take the same label.
 - `label-mid-turn-reach` once the turn is over, `/graph <label>` opens that revision.
@@ -48,10 +48,10 @@ model in the way, so these checks fail only for ligament's reasons.
   `$V ask 'Revise the newest version of that graph: add node audit[audit] with build --> audit. Reply with only the fence, opening line ```mermaid parent=verify-one, keep the title. Use no tools.' model`,
   then ``$V expect-label '^assistant: ```mermaid version=verify-one@4 parent=verify-one@3$'``
   and `$V expect-screen 'verify-one@4 · Verify one · parent verify-one@3'`.
-- **Unknown parent (`label-unknown-parent`, `label-unknown-status`).**
+- **Unknown parent (`label-unknown-parent`, `label-unknown-said`).**
   `$V ask 'Reply with only one mermaid fence and no other text, opening line ```mermaid parent=nothing-here@4, frontmatter title: Orphan, body flowchart LR, a --> b. Use no tools.' unknown`,
   then ``$V expect-label '^assistant: ```mermaid version=orphan@1$'`` and
-  `$V expect-status 'parent=nothing-here@4 names no version'`.
+  `$V expect-screen 'orphan@1 · Orphan · parent=nothing-here@4 names no version'`.
 - **Mid-turn (`label-mid-turn-queued`, `label-mid-turn-unique`).** Start a
   turn that runs a 20-second `sleep` and ends with a fence
   `parent=verify-one`: `$V type '…'`, `$V key enter`, then `$V expect-busy`
@@ -76,9 +76,8 @@ model in the way, so these checks fail only for ligament's reasons.
   message cannot show whether haiku left `parent=` out or the mod dropped it.
   `label-by-name` and `label-exact` take the model out of it: if they pass and
   this fails, look at the model's reply first.
-- `label-unknown-status` failed on 2026-11-02: the stored graph is right, but
-  by the end of the turn the status line shows the drawing's
-  `drew … · orphan@1` instead. A product gap, not a broken check.
+- The freeze's report about a reply is drawn with it: a dropped `parent=` at
+  the end of that graph's line, which is what `label-unknown-said` reads.
 - A prompt sent mid-turn is not a user message: Claude Code delivers it into
   the running turn and stores it as a `queued_command` attachment. `labels`
   reads those as `queued:`; a check of `user:` lines never sees them.

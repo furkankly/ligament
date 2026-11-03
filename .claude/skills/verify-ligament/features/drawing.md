@@ -1,14 +1,15 @@
 # Drawing in the transcript
 
 A `mermaid` fence in a message is drawn in place as a graph, under a line
-naming its version and title, and the status line says what was drawn and how
-big. A fence that cannot be drawn whole says so instead of failing silently.
+naming its version and title. What was drawn and how big goes to the debug
+log, never the status line. A fence that cannot be drawn whole says so on a
+line under the message instead of failing silently.
 
 ## Sub-features
 
 - `draw-fence` draws a titled flowchart, with `<name>@1 · <Title>` above it.
 - `draw-stored` the stored reply's fence reads `version=<name>@1`.
-- `draw-status` reports `drew <w>x<h> as cells in <n> cols · <name>@1`.
+- `draw-status-quiet` an ordinary drawing leaves the status line alone; its size goes to the debug log.
 - `draw-left-out` leaves out a line the reader cannot read and names it beside the drawing, `left out: …`.
 - `draw-skill-fires` the model draws, unasked, when an answer turns on several related things.
 
@@ -26,12 +27,12 @@ Preconditions:
 
 - A fresh run from `$V launch` (haiku), except `draw-skill-fires`.
 
-- **Draw a titled graph (`draw-fence`, `draw-stored`, `draw-status`).**
+- **Draw a titled graph (`draw-fence`, `draw-stored`, `draw-status-quiet`).**
   `$V ask "$FIRST" draw`, with `FIRST` the dictated prompt in
   `scripts/journeys/lib.sh`. Then
   `$V expect-screen 'verify-one@1 · Verify one'`,
   ``$V expect-label '^assistant: ```mermaid version=verify-one@1$'`` and
-  `$V expect-status 'drew [0-9]+x[0-9]+ as cells in 120 cols · verify-one@1'`.
+  `$V expect-screen --absent 'graph: drew'`.
 - **A line left out (`draw-left-out`).**
   `$V ask 'Reply with only one mermaid fence and no other text. Frontmatter title: Left out. Body: flowchart LR, then a[alpha] --> b[beta] on one line, then a --o c on its own line. Use no tools.' left-out`,
   then `$V expect-screen 'left out: '`.

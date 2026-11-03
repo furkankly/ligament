@@ -31,15 +31,11 @@ done
 everyNewestDrawn() {
   for g in a b c; do "$V" expect-carry --last "^\`\`\`mermaid version=big-$g@2 parent=big-$g@1" || return 1; done
 }
-# The status line names what the carry drew, cut short past its width: at
-# least one drawing for each of the four graphs.
-everyGraphReported() { "$V" expect-status 'drew ([0-9]+x[0-9]+ ){4,}as cells'; }
 
 "$V" ask '/compact' compact >/dev/null
 check carry-large-drawn everyNewestDrawn
 "$V" ask '/compact' compact-again >/dev/null
 check carry-large-second-drawn everyNewestDrawn
-check carry-large-second-status everyGraphReported
 
 # A version in the newest carry's history that it draws nowhere, rebuilt
 # with parent= that version.

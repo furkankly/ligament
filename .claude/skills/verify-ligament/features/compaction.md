@@ -13,7 +13,6 @@ was.
 - `carry-numbering` a revision after the compaction takes the next number after every version before it.
 - `carry-second-message`, `carry-second-on-screen` the same after a second compaction, which `docs/TODO.md` reported missing from the screen.
 - `carry-large-drawn`, `carry-large-second-drawn` with three graphs of 120 steps each, every graph's newest version is drawn in the carry after the first compaction and after the second.
-- `carry-large-second-status` the status line reports the carry's drawings after the second.
 - `carry-rebuild-stored`, `carry-rebuild-row` a version the carry left out for room, rebuilt with `parent=` that version, is stored so, and the next carry's row names it as the parent.
 - `carry-resume` after leaving and resuming the session, every version still resolves.
 
@@ -54,8 +53,7 @@ Preconditions:
   `big "parent=big-a" "Big A" a 120` from `lib.sh`. `$V ask '/compact' compact`,
   then for each graph
   ``$V expect-carry --last '^```mermaid version=big-a@2 parent=big-a@1'``;
-  again after a second `/compact`, with
-  `$V expect-status 'drew ([0-9]+x[0-9]+ ){6}as cells'`.
+  again after a second `/compact`.
 - **A rebuild (`carry-rebuild-*`).** The newest carry's first line names what
   it left out for room. Ask the model to rebuild the first of them with
   `parent=` that version, then
@@ -66,8 +64,6 @@ Preconditions:
 
 ## Gotchas
 
-- The status line is cut short past its width: with six versions it ends
-  `big-a@2 …`, so count its drawings rather than look for each label.
 
 - The screen right after `Compacted` shows no carry: it is scrolled out of
   view, not missing. Every on-screen check here pages up.
