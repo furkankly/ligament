@@ -8,9 +8,10 @@ ROOT=$(cd "$(dirname "$0")/../../../.." && pwd)
 EVIDENCE="$ROOT/target/verify"
 RUN="${VERIFY_RUN:-$EVIDENCE/latest}"
 # A busy session shows one of these; an idle one shows none. The spinner line
-# is a verb, an ellipsis and a running time (`✽ Prestidigitating… (5s`); an
-# idle one reads `✻ Cogitated for 2s · done`.
-BUSY='… \([0-9]+[ms]|ctrl\+b to run in background|esc to interrupt|Compacting|Running SessionStart|running SessionStart'
+# is a glyph and a verb ending in an ellipsis, its running time added once it
+# has one (`· Ebbing…`, `✽ Prestidigitating… (5s`); an idle one reads
+# `✻ Cogitated for 2s · done`.
+BUSY='^[^ ]+ [A-Z][a-z]+…|… \([0-9]+[ms]|ctrl\+b to run in background|esc to interrupt|Compacting|Running SessionStart|running SessionStart'
 
 die() { echo "verify: $*" >&2; exit 1; }
 nap() { perl -e "select(undef,undef,undef,$1)"; }

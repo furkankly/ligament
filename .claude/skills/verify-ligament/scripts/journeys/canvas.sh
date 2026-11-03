@@ -51,8 +51,11 @@ check canvas-send-rename "$V" expect-label '^user: graph verify-one@2 — .*rena
 check canvas-send-mark "$V" expect-label '^user: graph verify-one@2 — .*marked `parse` done'
 check canvas-send-delete "$V" expect-label '^user: graph verify-one@2 — .*removed `build`'
 
+# The model may answer the send by drawing a version of its own, which is then
+# the newest: the check is for whichever is, as the stored labels say.
+newest=$("$V" labels | grep -oE 'version=verify-one@[0-9]+' | sed 's/.*@//' | sort -n | tail -1)
 "$V" ask '/graph verify-one' reopen >/dev/null
-check canvas-open-newest "$V" expect-pane 'verify-one@2 · Verify one · parent verify-one@1'
+check canvas-open-newest "$V" expect-pane "verify-one@$newest · Verify one"
 clickOn parse
 "$V" type q
 check canvas-close "$V" expect-no-pane
