@@ -10,8 +10,10 @@ RUN="${VERIFY_RUN:-$EVIDENCE/latest}"
 # A busy session shows one of these; an idle one shows none. The spinner line
 # is a glyph and a verb ending in an ellipsis, its running time added once it
 # has one (`· Ebbing…`, `✽ Prestidigitating… (5s`); an idle one reads
-# `✻ Cogitated for 2s · done`.
-BUSY='^[^ ]+ [A-Z][a-z]+…|… \([0-9]+[ms]|ctrl\+b to run in background|esc to interrupt|Compacting|Running SessionStart|running SessionStart'
+# `✻ Cogitated for 2s · done`. While a prompt waits behind a reply being
+# written, the queued prompt and `ctrl+enter to send now` take the spinner's
+# place.
+BUSY='^[^ ]+ [A-Z][a-z]+…|… \([0-9]+[ms]|ctrl\+b to run in background|esc to interrupt|ctrl\+enter to send now|Compacting|Running SessionStart|running SessionStart'
 
 die() { echo "verify: $*" >&2; exit 1; }
 nap() { perl -e "select(undef,undef,undef,$1)"; }

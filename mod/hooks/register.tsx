@@ -1250,16 +1250,21 @@ const GRAPH_LINE = /^ {0,3}(?:`{3,}|~{3,})(?:graph|mermaid)\b/m
  */
 const NAMES_A_PARENT = /^ {0,3}(?:`{3,}|~{3,})(?:graph|mermaid)\b[^\n]*\sparent=/m
 
+/** The canvas's line once `mend` has numbered it: `graph login-flow@4 — …`. */
+const SENT_LINE = /^graph [^ ]+@[0-9]+ — /
+
 /**
  * A prompt with each graph that names a parent here numbered by the engine,
  * and the canvas's own line above it, while untouched, given the number too.
  * Nothing else changes. Anything that goes wrong sends the prompt as typed.
+ * A line given without its graph was numbered once already, and its words
+ * still say whether the graph was edited by hand, so only its number moves.
  */
 async function mend(
   $: EngineInterface,
   text: string,
   history: Said[],
-  filled?: { line: string; graph: string },
+  filled?: { line: string; graph?: string },
 ): Promise<string> {
   const { exitCode, stdout } = await $.process.run([binary, 'lineage', '--mend'], {
     stdin: JSON.stringify({ text, filled: filled?.line, canvas: filled?.graph, history }),
@@ -1493,6 +1498,32 @@ export const register: Register = (on, options) => {
     return next(text === e.text ? e : { ...e, text })
   })
     // Whatever went wrong, the prompt is sent as typed.
+    .catch(($, e, next) => next(e))
+
+  // A prompt sent while the model only writes waits for the turn and joins
+  // the conversation after the reply ahead of it, which may have taken the
+  // number it was given at Enter. So it is numbered again as it joins: the
+  // same number when nothing came between, the next one free when something
+  // did, and the canvas's line, as `prompt.submit` left it, moves with it.
+  on('session.append', { door: 'prompt' }, async ($, e, next) => {
+    if (e.agentId !== undefined) return next(e)
+    const named = (block: { type: string; text?: unknown }) =>
+      block.type === 'text' && typeof block.text === 'string' && NAMES_A_PARENT.test(block.text)
+    if (!e.message.content.some(named)) return next(e)
+    const history = await conversationTexts($)
+    const content = []
+    for (const block of e.message.content) {
+      if (!named(block)) {
+        content.push(block)
+        continue
+      }
+      const text = String(block.text)
+      const line = text.split('\n').find(said => SENT_LINE.test(said))
+      content.push({ ...block, text: await mend($, text, history, line ? { line } : undefined) })
+    }
+    return next({ ...e, message: { ...e.message, content } })
+  })
+    // Whatever went wrong, the prompt is stored as `prompt.submit` left it.
     .catch(($, e, next) => next(e))
 
   // A compaction replaces the conversation, and with it every graph, which

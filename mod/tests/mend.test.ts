@@ -1,4 +1,4 @@
-import { expect, test, type TestBody } from 'claude-code/testing'
+import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 type On = Parameters<TestBody>[1]
 
@@ -63,4 +63,57 @@ test('a prompt graph naming no parent is sent untouched, with no engine call', a
 
   expect(asked).toEqual([])
   expect(sent).toEqual([plain])
+})
+
+/** The person's prompt joining the conversation, as the session raises it. */
+function joins(text: string) {
+  return {
+    message: { type: 'user' as const, role: 'user' as const, content: [{ type: 'text' as const, text }] },
+    door: 'prompt' as const,
+    origin: { kind: 'composer' as const },
+    uuid: 'p1',
+  }
+}
+
+test('a prompt numbered at Enter is numbered again as it joins, after the reply it waited behind', async ($, on) => {
+  // Sent while a reply was being written, the prompt was numbered `flow@2`;
+  // the reply, stored first, took `flow@2` too.
+  const reply = `\`\`\`graph version=flow@2 parent=flow@1\n${BODY}  b --> c\n\`\`\``
+  on('session.messages', () => ({ value: [{ role: 'assistant', content: [{ type: 'text', text: reply }] }] }))
+  const asked: { text: string; filled?: string; history: { text: string }[] }[] = []
+  on('process.run', (_, e) => {
+    const input = JSON.parse(String(e.init?.stdin)) as (typeof asked)[number]
+    asked.push(input)
+    return {
+      value: {
+        exitCode: 0,
+        stdout: JSON.stringify(input.text.replaceAll('flow@2', 'flow@3')),
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
+  const session = mock.session(on)
+  const sent = FILLED.replace('graph flow', 'graph flow@2').replace('parent=flow@1', 'version=flow@2 parent=flow@1')
+
+  await $.session.append(joins(sent))
+
+  expect(asked.map(a => a.history.map(h => h.text))).toEqual([[reply]])
+  expect(asked[0]?.filled, 'the canvas line was not renumbered with its graph').toBe(sent.split('\n')[0])
+  const stored = session.appended().at(-1)?.message.content[0]
+  expect(stored && 'text' in stored ? stored.text : undefined).toBe(sent.replaceAll('flow@2', 'flow@3'))
+})
+
+test('a prompt graph naming no parent joins untouched, with no engine call', async ($, on) => {
+  const asked: string[] = []
+  mends(on, asked)
+  const session = mock.session(on)
+  const plain = `look at this\n\n\`\`\`mermaid\n${BODY}\`\`\``
+
+  await $.session.append(joins(plain))
+
+  expect(asked).toEqual([])
+  const stored = session.appended().at(-1)?.message.content[0]
+  expect(stored && 'text' in stored ? stored.text : undefined).toBe(plain)
 })

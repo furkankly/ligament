@@ -40,14 +40,41 @@ check label-mid-turn-unique "$V" expect-unique-labels
 queued=$("$V" labels | sed -n 's/^queued: ```mermaid version=\([^ ]*\).*/\1/p' | head -1)
 "$V" ask "/graph $queued" reach >/dev/null
 check label-mid-turn-reach "$V" expect-pane "$queued · Verify one"
-read -r row col < <("$V" find parse | head -1)
-"$V" click "$((col + 1))" "$row"
-"$V" type q
+# Keys reach the pane after a click on a node; one that missed leaves it open.
+# The pane may open scrolled, with the first node past its left edge.
+closePane() {
+  read -r row col < <("$V" find build | head -1)
+  "$V" click "$((col + 1))" "$row"
+  "$V" type q
+  "$V" expect-no-pane
+}
+closePane >/dev/null 2>&1 || need 'the pane is closed' closePane
 
 # A label typed into a fence that is stored as written. A stalled freeze stores
 # a reply so; a fence the person types with no parent= is stored so too, and
 # reaches the same drawing, which reads the fence's own version=.
 "$V" paste "$(typed 'version=verify-one@9' 'fail --> retry[retry]')" typed-label >/dev/null
 check label-typed-not-shown "$V" expect-screen --absent 'verify-one@9 · '
+
+# A revision sent while the model only writes. With no tool call to end, it
+# waits for the turn and goes out after it, so the reply ahead of it is stored
+# first, and the revision is numbered after that reply.
+"$V" type 'Use no tools. Write about 3000 words on the history of rivers in plain prose, in at least twelve sections. End with one mermaid fence. Its opening line is exactly three backticks then: mermaid parent=verify-one   Its body is the newest version of the graph, frontmatter title kept, with one line added: parse --> source[source]'
+"$V" key enter
+sleep 2
+need 'the model is still writing' "$V" expect-busy
+"$V" paste "$(typed 'parent=verify-one' 'fail --> notify[notify]')" mid-reply >/dev/null
+# The reply must be a new version, not a copy of one, or there is nothing for
+# the revision to collide with.
+replyBeforeSent() {
+  local reply
+  reply=$("$V" labels | grep -B1 -E '^user: ```mermaid .*parent=' | tail -2 | head -1 |
+    sed -n 's/^assistant: ```mermaid version=\(verify-one@[0-9]*\) parent=.*/\1/p')
+  [ -n "$reply" ] || { echo "the reply ahead of the revision stored no version of its own" >&2; return 1; }
+  [ "$("$V" labels | grep -E '^assistant: ' | grep -c "version=$reply ")" -eq 1 ] ||
+    { echo "the reply ahead of the revision is a copy of $reply" >&2; return 1; }
+}
+need 'the reply ahead of the revision is a new version' replyBeforeSent
+check label-mid-reply-unique "$V" expect-unique-labels
 
 finish

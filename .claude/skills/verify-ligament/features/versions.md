@@ -18,6 +18,7 @@ name or by exact version, and a parent that names nothing is dropped.
 - `label-mid-turn-unique` that revision and the reply the turn ends with do not take the same label.
 - `label-mid-turn-reach` once the turn is over, `/graph <label>` opens that revision.
 - `label-typed-not-shown` a fence stored with a `version=` the engine does not believe is not drawn under that label.
+- `label-mid-reply-unique` a revision sent while the model only writes, which goes out after the turn, does not take the label of the reply it waited behind.
 
 Checked by `scripts/journeys/versions.sh`.
 
@@ -66,8 +67,26 @@ model in the way, so these checks fail only for ligament's reasons.
   then `$V expect-screen --absent 'verify-one@9 · '`. A fence the person types
   with no `parent=` is stored as written, as a reply is after a stalled
   freeze, and reaches the same drawing; a stall cannot be made on purpose.
+- **Mid-reply (`label-mid-reply-unique`).** Start a turn that uses no tools,
+  writes about 3000 words and ends with a fence `parent=verify-one` adding a
+  node nothing has drawn yet: `$V type '…'`, `$V key enter`, then
+  `$V expect-busy` (a precondition). While it writes,
+  `$V paste "$(typed 'parent=verify-one' 'fail --> notify[notify]')" mid-reply`,
+  which waits for both turns. A precondition: the row before the revision is
+  the reply, with a label no earlier assistant row holds, or there is nothing
+  to collide with. Then `$V expect-unique-labels`. The queue's record of the
+  revision keeps the number it was given at Enter; the stored row has the one
+  it took as it joined.
 
 ## Gotchas
+
+- While a prompt waits behind a reply being written, the screen shows the
+  queued prompt and `ctrl+enter to send now` in place of the spinner; the
+  busy check reads that line too (2.1.317).
+- A copy of a version keeps its label, so two rows with one label are fine
+  when their graphs are the same: `expect-unique-labels` compares hashes.
+- `/graph` may open the pane scrolled, the first node past its left edge;
+  click a middle node such as `build` to give it the keys.
 
 - `$V labels` reads only user and assistant messages. A plain `grep` of the
   `.jsonl` also matches the prompts that dictated the fences.

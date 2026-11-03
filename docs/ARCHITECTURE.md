@@ -401,6 +401,7 @@ Fourteen hooks in `mod/hooks/register.tsx`, by job:
 | `prompt.attachment{plan_mode}` | tell plan mode a plan's diagram goes in a fence |
 | `session.append{response}` | write each version's label and exact parent into a reply before it is stored |
 | `prompt.submit` | number a canvas send, and its line, as the prompt is sent |
+| `session.append{prompt}` | number it again as it joins, after a reply it waited behind |
 | `session.compact` | carry each graph and its history into what the conversation becomes |
 | `ui.render{Pane, requestId=ligament}` | the canvas pane, and the only place a real pane size exists |
 | `ui.message`, `ui.scroll` | pointer and key events from the pane into control lines |
@@ -713,7 +714,8 @@ in the fence's info string, outside the body:
 From then on the transcript holds every label and parent, and nothing is
 worked out again. A canvas send carries `parent=` the version opened and is
 numbered as it is sent, by `lineage --mend`, so the person's edit is a version
-like any other.
+like any other, and again as it joins the conversation, since a prompt sent
+while the model writes joins after the reply that was being written.
 
 **Which graphs count as versions.** What the model wrote, a plan, and a carried
 version, at the label they hold or, with none, the label they would be given.

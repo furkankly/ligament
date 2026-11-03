@@ -1183,7 +1183,7 @@ sends `quit`; the child exits, and the loop in `start` removes the directory.
 
 ## 9. The mod's hooks
 
-`mod/hooks/register.tsx` registers fourteen hooks. The ones that touch history,
+`mod/hooks/register.tsx` registers sixteen hooks. The ones that touch history,
 reach and plans:
 
 ```mermaid
@@ -1191,7 +1191,8 @@ flowchart TB
   reply[a reply] --> append[session.append response]
   append -->|lineage --freeze| stored[(transcript)]
   prompt[a prompt] --> submit[prompt.submit]
-  submit -->|lineage --mend| stored
+  submit -->|lineage --mend| joins[session.append prompt]
+  joins -->|lineage --mend again| stored
   canvas[canvas send] -->|fills| prompt
   compact[a compaction] --> hook[session.compact]
   hook -->|lineage --carry| stored
@@ -1220,6 +1221,18 @@ message. Any failure stores the reply as the model wrote it.
 (`NAMES_A_PARENT`), passing the conversation, and the canvas's line and graph
 as `filled` and `canvas`. A command or a
 hidden prompt is not touched. Any failure sends the prompt as typed.
+
+**`session.append` on `prompt`** mends the prompt again as it joins the
+conversation. Sent while the model only writes, with no tool call to end, a
+prompt waits for the turn and joins after the reply ahead of it, which is
+frozen without it and may take the number it was given at Enter. Mended
+against the conversation it joins, it keeps that number when nothing came
+between and takes the next one free when something did; its parent stays the
+version it was revised from. The canvas's line, as `prompt.submit` numbered
+it (`SENT_LINE`), is passed as `filled` with no graph, so only its number
+moves. The queue's own record of the prompt, which the model never reads,
+keeps the number given at Enter. Any failure stores the prompt as
+`prompt.submit` left it.
 
 **`session.compact`** carries. With the `carry` option off, or for a
 subagent's compaction, it does nothing. Otherwise:
