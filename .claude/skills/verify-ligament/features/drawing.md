@@ -53,6 +53,12 @@ Preconditions:
   21 wide; a twelve-node chain at 120 comes out 19 wide and 69 tall,
   measured 2026-11-02). `not drawn — <size> in <n> cols` is reachable only
   through a terminal narrower than that.
-- `draw-skill-fires` has not been driven yet.
+- `draw-skill-fires`, 2026-11-03, Opus 5.5 with high effort, a fresh session
+  per prompt: three graph-shaped prompts that never said "diagram" (a
+  request path, a service split with dependencies, TCP's states) each loaded
+  `ligament:draw` and drew a graph; two that were not (mutex against
+  semaphore in two sentences, making tea) loaded nothing and drew nothing, the
+  tea as a numbered list. Evidence of a judgement on five prompts, not a
+  guarantee; the runs are in `target/verify/skill-fires.tsv`.
 - Haiku may add a sentence despite "no other text"; that does not change what
   is drawn.
