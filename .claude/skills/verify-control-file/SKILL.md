@@ -6,10 +6,12 @@ description: Model-check the canvas control file, the numbered lines the mod wri
 # Verify the canvas control file
 
 The canvas's input goes host to child through one file. The host
-(`mod/hooks/register.tsx`, `send`) numbers each line, keeps the newest 64, and
-rewrites the file whole. The child (`src/canvas.rs`, `run`) polls it and applies
-each line whose number is above the highest it has applied. A lost line is a
-lost gesture: a drag that never ends, a mark or a send that never happens.
+(`mod/hooks/register.tsx`, `send`) numbers each line, keeps every line the
+child has not reported applied, and rewrites the file whole, one write at a
+time. The child (`src/canvas.rs`, `run`) polls it, applies each line whose
+number is above the highest it has applied, and reports that number on
+stdout. A lost line is a lost gesture: a drag that never ends, a mark or a
+send that never happens.
 
 ## What is checked
 
@@ -41,56 +43,60 @@ About three seconds.
 
 | Config | Models | Expected |
 |---|---|---|
-| `ControlFile.cfg` | the code as it is | `NoLineSkipped` and `EverySentLineApplied` break |
-| `Overflow.cfg` | writes land in order; more lines between two reads than the file keeps | `NoLineSkipped` breaks |
-| `Reorder.cfg` | room for every line; overlapping writes land in any order | `EverySentLineApplied` breaks; the invariants hold |
-| `Sound.cfg` | in order, with room: what the protocol needs | everything holds |
+| `ControlFile.cfg` | the code as it is: writes queued, every unreported line kept | everything holds |
+| `Overflow.cfg` | the old window of the newest W lines, writes in order | `NoLineSkipped` breaks |
+| `Reorder.cfg` | room for every line, overlapping writes landing in any order | `EverySentLineApplied` breaks; the invariants hold |
+| `AckedOnly.cfg` | every unreported line kept, writes not queued | `EverySentLineApplied` breaks: the queue is needed too |
+| `Sound.cfg` | in order, with room for every line | everything holds |
 | `NoFilter.cfg` | broken on purpose: the child skips its seq check | `NoLineTwice` breaks, so that rule can fail |
 
 To check the real child against a counterexample:
 
 ```sh
-.claude/skills/verify-control-file/model/replay.sh overflow   # line 2 never applied
-.claude/skills/verify-control-file/model/replay.sh reorder    # the final emit stranded
+.claude/skills/verify-control-file/model/replay.sh acks       # the child reports applied 2
 .claude/skills/verify-control-file/model/replay.sh once       # a re-read line applied once
+.claude/skills/verify-control-file/model/replay.sh overflow   # what the child does with a file missing line 2
+.claude/skills/verify-control-file/model/replay.sh reorder    # what the child does when the last file is older
 ```
 
 Each runs `ligament canvas` (or `$LIGAMENT`) and writes the control file in
 the order the trace has the writes land, then reads the child's stdout: a
-`resize` draws a frame of that size, an `emit` prints `emitted`. Exit status 0
-means the child did what the trace says.
+`resize` draws a frame of that size, an `emit` prints `emitted`, and a read
+that applied something prints `applied <seq>`. Exit status 0 means the child
+did what the trace says. `overflow` and `reorder` write files the old host
+could write and the current one cannot: they show the child has no defence of
+its own, which is why the host's half matters.
 
-## What the current code does
+The host's half is checked by `mod/tests/control.test.ts`, under `claude
+plugin test mod`: a write waits for the one before it, no line leaves the file
+before the child reports it, and a reported line is left out of the next write.
 
-Both findings are about the code at the sync commit below, replayed against
-the real child on 2026-11-02.
+## What the code did, and what fixed it
 
-1. **A line is skipped when more lines arrive between two reads than the
-   file keeps.** Lines 1–4 are sent with room for two: the child reads line 1,
-   the next file it reads starts at 3, and it applies 3 and 4. Line 2 was never
-   in a file it read. At LOG_KEPT = 64 this takes more than 64 lines between two
-   polls, which a child stalled on a slow paint during a drag or wheel can
-   meet: it polls every 16 ms only while it is not painting. `replay.sh
-   overflow` draws 30x8, then 50x12, never 40x10, and the child reports
-   nothing.
-2. **The last lines are stranded when overlapping writes land out of order.**
-   Three sends are in flight; the newest write lands first and the oldest
-   last, so the file ends holding only line 1. The host sends nothing more,
-   and lines 2–4 stay unapplied until it does. `replay.sh reorder` strands the
-   emit in each of three runs. Seven call sites of `send` run in separate async
-   contexts (register.tsx 528, 672, 1525, 1635–1637 with `void`, 1695, 1699,
-   1727, 1765), so two writes can be in flight together, and `$.fs.write`'s
-   contract says nothing about the order they land in.
+The model found two ways the canvas lost input, both replayed on the real
+child on 2026-11-02 and fixed on 2026-11-03:
 
-Neither is fixed here. Product code is not this skill's to change.
+1. **A line skipped.** The host kept the newest 64 lines (`LOG_KEPT`); more
+   than that between two of the child's reads pushed the oldest out unread,
+   and the child applied the rest without noticing. Fixed by acknowledgement:
+   the child prints `applied <seq>`, and the host drops only lines at or below
+   it.
+2. **The last lines stranded.** `send` had callers in separate async contexts,
+   three not waiting (`void`), and `$.fs.write` promises no order; an older
+   write landing last left the newest lines, often a send or a release,
+   unapplied until the next input. Fixed by queueing: each write waits for the
+   one before and writes the log as it stands when its turn comes.
+
+`AckedOnly.cfg` shows the first fix alone does not cover the second.
 
 ## Scope: what a pass would and would not cover
 
-- **Bounds.** N = 4 lines, W = 2 standing for LOG_KEPT, Burst = 2 lines a
-  send. The overflow needs only that a burst between two reads exceeds W, so
-  it holds at 64 as at 2; the reorder needs three writes in flight.
+- **Bounds.** N = 4 lines, W = 2, Burst = 2 lines a send in every config;
+  `ControlFile.cfg` was also checked at N = 7, Burst = 3 (7,532 states, no
+  rule broken). W is the old window, which the current host no longer has.
 - **Assumed.** Overlapping `$.fs.write` calls may land in any order, since the
-  API promises none. A write is non-atomic: a read during one sees its first
+  API promises none; the queue makes them land one at a time, in order. The
+  child's `applied` report reaches the host at any later time. A write is non-atomic: a read during one sees its first
   lines, and a cut line has no newline and is dropped (`commands`).
 - **Left out.** Two non-atomic writes interleaving can leave the tail of one
   after the other. That tail's first line is a fragment; it is assumed never
@@ -106,26 +112,27 @@ Neither is fixed here. Product code is not this skill's to change.
 
 | Model part | Code |
 |---|---|
-| `HostSends`, W, Burst | `mod/hooks/register.tsx`: `send` (650), `LOG_KEPT` (478), its callers listed above |
-| `WriteLands`, `WriteDone`, InOrder | `$.fs.write` in `send` (657) |
-| `Init` | `start` (760): `controlSeq = 0`, `controlLog = []`, the empty file |
-| `Reads`, `ChildPolls`, Filter | `src/canvas.rs`: `run` (168), the read (193), the seq check (196), `commands` (678) |
+| `HostSends`, Burst, Acked | `mod/hooks/register.tsx`: `send` (716), `controlLog` (528), its callers (587, 743, 1651, 1761–1763, 1821, 1825, 1853, 1891) |
+| `WriteLands`, `WriteDone`, InOrder | the queued `$.fs.write` in `send` (`writing`, 537) |
+| `ChildReports`, `acked` | `applied <seq>` read at 900, `heard` (709), `acked` (531) |
+| `Init` | `start` (839): `controlSeq`, `controlLog`, `acked` and `writing` reset, the empty file |
+| `Reads`, `ChildPolls`, Filter | `src/canvas.rs`: `run` (175), the read (200), the seq check (203), the report (280), `commands` (688) |
 
-**Sync commit: `ec0e19e`.** The model was confirmed to describe the code above
+**Sync commit: `849272a`.** The model was confirmed to describe the code above
 at this commit. Move it forward only after confirming the model still
 describes the code at the new commit.
 
 ## When the code changes
 
-1. `git diff ec0e19e -- mod/hooks/register.tsx src/canvas.rs`, which includes
+1. `git diff 849272a -- mod/hooks/register.tsx src/canvas.rs`, which includes
    uncommitted work, plus any file `send`'s callers moved to. A change touches the model if it
    changes how lines are numbered or windowed, how or when the file is
    written, who calls `send`, or how the child reads, filters or applies.
 2. Change the model from the code, before rerunning: an action stays one step
-   only if it is one step in the code. Examples: the host serialising its
-   writes makes `InOrder = TRUE` in `ControlFile.cfg`; the child noticing a
-   gap is a new action and a new rule; a different window is W's meaning, not
-   its bound.
+   only if it is one step in the code. Examples: a send that stops waiting
+   for the write before makes `InOrder = FALSE` in `ControlFile.cfg`; the host
+   trimming before the child reports makes `Acked = FALSE`; the child noticing
+   a gap is a new action and a new rule.
 3. Run `model/run.sh`. A `CHANGED` line is a question: replay the new
    counterexample against the real code with a `replay.sh` scenario, step for
    step. If a step cannot happen in the code, the model is wrong: fix it. If

@@ -7,6 +7,7 @@
 #   replay.sh overflow   NoLineSkipped, from Overflow.cfg
 #   replay.sh reorder    EverySentLineApplied, from Reorder.cfg
 #   replay.sh once       NoLineTwice, which holds: a re-read line is not applied again
+#   replay.sh acks       the child reports the highest line it applied, `applied <seq>`
 #
 # Exit status 0 means the real child did what the trace says. LIGAMENT names
 # the binary to replay against; `ligament` on PATH by default.
@@ -61,8 +62,16 @@ once)
   case " $(frames)" in *" 30x8 "*) ;; *) echo "line 2 was not applied"; exit 1 ;; esac
   echo "holds: line 1 applied once, line 2 applied"
   ;;
+acks)
+  # The host drops a line only once the child says it applied it.
+  lands '1 resize 30 8\n2 resize 40 10\n'
+  reported=$(grep -E '^applied [0-9]+$' "$dir/out" | tail -1 || true)
+  echo "frames drawn: $(frames)· last report: ${reported:-none}"
+  [ "$reported" = "applied 2" ] || { echo "the child did not report applying line 2"; exit 1; }
+  echo "holds: the child reported applied 2"
+  ;;
 *)
-  echo "usage: replay.sh overflow|reorder|once" >&2
+  echo "usage: replay.sh overflow|reorder|once|acks" >&2
   exit 2
   ;;
 esac

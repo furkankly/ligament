@@ -22,11 +22,12 @@ echo "$sum  $jar" | shasum -a 256 -c - >/dev/null || { echo "run.sh: $jar is not
 # the skill.
 expected() {
   case "$1" in
-    ControlFile) echo "EverySentLineApplied NoLineSkipped" ;;
+    ControlFile) echo "none" ;;
     Overflow) echo "NoLineSkipped" ;;
     Reorder) echo "EverySentLineApplied" ;;
     Sound) echo "none" ;;
     NoFilter) echo "NoLineTwice" ;;
+    AckedOnly) echo "EverySentLineApplied" ;;
   esac
 }
 
@@ -50,7 +51,7 @@ verdict() { # config, rule
 }
 
 status=0
-for config in ControlFile Overflow Reorder Sound NoFilter; do
+for config in ControlFile Overflow Reorder Sound NoFilter AckedOnly; do
   broken=()
   for rule in EverySentLineApplied NoLineSkipped NoLineTwice; do
     case "$(verdict "$config" "$rule")" in

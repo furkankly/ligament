@@ -21,7 +21,9 @@ CONSTANTS
     W,        \* lines the file keeps: LOG_KEPT
     Burst,    \* most lines one send appends
     InOrder,  \* writes land in the order they were issued
-    Filter    \* the child skips a line whose seq is not above `applied`
+    Filter,   \* the child skips a line whose seq is not above `applied`
+    Acked     \* the host keeps every line above the last `applied` the child
+              \* reported, instead of the newest W
 
 VARIABLES
     sent,     \* host: the newest seq issued, `controlSeq`
@@ -30,9 +32,10 @@ VARIABLES
     partial,  \* that write is still landing: a read sees only its first lines
     applied,  \* child: `applied`
     skipped,  \* child: it applied a line with a lower one never applied
-    twice     \* child: it applied a line a second time
+    twice,    \* child: it applied a line a second time
+    acked     \* host: the highest seq the child has reported applied
 
-vars == <<sent, pending, file, partial, applied, skipped, twice>>
+vars == <<sent, pending, file, partial, applied, skipped, twice, acked>>
 
 Window(lo, hi) == [lo |-> lo, hi |-> hi]
 Max(a, b) == IF a > b THEN a ELSE b
@@ -46,14 +49,23 @@ Init ==
     /\ applied = 0
     /\ skipped = FALSE
     /\ twice = FALSE
+    /\ acked = 0
 
 (* `send`: append k numbered lines, keep the newest W, issue one write of  *)
 (* them. Nothing waits for an earlier write.                                *)
 HostSends(k) ==
     /\ sent + k <= N
     /\ sent' = sent + k
-    /\ pending' = Append(pending, Window(Max(1, sent + k - W + 1), sent + k))
-    /\ UNCHANGED <<file, partial, applied, skipped, twice>>
+    /\ pending' = Append(pending, Window(IF Acked THEN acked + 1 ELSE Max(1, sent + k - W + 1), sent + k))
+    /\ UNCHANGED <<file, partial, applied, skipped, twice, acked>>
+
+(* The child's `applied <seq>` on stdout reaches the host, some time after it  *)
+(* applied that line.                                                        *)
+ChildReports ==
+    /\ Acked
+    /\ acked < applied
+    /\ acked' = applied
+    /\ UNCHANGED <<sent, pending, file, partial, applied, skipped, twice>>
 
 (* A write lands: the file is truncated and refilled with its window. With *)
 (* InOrder FALSE any issued write may be the next to land.                  *)
@@ -62,12 +74,12 @@ WriteLands(i) ==
     /\ file' = pending[i]
     /\ partial' = TRUE
     /\ pending' = Without(pending, i)
-    /\ UNCHANGED <<sent, applied, skipped, twice>>
+    /\ UNCHANGED <<sent, applied, skipped, twice, acked>>
 
 WriteDone ==
     /\ partial
     /\ partial' = FALSE
-    /\ UNCHANGED <<sent, pending, file, applied, skipped, twice>>
+    /\ UNCHANGED <<sent, pending, file, applied, skipped, twice, acked>>
 
 (* What one `read_to_string` can return: the file, or while a write is     *)
 (* landing, its first lines; a cut line has no newline and is dropped.      *)
@@ -84,7 +96,7 @@ ChildPolls ==
             /\ applied' = Max(applied, r.hi)
             /\ skipped' = (skipped \/ first > applied + 1)
             /\ twice' = (twice \/ first <= applied)
-            /\ UNCHANGED <<sent, pending, file, partial>>
+            /\ UNCHANGED <<sent, pending, file, partial, acked>>
 
 (* Nothing left to do: every line issued, every write landed.               *)
 Done ==
@@ -100,6 +112,7 @@ Next ==
     \/ SomeWriteLands
     \/ WriteDone
     \/ ChildPolls
+    \/ ChildReports
     \/ Done
 
 (* The host may stop sending at any point; writes land and the child polls *)
