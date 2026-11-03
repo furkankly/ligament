@@ -1245,9 +1245,18 @@ it into a fence would put ahead of the title's frontmatter.
 
 **The line over a drawing** (`versionLine`) is `login-flow@4 · Login flow ·
 parent login-flow@2`, and `· left out: …` when the reader skipped something.
-The label comes from the fence's `version=`, which `ligament fences` hands back
-with each graph piece; a plan's graph, never frozen, takes its label from the
-listing.
+The label comes from the engine's listing of the conversation (`asNumbered`),
+the one `/graph` opens from: the version holding this graph's content, the
+fence's own when it is one, or none. So a label is always one `/graph` can
+open. A reply stored as written after a stall shows the number the engine
+gave it; a person's sketch shows no label; a drawing above a compaction's
+summary keeps its label when the carry drew that version and shows none when
+it kept only a row. A message whose fences say no version is not looked up, so
+a reply streaming in reads nothing, and an empty listing changes nothing. The
+listing is kept (`numbered`) until a row is appended, a session starts, or a
+compaction starts or ends: a compaction's messages arrive by the hook's
+answer, not as appended rows. A plan's graph, never frozen, takes its label
+from the listing too.
 
 **Plans.** `prompt.attachment` on `plan_mode` appends `PLAN_DIAGRAMS`, telling
 plan mode that a non-linear plan's steps go in a fence. `ui.render` on the

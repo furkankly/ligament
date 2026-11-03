@@ -49,6 +49,12 @@ keep a counter — `$.state` does not survive `/clear` or a resume and `$.store`
 is shared by every session on the machine — so the conversation is both the
 counter and the index. Nothing in this mod uses `$.state` or `$.store`.
 
+No second record of versions, then, but a memo of what the conversation says
+is fine: pieces, frames, descriptions, the listing drawings are labelled by.
+A memo can always be thrown away and read again, is cleared when the
+conversation changes if it depends on it, and is never what the freeze,
+`mend`, the `graph` tool or the carry read: those read the conversation fresh.
+
 The conversation is what the model reads, `$.session.messages({ as: 'api' })`,
 and the mod reads no other view: what a person can open, list, fetch or name
 is what the model can see. The rows keep a graph a `/compact` took until the

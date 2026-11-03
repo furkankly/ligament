@@ -318,6 +318,38 @@ async function graphsIn($: EngineInterface, mayAsk: boolean): Promise<Stored[]> 
 }
 
 /**
+ * The engine's listing of the conversation, held between changes to it: a
+ * memo of what the conversation says, never a second record of it. Every
+ * labelled message on screen is drawn again on a redraw, so the listing is
+ * kept until a row is appended, a compaction runs or a session starts, and
+ * an empty one, perhaps a failure, is not kept.
+ */
+let numbered: Stored[] | undefined
+
+/**
+ * Each graph of a message labelled as the engine lists the conversation: the
+ * version it can open with this graph's content, or none. A fence's own
+ * `version=` is only its word: a reply stored as written after a stalled
+ * freeze can hold a label the engine never gave it, a person's sketch one
+ * that names no version, and a drawing above a compaction's summary one the
+ * carry did not draw. A message whose fences say no version is not looked
+ * up, so a reply streaming in reads nothing; an empty listing changes nothing.
+ */
+async function asNumbered($: EngineInterface, parts: Piece[]): Promise<Piece[]> {
+  if (!parts.some(p => p.kind === 'graph' && p.version !== undefined)) return parts
+  const kept = numbered ?? (await graphsIn($, false))
+  if (kept.length === 0) return parts
+  numbered = kept
+  return parts.map(p => {
+    if (p.kind !== 'graph') return p
+    const same =
+      kept.find(g => g.version === p.version && g.source === p.body) ??
+      [...kept].reverse().find(g => g.source === p.body)
+    return { ...p, version: same?.version, parent: same?.parent }
+  })
+}
+
+/**
  * The version a word names: a label, or a graph's name alone for that graph's
  * newest version, as `parent=` reads it.
  */
@@ -938,6 +970,7 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
   }
   // A code block that is not a graph is the ordinary case, not worth a line.
   if (!parts.some(p => p.kind === 'graph')) return next(e)
+  parts = await asNumbered($, parts)
   if (parts.some(p => p.kind === 'prose' && p.text.length > TEXT_MAX)) {
     $.ui.status('graph: a prose run past what Markdown takes')
     return next(e)
@@ -1327,6 +1360,12 @@ export const register: Register = (on, options) => {
   // A plan's graph is in a tool call, which this hook cannot rewrite, so it
   // is not frozen here. A subagent never saw the main conversation's
   // versions, so a parent there cannot be one of them.
+  // Any row appended changes the conversation the drawings are labelled by.
+  on('session.append', async ($, e, next) => {
+    if (e.agentId === undefined) numbered = undefined
+    return next(e)
+  })
+
   on('session.append', { door: 'response' }, async ($, e, next) => {
     if (e.agentId !== undefined) return next(e)
     const texts = (block: { type: string; text?: unknown }) =>
@@ -1391,7 +1430,15 @@ export const register: Register = (on, options) => {
   // A subagent's graphs never reach the main conversation, and a precompute
   // is carried when the compaction it was made for installs it.
   on('session.compact', async ($, e, next) => {
-    if (!carrying || e.agentId !== undefined) return next(e)
+    if (e.agentId !== undefined) return next(e)
+    // Cleared again once core has made the compaction: its messages arrive by
+    // this hook's answer, not as appended rows.
+    numbered = undefined
+    if (!carrying) {
+      const made = await next(e)
+      numbered = undefined
+      return made
+    }
     let history: Said[] = []
     let input = e
     try {
@@ -1404,6 +1451,7 @@ export const register: Register = (on, options) => {
       history = []
     }
     const result = await next(input)
+    numbered = undefined
     if (result.skip !== undefined || e.trigger === 'precompute' || history.length === 0) {
       return result
     }
@@ -1436,6 +1484,7 @@ export const register: Register = (on, options) => {
   })
 
   on('session.start', async ($, e, next) => {
+    numbered = undefined
     await resolveLook($, options)
 
     // The other half of a reference: a graph travels in the message that
