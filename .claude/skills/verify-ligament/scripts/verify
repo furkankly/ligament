@@ -99,6 +99,19 @@ labelLines() {
   done
 }
 
+# The body of every stored fence labelled $1, each ended by a NUL byte, from
+# messages and queued prompts alike.
+fenceBodies() {
+  for f in $(transcripts); do
+    jq -r '(select(.type == "user" or .type == "assistant")
+        | .message.content | if type == "string" then . else (map(.text? // empty) | join("\n")) end),
+      (select(.type == "attachment" and .attachment.type == "queued_command") | .attachment.prompt | tostring)' "$f"
+  done | awk -v label="$1" '
+    in_fence && /^```/ { printf "%s%c", body, 0; in_fence = 0; next }
+    in_fence { body = body $0 "\n"; next }
+    /^```(mermaid|graph) / && index($0 " ", "version=" label " ") { in_fence = 1; body = "" }'
+}
+
 # Every carry message, oldest first; with `last`, only the newest.
 carryText() {
   for f in $(transcripts); do
@@ -301,12 +314,21 @@ expect-carry)
   ;;
 
 # No two stored graphs share a version label, wherever they were stored.
+# A label seen twice is a copy of one version, which keeps its label, unless
+# the graphs under it differ: their hashes decide.
 expect-unique-labels)
   load
   twice=$(labelLines | grep -oE '^[a-z]+: ```(mermaid|graph) version=[^ ]+' | sed 's/.*version=//' | sort | uniq -d)
-  [ -z "$twice" ] || {
-    echo "labels given to two stored graphs: $(tr '\n' ' ' <<<"$twice")" >&2
-    labelLines | grep -F -- "$(head -1 <<<"$twice")" | grep 'version=' >&2
+  clash=""
+  for label in $twice; do
+    hashes=$(fenceBodies "$label" | while IFS= read -r -d '' body; do
+      printf '%s' "$body" | ligament hash | sed -n 's/^hash //p'
+    done | sort -u | wc -l | tr -d ' ')
+    [ "$hashes" -le 1 ] || clash="$clash $label"
+  done
+  [ -z "$clash" ] || {
+    echo "labels given to two different graphs:$clash" >&2
+    labelLines | grep -F -- "version=${clash# }" | grep 'version=' >&2
     exit 1
   }
   ;;

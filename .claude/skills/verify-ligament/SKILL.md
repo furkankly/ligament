@@ -107,7 +107,7 @@ Each assertion exits 1 and says what it saw instead:
 | Assert | Run |
 |---|---|
 | a stored line matches | `$V expect-label '<regex>'` |
-| no two stored graphs share a label | `$V expect-unique-labels` |
+| no label names two different graphs (a copy keeps its label) | `$V expect-unique-labels` |
 | the carry message holds; with `--last`, the newest carry | `$V expect-carry [--last] '<regex>'` |
 | the model is answering | `$V expect-busy` |
 | the status line says | `$V expect-status '<regex>'` |
