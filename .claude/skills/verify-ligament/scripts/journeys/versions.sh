@@ -17,7 +17,7 @@ check label-drawn "$V" expect-screen 'verify-one@4 · Verify one · parent verif
 
 "$V" ask 'Reply with only one mermaid fence and no other text, opening line ```mermaid parent=nothing-here@4, frontmatter title: Orphan, body flowchart LR, a --> b. Use no tools.' unknown >/dev/null
 check label-unknown-parent "$V" expect-label '^assistant: ```mermaid version=orphan@1$'
-check label-unknown-said "$V" expect-screen 'orphan@1 · Orphan · parent=nothing-here@4 names no version'
+check label-unknown-said "$V" expect-screen 'orphan@1 · Orphan · parent=nothing-here@4 named no version'
 
 # A revision sent while the model answers. Claude Code delivers it into the
 # running turn as a queued prompt, numbered when it is sent, while the reply

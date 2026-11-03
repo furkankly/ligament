@@ -727,7 +727,7 @@ room because a picture scales to its column. It records the room per source in
 the pane lays it out the same way round the transcript drew it, rather than
 judging by the narrower pane. A frame wider than the room after that is not
 drawn; the fence shows as source with a line under it saying
-`not drawn — <size> in <room> cols`.
+`not drawn — too wide for this terminal`.
 
 ## 6. Fences: what counts as a graph in a message
 
@@ -1110,7 +1110,7 @@ as the last, blits it in place (`$.ui.blit`); anything else invalidates the pane
 for a redraw. The pane shows, stacked in one box: the picture (`Raster` for
 cells on the terminal, `Svg` on the desktop, nothing for runs because the overlay
 draws them), and over it, absolutely positioned, a `Client` running
-`canvas.tsx`; then the `left out of the source:` line when there is one; then a
+`canvas.tsx`; then the `left out:` line when there is one; then a
 legend (`drag to move · border to connect · enter renames · x marks · del removes
 · + − zoom · s sends`, or `typing a name — enter to finish` in editing mode) and
 buttons `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), on the desktop
@@ -1236,12 +1236,12 @@ request is built from. `graphsIn` runs `lineage --list` over it. `/graph`,
 `/graph list`, `/graph <label>`, `/graph <name>` (its newest), the `graph` tool
 (`{ version }`, a label or a name) and a `graph login-flow@4` line in a message
 (drawn in place, marked `↗`) all resolve through it. `/graph list` shows each
-version with its title and parent (or `first version`), marking each graph's
-newest. A label not found says a version a `/compact` did not carry is not part
-of the conversation. Whatever was asked for, a name alone included, the answer
-names the version it resolved to: the pane's title is `graph login-flow@4 ·
-newest`, the line above its picture is `login-flow@4 · Login flow · parent
-login-flow@3 · newest when opened`, and the `graph` tool answers a fence
+version with its title, its parent when it has one, and `newest` on each
+graph's newest. A label not found says so and points at `/graph list`.
+Whatever was asked for, a name alone included, the answer names the version it
+resolved to, in the drawing's own words: the pane's title is `login-flow@4 ·
+Login flow`, the line above its picture is `login-flow@4 · Login flow · parent
+login-flow@3`, the same as the drawing's line, and the `graph` tool answers a fence
 whose opening line is `mermaid version=login-flow@4 parent=login-flow@3`, as
 the conversation holds it, never a line above the body, which a model copying
 it into a fence would put ahead of the title's frontmatter.

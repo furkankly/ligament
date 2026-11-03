@@ -13,7 +13,7 @@ name or by exact version, and a parent that names nothing is dropped.
 - `label-by-name-model` the same through the model: a reply with `parent=<name>`.
 - `label-drawn` the drawing's line reads `<name>@n · <Title> · parent <name>@k`.
 - `label-unknown-parent` a `parent=` naming no version is taken out and the graph stored as new.
-- `label-unknown-said` the graph's line tells the person: `parent=<x> names no version in the conversation; stored as a new graph, <v>`.
+- `label-unknown-said` the graph's line tells the person: `<v> · <Title> · parent=<x> named no version, so this is a new graph`.
 - `label-mid-turn-queued` a revision the person sends while the model answers is numbered as it is sent, and stored as a queued prompt.
 - `label-mid-turn-unique` that revision and the reply the turn ends with do not take the same label.
 - `label-mid-turn-reach` once the turn is over, `/graph <label>` opens that revision.
@@ -51,7 +51,7 @@ model in the way, so these checks fail only for ligament's reasons.
 - **Unknown parent (`label-unknown-parent`, `label-unknown-said`).**
   `$V ask 'Reply with only one mermaid fence and no other text, opening line ```mermaid parent=nothing-here@4, frontmatter title: Orphan, body flowchart LR, a --> b. Use no tools.' unknown`,
   then ``$V expect-label '^assistant: ```mermaid version=orphan@1$'`` and
-  `$V expect-screen 'orphan@1 · Orphan · parent=nothing-here@4 names no version'`.
+  `$V expect-screen 'orphan@1 · Orphan · parent=nothing-here@4 named no version'`.
 - **Mid-turn (`label-mid-turn-queued`, `label-mid-turn-unique`).** Start a
   turn that runs a 20-second `sleep` and ends with a fence
   `parent=verify-one`: `$V type '…'`, `$V key enter`, then `$V expect-busy`

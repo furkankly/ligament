@@ -7,7 +7,7 @@ which is stored with the next version number when sent.
 
 ## Sub-features
 
-- `canvas-open` `/graph <name>` opens the newest version, the person's or the model's, titled `<name>@n · <Title> · parent … · newest when opened`.
+- `canvas-open` `/graph <name>` opens the newest version, the person's or the model's, its header the drawing's own line, `<name>@n · <Title> · parent …`.
 - `canvas-select` a click selects a node: `●` handles on its border, its title and detail under the picture.
 - `canvas-drag` dragging a node moves it and re-routes its edges.
 - `canvas-connect` dragging from a selected node's `●` handle to another node's handle adds an edge.
@@ -42,9 +42,8 @@ is the one in the pane. The coordinates in the results are from the
 2026-11-02 run.
 
 - **Open (`canvas-open`).** Run `$V ask '/graph verify-one' open`. The pane
-  opens right of the transcript, titled
-  `verify-one@3 · Verify one · parent verify-one@1 · ne…`: at 120 columns the
-  pane cuts `newest when opened` short. The graph is drawn with
+  opens right of the transcript, its header
+  `verify-one@3 · Verify one · parent verify-one@1`. The graph is drawn with
   `click a node for its detail` under it.
 - **Select (`canvas-select`).** `$V find parse` (21 70), then
   `$V click <col+1> <row>` and `$V screen select`: the node reads `●parse●`
@@ -72,8 +71,8 @@ is the one in the pane. The coordinates in the results are from the
   ``user: graph verify-one@4 — removed `ship`; renamed `fail` to `reject`; marked `parse` done (parent verify-one@3)``
   and ``user: ```graph version=verify-one@4 parent=verify-one@3``.
 - **Close (`canvas-close`).** `$V ask '/graph verify-one' reopen`: the title
-  now reads `verify-one@4 · Verify one · parent verify-one@3 · ne…`, the
-  person's version being the newest. Click a node, `$V type q`,
+  now reads the newest version, the person's, or one the model drew in
+  answer to the send. Click a node, `$V type q`,
   `$V screen closed`: no `✕` on screen and the prompt is empty.
 
 ## Gotchas

@@ -384,6 +384,9 @@ const GONE = 'a version a /compact did not carry is not part of it'
 
 const NONE = `no graph found in this conversation; ${GONE}`
 
+/** Why a version named to the person cannot be opened, in their words. */
+const GONE_HERE = 'after a /compact, only the versions it carried can be opened'
+
 /**
  * How the engine should draw, resolved once per load.
  *
@@ -749,14 +752,14 @@ async function fillPrompt($: EngineInterface, payload: string) {
   try {
     emitted = JSON.parse(payload)
   } catch {
-    $.ui.toast('graph: the canvas answered something unreadable')
+    $.ui.toast('ligament: the canvas sent something unreadable, so nothing was put in the prompt')
     return
   }
   if (typeof emitted.graph !== 'string') return
   const graph = emitted.graph
   const hash = (await describe($, graph))?.hash
   if (hash === undefined) {
-    $.ui.toast('graph: the edited graph did not read — the engine refused it')
+    $.ui.toast('ligament: the edited graph could not be read, so nothing was put in the prompt')
     return
   }
   const changed = typeof emitted.changes === 'string' && emitted.changes ? emitted.changes : 'edited'
@@ -771,7 +774,11 @@ async function fillPrompt($: EngineInterface, payload: string) {
   if (same !== undefined) {
     filled = undefined
     await $.prompt.fill({ text: `graph ${same.version} — ${changed}${where}`, mode: 'replace' })
-    $.ui.toast(`graph: ${same.version} put in the prompt by label — edit it or send it`)
+    $.ui.toast(
+      same.version === openedVersion
+        ? `ligament: no changes to ${same.version}, so the prompt names it — send it or edit it`
+        : `ligament: your edit matches ${same.version}, so the prompt names it — send it or edit it`,
+    )
   } else {
     // The parent goes in the fence's info string, where lineage reads it: the
     // canvas knows exactly which version it opened, so nothing is guessed. The
@@ -788,7 +795,11 @@ async function fillPrompt($: EngineInterface, payload: string) {
       text: `${line}\n\n\`\`\`graph${parent}\n${graph.trimEnd()}\n\`\`\``,
       mode: 'replace',
     })
-    $.ui.toast(`graph: ${name ?? 'the graph'} put in the prompt in full — edit it or send it`)
+    $.ui.toast(
+      openedVersion
+        ? `ligament: your edit of ${openedVersion} is in the prompt — sending it makes the next version`
+        : 'ligament: your edit is in the prompt',
+    )
   }
   // Closed, because the pane keeps the keys while it is open: the Enter that
   // sends the prompt would rename a node instead. No call hands them back.
@@ -956,18 +967,18 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
   if (label !== undefined) {
     // Each bail says why; a silent fall-through looks identical to the mod not
     // running.
-    const source = (await graphsIn($, false)).find(g => g.version === label)?.source
-    if (source === undefined) {
-      return withNote($, e, next, `${label} is not in this conversation — ${GONE}`)
+    const named = (await graphsIn($, false)).find(g => g.version === label)
+    const source = named?.source
+    if (named === undefined || source === undefined) {
+      return withNote($, e, next, `${label} is not in this conversation — ${GONE_HERE}`)
     }
     const room = e.viewport?.columns ?? FALLBACK_COLUMNS
     const { frame, error } = await frameFor($, source, kindFor(e.surface), room)
     if (frame === undefined) {
-      return withNote($, e, next, `${label} did not draw — ${error}`)
+      return withNote($, e, next, `${label} not drawn — ${error}`)
     }
     if (!fits(frame, room)) {
-      const size = frame.kind === 'cells' ? `${frame.columns}x${frame.rows}` : `${frame.columns} wide`
-      return withNote($, e, next, `${label} not drawn — ${size} in ${room} cols`)
+      return withNote($, e, next, `${label} not drawn — too wide for this terminal`)
     }
     const { Box, Markdown, Text } = $.ui.resolve(e)
     return (
@@ -979,7 +990,7 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
           reading.
         */}
         <Text key="note" dimColor>
-          {`${UNFURLED} ${label}`}
+          {`${UNFURLED} ${versionLine(described.get(source) ?? { hash: '', about: '' }, named)}`}
         </Text>
         {elementFor($, e, frame, 'unfurled')}
       </Box>
@@ -1017,7 +1028,7 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
     .map(f => (f.kind === 'cells' ? `${f.columns}x${f.rows}` : `${f.columns} wide`))
     .join(' ')
   if (!drawn.some(f => fits(f, room))) {
-    const why = sizes ? `${sizes} in ${room} cols` : answers.find(a => a?.error)?.error ?? 'nothing drew'
+    const why = sizes ? 'too wide for this terminal' : answers.find(a => a?.error)?.error ?? 'nothing drew'
     return withNote($, e, next, `not drawn — ${why}`)
   }
 
@@ -1148,7 +1159,7 @@ async function drawPlan($: EngineInterface, e: any, next: (input: unknown) => un
   try {
     drawn = await drawnPlan($, plan, room)
   } catch (error) {
-    return withNote($, e, next, `plan not drawn — ${String(error)}`)
+    return withNote($, e, next, `the plan's graphs not drawn — ${String(error)}`)
   }
   const { text, versions } = drawn
   if (versions.length > 0) $.ui.log(`graph: plan ${versions.join(' ')}`, { to: 'debug' })
@@ -1189,7 +1200,7 @@ async function newestThatDraws(
     const drawn = await frameFor($, graph.source, 'rows')
     if (drawn.frame !== undefined) {
       if (skipped.length > 0) {
-        $.ui.toast(`graph: opened ${graph.version}, skipped ${skipped.join(', ')} — ${error}`)
+        $.ui.toast(`ligament: ${skipped.join(', ')} could not be drawn (${error}), so ${graph.version} is open`)
       }
       return graph
     }
@@ -1320,7 +1331,7 @@ async function freeze($: EngineInterface, history: Said[], text: string): Promis
   if (dropped) {
     remember(found, stored, {
       version: dropped.version,
-      said: `parent=${dropped.unresolved} names no version in the conversation; stored as a new graph, ${dropped.version}`,
+      said: `parent=${dropped.unresolved} named no version, so this is a new graph`,
     })
   } else if (unknown.length > 0) {
     remember(found, stored, { said: `the reply names ${unknown.join(', ')}, which is no version in the conversation` })
@@ -1419,7 +1430,7 @@ export const register: Register = (on, options) => {
     // is numbered as the conversation is read, `parent=` and all, which is
     // what writing it in now would have done.
     if (read === undefined) {
-      $.ui.log('graph: stored unlabelled — the conversation could not be read in time')
+      $.ui.log("ligament: this reply's graphs were stored without version labels — the conversation took too long to read")
       return next(e)
     }
     // Blocks earlier in this row are history for the later ones.
@@ -1507,7 +1518,7 @@ export const register: Register = (on, options) => {
       const lines = carried.carried.length
       const left = carried.dropped.length
       $.ui.toast(
-        `ligament carried ${lines} graph${lines === 1 ? '' : 's'} over the compaction` +
+        `ligament: ${lines} graph${lines === 1 ? '' : 's'} carried through the compaction` +
           (left > 0 ? `; ${left} left out for room` : ''),
       )
       return {
@@ -1562,15 +1573,16 @@ export const register: Register = (on, options) => {
 
     const kept = await graphsIn($, true)
     if (arg === 'list') {
-      if (kept.length === 0) return { text: NONE }
+      if (kept.length === 0) return { text: 'no graph in this conversation' }
       // A header first: the host prefixes this output with the plugin's name,
       // which would otherwise push the first entry out of the column.
       // Each version with its parent, and which is its graph's newest: what
       // the graph's name alone opens, and what a revision usually starts from.
       const lines = kept.map(g => {
-        const from = g.parent ? `parent ${g.parent}` : 'first version'
-        const newest = g.newest ? ' · newest' : ''
-        return `  ${g.version}  ${g.title ? `${g.title} · ` : ''}${from}${newest} · ${g.about}`
+        const about = [g.title, g.parent && `parent ${g.parent}`, g.newest && 'newest', g.about || undefined]
+          .filter(part => typeof part === 'string' && part !== '')
+          .join(' · ')
+        return `  ${g.version}  ${about}`
       })
       return {
         text: [`${kept.length} version${kept.length === 1 ? '' : 's'}:`, ...lines].join('\n'),
@@ -1582,21 +1594,16 @@ export const register: Register = (on, options) => {
     const stored = arg ? named(kept, arg) : await newestThatDraws($, kept)
     const source = stored?.source ?? (arg && !VERSION_SHAPE.test(arg) ? await $.fs.read(arg).catch(() => '') : '')
     if (!source) {
-      if (arg) return { text: `graph: no ${arg} in this conversation — ${GONE}; /graph list shows what is` }
-      return { text: NONE }
+      if (arg) return { text: `no ${arg} in this conversation — /graph list shows the versions there are` }
+      return { text: 'no graph in this conversation' }
     }
     openedVersion = stored?.version
     openedInPlan = stored?.inPlan ?? false
-    // Newest as of opening: the agent may draw a newer one while it is open.
+    // In the drawing's own words, so a version reads the same everywhere.
     openedLine =
       stored === undefined
         ? undefined
-        : [
-            stored.version,
-            stored.title,
-            stored.parent === undefined ? 'first version' : `parent ${stored.parent}`,
-            stored.newest ? 'newest when opened' : undefined,
-          ]
+        : [stored.version, stored.title, stored.parent === undefined ? undefined : `parent ${stored.parent}`]
             .filter(part => part !== undefined)
             .join(' · ')
 
@@ -1607,7 +1614,7 @@ export const register: Register = (on, options) => {
     openedLeft = (await describe($, source))?.left
     await $.ui.open({
       id: PANE,
-      title: `graph ${stored === undefined ? arg : `${stored.version}${stored.newest ? ' · newest' : ''}`}`.trimEnd(),
+      title: stored === undefined ? arg || 'graph' : [stored.version, stored.title].filter(Boolean).join(' · '),
       focus: true,
       columns: columns + 2,
       rows: rows + LEGEND_ROWS + (openedLine ? 1 : 0) + 2,
@@ -1715,7 +1722,7 @@ export const register: Register = (on, options) => {
         {/* Not the status line, which is the transcript's and redraws as the
             pane narrows it. */}
         {openedLeft ? (
-          <Text dimColor wrap="truncate-end">{`left out of the source: ${openedLeft}`}</Text>
+          <Text dimColor wrap="truncate-end">{`left out: ${openedLeft}`}</Text>
         ) : null}
         <Box flexDirection="row" columnGap={2}>
           <Text dimColor>

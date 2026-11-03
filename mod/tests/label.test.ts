@@ -242,7 +242,7 @@ test("what the freeze found about a graph is on that graph's label line", async 
   const words = await shown($, 'AssistantMessage', stored)
 
   expect(words).toContain(
-    'orphan@1 · Orphan · parent=nothing-here@4 names no version in the conversation; stored as a new graph, orphan@1',
+    'orphan@1 · Orphan · parent=nothing-here@4 named no version, so this is a new graph',
   )
   expect(seen.statuses.join('\n')).not.toContain('drew')
 })
