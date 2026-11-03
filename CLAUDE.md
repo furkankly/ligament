@@ -112,9 +112,10 @@ thought.
 selection and undo live in rataflow's interaction state, which does not
 serialize. So `/graph` runs `ligament canvas`, which keeps one `Flow` for the
 pane's life: the host rewrites a control file in a private `mktemp -d`
-directory with its latest 64 `<seq> <verb> [args]` lines, the child polls it
-every 16ms while input arrives, and frames and the emitted graph come back as
-lines on stdout. `open`/`apply` replay a gesture
+directory with every `<seq> <verb> [args]` line the child has not reported
+applied, one write at a time, the child polls it every 16ms while input
+arrives, and frames, the emitted graph and `applied <seq>` come back as lines
+on stdout. `open`/`apply` replay a gesture
 against a snapshot instead, for a host that cannot hold a process; the mod
 does not use them.
 

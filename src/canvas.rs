@@ -16,9 +16,9 @@
 //! ```
 //!
 //! and applies once, when its `seq` is higher than any seen — so the host may
-//! keep a rolling window and rewrite it whole. A final line with no newline is
-//! still being written and waits for the next read, since the host's write is
-//! not atomic.
+//! rewrite the file whole, holding every line it has not heard applied. A
+//! final line with no newline is still being written and waits for the next
+//! read, since the host's write is not atomic.
 //!
 //! # Output is lines on stdout
 //!
@@ -38,6 +38,13 @@
 //! ```text
 //! emitted {"changes": "<one line>", "graph": "<mermaid>"}
 //! ```
+//!
+//! And after each read that applied something, the highest `seq` applied, so
+//! the host can drop what was read and never what was not:
+//!
+//! ```text
+//! applied <seq>
+//! ```
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -47,7 +54,7 @@ use std::time::{Duration, Instant};
 /// How long without input before the canvas polls at [`IDLE_POLL`].
 const IDLE_AFTER: Duration = Duration::from_secs(1);
 
-/// The poll once nothing has arrived for a while. Reading the 64-line log every
+/// The poll once nothing has arrived for a while. Reading a 64-line log every
 /// 16ms costs an idle canvas 1.6% of a core on an M1 Max; every 48ms, 0.7%. The
 /// price is up to three frames before the first input after a pause is seen.
 const IDLE_POLL: Duration = Duration::from_millis(48);
@@ -269,6 +276,9 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
         }
         if applied > was {
             last_input = Instant::now();
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "applied {applied}");
+            let _ = out.flush();
         }
         let is_idle = last_input.elapsed() > IDLE_AFTER;
         std::thread::sleep(if is_idle { IDLE_POLL } else { options.poll });

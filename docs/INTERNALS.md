@@ -962,8 +962,10 @@ first frame is painted.
 parses every complete line as `<seq> <verb> [args]` (`commands`). A trailing
 line without `\n` is ignored, because the host's write is not atomic and half a
 command is worse than a late one. A line applies once, when its `seq` exceeds
-the highest applied, so the host may rewrite a rolling window. An unreadable
-verb costs its own line.
+the highest applied, so the host may rewrite the file whole. After a read that
+applied something the loop prints `applied <seq>`, the highest applied, and the
+host drops only the lines at or below it. An unreadable verb costs its own
+line.
 
 | Verb | Args | Effect |
 | :- | :- | :- |
@@ -975,7 +977,7 @@ verb costs its own line.
 | `quit` | | return |
 
 Polling is `options.poll` (16 ms) while input arrives and `IDLE_POLL` (48 ms)
-after `IDLE_AFTER` (1 s) without: reading the 64-line log every 16 ms cost an idle
+after `IDLE_AFTER` (1 s) without: reading a 64-line log every 16 ms cost an idle
 canvas 1.6% of a core on an M1 Max, every 48 ms 0.7%, at the price of up to three
 frames' delay on the first input after a pause.
 
@@ -1102,8 +1104,12 @@ the rest being behind the pointer. Stderr's last 200 characters become
 `canvasError`. When the child exits it clears the state and `rm -rf`s the
 directory.
 
-`send(lines)` appends `"<controlSeq> <line>"` entries to `controlLog`, keeps the
-last `LOG_KEPT` (64), and rewrites the whole file with a trailing newline.
+`send(lines)` appends `"<controlSeq> <line>"` entries to `controlLog` and
+rewrites the whole file with a trailing newline, after the write before it has
+landed (`writing`): writes left to land in any order could leave an older log
+in the file last. `controlLog` holds every line the child has not reported:
+`applied <seq>` on its stdout drops the lines at or below `seq` (`heard`), so
+no line leaves the file before the child has read it.
 
 **Painting.** `paint` stores the frame and, when it is cells and the same size
 as the last, blits it in place (`$.ui.blit`); anything else invalidates the pane
@@ -1298,7 +1304,7 @@ default).
 | `normalize` | the same | `to_mermaid()`, the canonical spelling |
 | `open [--columns N --rows M]` | the same | `wire::Response` JSON (default 80 × 24) |
 | `apply` | `wire::Request` JSON | `wire::Response` JSON |
-| `canvas --control PATH [--columns --rows] [--svg [--cell-aspect A] \| --runs] [--fit N]` | mermaid or JSON | frames and `emitted` lines until `quit`; prints nothing at exit |
+| `canvas --control PATH [--columns --rows] [--svg [--cell-aspect A] \| --runs] [--fit N]` | mermaid or JSON | frames, `emitted` and `applied <seq>` lines until `quit`; prints nothing at exit |
 | `fences` | JSON array of message texts | per text, its pieces (`{kind: prose, text}` / `{kind: graph, fence, body, version?, parent?}`) |
 | `lineage --freeze \| --mend \| --list \| --carry` | JSON | see §7 |
 

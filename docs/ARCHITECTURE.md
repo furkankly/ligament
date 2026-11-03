@@ -453,9 +453,11 @@ So `ligament canvas` holds a live `Flow` for as long as the pane is open. Two
 pipes, because a child's stdin is written once and closed:
 
 - **In: a control file**, in a directory `mktemp -d` makes private to the
-  user and the host removes when the child exits. The host rewrites a rolling
-  64-line log; the child polls it every 16 ms while input arrives, every 48 ms
-  after a second without, and applies each line once, by sequence number. Lines are
+  user and the host removes when the child exits. The host rewrites a log of
+  every line the child has not reported applied, each write waiting for the
+  one before; the child polls it every 16 ms while input arrives, every 48 ms
+  after a second without, applies each line once, by sequence number, and
+  reports the highest it applied (`applied <seq>` on stdout). Lines are
   `<seq> <verb> [args]`. A trailing line with no newline is ignored, because a
   write is not atomic and a half-written line must not be read as a command.
   That non-atomicity is also why this is the one boundary carrying lines rather

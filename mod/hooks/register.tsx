@@ -520,10 +520,21 @@ let isRunning = false
 /** Where the child reads input, and the rolling log written there. */
 let controlPath = ''
 let controlSeq = 0
+
+/**
+ * Every line sent the child has not said it applied: the control file holds
+ * them all, so no line leaves it unread, however long the child is away.
+ */
 let controlLog: string[] = []
 
-/** Lines the control file keeps. The child applies each once, by number. */
-const LOG_KEPT = 64
+/** The highest line the child has said it applied (`applied <seq>`). */
+let acked = 0
+
+/**
+ * The write in flight, which the next waits for: writes left to land in any
+ * order can leave an older log in the file last, and the newest lines with it.
+ */
+let writing: Promise<void> = Promise.resolve()
 
 /** The newest line passed on, by the overlay's own count. */
 let overlaySeq = 0
@@ -694,15 +705,27 @@ async function frameFor(
   return { frame }
 }
 
-/** Appends lines to the control log the child polls, in one write. */
+/** The child applied every line up to `seq`: they leave the log, read. */
+function heard(seq: number) {
+  if (!Number.isInteger(seq) || seq <= acked) return
+  acked = seq
+  controlLog = controlLog.filter(line => Number(line.slice(0, line.indexOf(' '))) > acked)
+}
+
+/** Appends lines to the control log the child polls, written after the write before. */
 async function send($: EngineInterface, lines: readonly string[]) {
   if (!isRunning || !controlPath || lines.length === 0) return
   for (const line of lines) {
     controlSeq += 1
     controlLog.push(`${controlSeq} ${line}`)
   }
-  controlLog = controlLog.slice(-LOG_KEPT)
-  await $.fs.write(controlPath, controlLog.join('\n') + '\n')
+  // Each write takes the log as it stands when its turn comes, so the last to
+  // land holds the newest line.
+  const path = controlPath
+  writing = writing
+    .then(() => $.fs.write(path, controlLog.join('\n') + '\n'))
+    .catch(() => undefined)
+  await writing
 }
 
 /** What the overlay is handed for a frame: its grid, and the frame itself when it draws one. */
@@ -820,6 +843,8 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
   canvasError = ''
   controlSeq = 0
   controlLog = []
+  acked = 0
+  writing = Promise.resolve()
   overlaySeq = 0
   sent = { columns, rows }
 
@@ -872,7 +897,8 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
       // newest is painted: the others are already behind the pointer.
       let newest: string | undefined
       for (const line of lines) {
-        if (line.startsWith('emitted ')) await fillPrompt($, line.slice('emitted '.length))
+        if (line.startsWith('applied ')) heard(Number(line.slice('applied '.length)))
+        else if (line.startsWith('emitted ')) await fillPrompt($, line.slice('emitted '.length))
         else if (line) newest = line
       }
       if (newest === undefined) continue
