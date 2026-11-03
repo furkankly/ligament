@@ -182,12 +182,15 @@ live until it is installed, and verifying against `./target/release/ligament`
 while the mod runs a months-old copy has cost two debugging sessions already.
 
 ```bash
-cargo install --path .                      # the engine the mod actually runs
-cp mod/hooks/*.tsx "$DEV_MOD/hooks/"        # the hooks module, then reload it
-claude plugin validate mod                  # parses the module, lists its hooks
+cargo install --path .        # the engine the mod actually runs
+claude plugin validate mod    # parses the module, lists its hooks
 ```
 
-Check the deployed artifact by reading it, not by `cp` exiting zero.
+The hooks module needs no copying: the mod loads from `~/.claude/skills/ligament`,
+a symlink to this checkout's `mod/`, and a session picks up an edit when it
+reloads the module. Check what the mod runs, not what the repo builds:
+`.claude/skills/verify-ligament/scripts/verify doctor` fails when the installed
+engine is older than its sources or the symlink points elsewhere.
 
 ## Commits
 

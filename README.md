@@ -41,9 +41,11 @@ Early. A Claude Code mod catches fenced graphs in a reply and draws them in
 place, with colour on the terminal and monospace rows everywhere else.
 
 `/graph` opens one as a canvas, where you drag, rewire and rename, and sending
-it back puts the graph and what you changed into your next prompt. What a
-canvas edit can say is still narrow: names and links, not status, deletion or
-new nodes.
+it back puts the graph and what you changed into your next prompt. A canvas
+edit says what was renamed, connected or removed, a node's state (`x` steps it
+through done, doing, skipped and failed) and what was selected; it cannot yet
+add a node or label a link. A drag moves the drawing but is not something the
+edit reports.
 
 ## Why not a diagram renderer
 
