@@ -392,13 +392,14 @@ we chose a text format" answers itself: a renderer never sees the text.
 
 ## The mod
 
-Fourteen hooks in `mod/hooks/register.tsx`, by job:
+Sixteen hooks in `mod/hooks/register.tsx`, by job:
 
 | Hook | Job |
 | :- | :- |
 | `ui.render{UserMessage}`, `ui.render{AssistantMessage}` | draw a fence where it stands; unfurl a message that names a graph |
 | `ui.render{ToolResult}` | draw the graphs of a plan as it is presented |
 | `prompt.attachment{plan_mode}` | tell plan mode a plan's diagram goes in a fence |
+| `session.append` | forget the listing drawings are labelled by, since a row changed the conversation |
 | `session.append{response}` | write each version's label and exact parent into a reply before it is stored |
 | `prompt.submit` | number a canvas send, and its line, as the prompt is sent |
 | `session.append{prompt}` | number it again as it joins, after a reply it waited behind |
@@ -411,6 +412,11 @@ Fourteen hooks in `mod/hooks/register.tsx`, by job:
 | `ui.close` | tell the canvas child to quit |
 
 The mod declares no `$.state` and touches no `$.store`.
+
+**The skill is the fourth way a graph gets drawn**, beside a model writing
+mermaid unprompted, `/graph`, and the `graph` tool, and the only one that
+addresses reliability: the others are mechanism, and a mechanism nobody
+reaches for draws nothing.
 
 **Why a binary and a protocol rather than a library.** The mod sandbox has no
 `WebAssembly`, deliberately — compiled code runs in a process of its own
