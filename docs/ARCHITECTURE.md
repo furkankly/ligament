@@ -562,8 +562,9 @@ label beyond it. It is not here, and the reasons are worth keeping:
   bought against a case that has not appeared. A graph large enough to matter
   is already a graph too large to be explaining anything.
 
-If a real one turns up, the shape of the fix is a size check and a status line
-saying which path ran — not a summary that tries to stand in for content.
+If a real one turns up, the shape of the fix is a size check and a line under
+the message saying which path ran — not a summary that tries to stand in for
+content.
 
 Pointing is free and looking costs once. Mentioning `login-flow@4` is a word;
 resolving one through the `graph` tool is a fetch, which is the

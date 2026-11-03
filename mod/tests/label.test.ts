@@ -1,5 +1,5 @@
 import type { ApiMessage } from 'claude-code'
-import { expect, test, type TestBody } from 'claude-code/testing'
+import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 type On = Parameters<TestBody>[1]
 
@@ -8,8 +8,10 @@ type On = Parameters<TestBody>[1]
 const FIRST = '---\ntitle: Flow\n---\nflowchart LR\n  a --> b\n'
 const SECOND = '---\ntitle: Flow\n---\nflowchart LR\n  a --> b\n  b --> c\n'
 
+const ORPHAN = '---\ntitle: Orphan\n---\nflowchart LR\n  x --> y\n'
+
 /** The versions the engine numbers the conversation's graphs as, by body. */
-const LISTED: Record<string, string> = { [FIRST]: 'flow@1', [SECOND]: 'flow@2' }
+const LISTED: Record<string, string> = { [FIRST]: 'flow@1', [SECOND]: 'flow@2', [ORPHAN]: 'orphan@1' }
 
 /**
  * Ten by three blank cells as `render --cells` packs them: each a space and
@@ -26,15 +28,25 @@ const fence = (info: string, body: string) => `\`\`\`mermaid${info}\n${body}\`\`
  */
 function conversation(on: On, held: { role: 'user' | 'assistant'; text: string }[], believed: string[]) {
   const request: ApiMessage[] = held.map(({ role, text }) => ({ role, content: [{ type: 'text', text }] }))
-  const reads = { count: 0 }
+  const seen = { count: 0, statuses: [] as string[], debug: [] as string[], notices: [] as string[] }
   on('session.messages', (_, e) => {
-    if (e.as === 'api') reads.count += 1
+    if (e.as === 'api') seen.count += 1
     return { value: e.as === 'api' ? request : [] }
   })
   // What draws a message when no plugin does, and the status line: neither is
   // what these tests look at.
-  on('ui.render', () => ({ value: null }))
-  on('ui.status', () => ({ value: undefined }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return Text({ children: String((e.props as { text?: unknown }).text ?? '') })
+  })
+  on('ui.status', (_, e) => {
+    seen.statuses.push(e.text ?? '')
+    return { value: undefined }
+  })
+  on('ui.log', (_, e) => {
+    ;(e.to === 'debug' ? seen.debug : seen.notices).push(e.text)
+    return { value: undefined }
+  })
   on('process.run', (_, e) => {
     const stdin = String(e.init?.stdin)
     let stdout = ''
@@ -57,7 +69,16 @@ function conversation(on: On, held: { role: 'user' | 'assistant'; text: string }
         }),
       )
     } else if (e.argv[1] === 'render') {
-      stdout = `hash g000001\ntitle Flow\nabout a graph\n10 3 ${BLANK}\n`
+      const title = stdin.match(/^title: (.*)$/m)?.[1] ?? ''
+      stdout = `hash g000001\ntitle ${title}\nabout a graph\n10 3 ${BLANK}\n`
+    } else if (e.argv[1] === 'lineage' && e.argv[2] === '--freeze') {
+      // A parent naming nothing here is taken out and the graph numbered new.
+      const { text } = JSON.parse(stdin) as { text: string }
+      const dropped = text.includes(' parent=nothing-here@4')
+      stdout = JSON.stringify({
+        text: text.replace(' parent=nothing-here@4', ' version=orphan@1'),
+        links: dropped ? [{ version: 'orphan@1', unresolved: 'nothing-here@4' }] : [],
+      })
     } else if (e.argv[1] === 'lineage' && e.argv[2] === '--list') {
       const { history } = JSON.parse(stdin) as { history: { text: string }[] }
       const bodies = history.flatMap(({ text }) => {
@@ -78,7 +99,7 @@ function conversation(on: On, held: { role: 'user' | 'assistant'; text: string }
       value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     }
   })
-  return reads
+  return seen
 }
 
 /** The words a drawn message shows, its line over the drawing among them. */
@@ -175,7 +196,7 @@ test('an engine that lists nothing leaves every label as written', async ($, on)
 
 test('a redraw with nothing new reads nothing, and a new row is read again', async ($, on) => {
   const stalled = fence(' version=flow@9 parent=flow@1', SECOND)
-  const reads = conversation(
+  const seen = conversation(
     on,
     [
       { role: 'assistant', text: fence(' version=flow@1', FIRST) },
@@ -185,10 +206,10 @@ test('a redraw with nothing new reads nothing, and a new row is read again', asy
   )
 
   await shown($, 'AssistantMessage', stalled)
-  const first = reads.count
+  const first = seen.count
   // The canvas invalidates every message on each frame it draws.
   await shown($, 'AssistantMessage', stalled)
-  expect(reads.count, 'a redraw read the conversation again').toBe(first)
+  expect(seen.count, 'a redraw read the conversation again').toBe(first)
 
   await $.session.append({
     message: { type: 'assistant', role: 'assistant', content: [{ type: 'text', text: 'more' }] },
@@ -197,6 +218,51 @@ test('a redraw with nothing new reads nothing, and a new row is read again', asy
     uuid: 'r1',
   })
   const words = await shown($, 'AssistantMessage', stalled)
-  expect(reads.count, 'a new row was not read').toBeGreaterThan(first)
+  expect(seen.count, 'a new row was not read').toBeGreaterThan(first)
   expect(words).toContain('flow@2 · Flow · parent flow@1')
+})
+
+test("what the freeze found about a graph is on that graph's label line", async ($, on) => {
+  // Stored with its parent taken out, then drawn: the drawing's own line comes
+  // second and would take the status line from the freeze's.
+  const stored = fence(' version=orphan@1', ORPHAN)
+  mock.clock(on)
+  const seen = conversation(on, [{ role: 'assistant', text: stored }], [ORPHAN])
+
+  await $.session.append({
+    message: {
+      type: 'assistant',
+      role: 'assistant',
+      content: [{ type: 'text', text: fence(' parent=nothing-here@4', ORPHAN) }],
+    },
+    door: 'response',
+    origin: { kind: 'model', model: 'm' },
+    uuid: 'r1',
+  })
+  const words = await shown($, 'AssistantMessage', stored)
+
+  expect(words).toContain(
+    'orphan@1 · Orphan · parent=nothing-here@4 names no version in the conversation; stored as a new graph, orphan@1',
+  )
+  expect(seen.statuses.join('\n')).not.toContain('drew')
+})
+
+test("a drawing's size and the room it had go to the debug log alone", async ($, on) => {
+  const stored = fence(' version=flow@1', FIRST)
+  const seen = conversation(on, [{ role: 'assistant', text: stored }], [FIRST])
+
+  await shown($, 'AssistantMessage', stored)
+
+  expect(seen.debug.join('\n')).toContain('drew 10x3 as cells in 80 cols · flow@1')
+  expect(seen.statuses.join('\n')).not.toContain('drew')
+  expect(seen.notices).toEqual([])
+})
+
+test('a version named on its own line that the conversation lacks is said on that message', async ($, on) => {
+  const seen = conversation(on, [{ role: 'assistant', text: fence(' version=flow@1', FIRST) }], [FIRST])
+
+  const words = await shown($, 'AssistantMessage', 'graph flow@7')
+
+  expect(words).toContain('flow@7 is not in this conversation')
+  expect(seen.statuses).toEqual([])
 })

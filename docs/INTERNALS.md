@@ -726,8 +726,8 @@ room because a picture scales to its column. It records the room per source in
 `drawnIn`, and a canvas later opened on that source passes `--fit <room>` so
 the pane lays it out the same way round the transcript drew it, rather than
 judging by the narrower pane. A frame wider than the room after that is not
-drawn; the fence shows as source and the status line says
-`<size> in <room> cols`.
+drawn; the fence shows as source with a line under it saying
+`not drawn — <size> in <room> cols`.
 
 ## 6. Fences: what counts as a graph in a message
 
@@ -829,7 +829,8 @@ name the first.
 
 One check reports, never changes anything: `unknown`, each `name@n` in the
 reply's prose, outside fences, of a graph here that is no version here. The
-mod puts it on the status line after a dropped `parent=`, which comes first. `labelled` rewrites its info string: any `version=`, `parent=`,
+mod says it under the reply's drawing; a dropped `parent=` it says on that
+graph's line. `labelled` rewrites its info string: any `version=`, `parent=`,
 `hash=` or `branch=` is removed, then `version=<label>` and, with a parent,
 `parent=<exact label>` are written; other words keep their place. Only info
 strings change, and freezing a frozen reply returns it unchanged.
@@ -1204,8 +1205,10 @@ as presented and as approved, and the `<system-reminder>` sections of any
 other tool result, as the user's. A prompt sent while the model answers
 arrives there, after the output of the tool that was running; a graph the
 tool itself printed is no version. Text blocks earlier in the same reply are
-history for later ones. A dropped `parent=` sets the
-status line. Any failure stores the reply as the model wrote it.
+history for later ones. A dropped `parent=`, or a label in the prose that
+names no version, is kept by the text stored (`found`) for the reply's
+drawing: the dropped parent on that graph's line, the label under the
+message. Any failure stores the reply as the model wrote it.
 
 **`prompt.submit`** mends a prompt holding a fence with `parent=`
 (`NAMES_A_PARENT`), passing the conversation, and the canvas's line and graph
@@ -1257,6 +1260,18 @@ listing is kept (`numbered`) until a row is appended, a session starts, or a
 compaction starts or ends: a compaction's messages arrive by the hook's
 answer, not as appended rows. A plan's graph, never frozen, takes its label
 from the listing too.
+
+**Where the person is told things.** Each kind of message has one home,
+chosen by how long it has to last: a fact about one graph on that graph's line
+(`versionLine`: version, title, parent, what was left out, a dropped
+`parent=`); why a message was not drawn, or a label its prose names that is no
+version, on a dim line under the engine's own drawing of that message
+(`withNote`); an event the person might want, a reply stored unlabelled, as a
+notice in the transcript (`$.ui.log`, never sent to the model); an outcome of
+an action, a canvas send or `/graph` skipping a version, as a toast; and what
+is only for development, a drawing's size and room, a plan's versions, to the
+debug log (`{ to: 'debug' }`). Nothing goes on the status line: one slot, the
+next report takes it.
 
 **Plans.** `prompt.attachment` on `plan_mode` appends `PLAN_DIAGRAMS`, telling
 plan mode that a non-linear plan's steps go in a fence. `ui.render` on the

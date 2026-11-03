@@ -214,6 +214,13 @@ type Described = { hash: string; about: string; title?: string; left?: string }
 const described = new Map<string, Described>()
 
 /**
+ * What the freeze found about each reply it stored, by the text stored: a
+ * dropped `parent=` is about one graph, said on that graph's line; a label in
+ * the prose that names no version is about the message, said under it.
+ */
+const found = new Map<string, { version?: string; said: string }>()
+
+/**
  * Asks the engine what a source is, spawning on a cache miss.
  *
  * For a command, a tool call or a canvas send. A render hook reads
@@ -259,15 +266,21 @@ function readDescribed(stdout: string): { said?: Described; body: string } {
 /**
  * The line shown with a drawing: its version first, as the word a person gives
  * `/graph`, then its title, then its parent, which the fence holds and the
- * person otherwise never sees, then what the drawing left out. A graph that is
- * no version, a person's own sketch, shows the rest.
+ * person otherwise never sees, then what the drawing left out, then what the
+ * freeze found about it. A graph that is no version, a person's own sketch,
+ * shows the rest.
  */
-function versionLine(said: Described, version: { version?: string; parent?: string } = {}): string {
+function versionLine(
+  said: Described,
+  version: { version?: string; parent?: string } = {},
+  found?: string,
+): string {
   return [
     version.version,
     said.title,
     version.parent === undefined ? undefined : `parent ${version.parent}`,
     said.left ? `left out: ${said.left}` : undefined,
+    found,
   ]
     .filter(part => part !== undefined)
     .join(' · ')
@@ -736,14 +749,14 @@ async function fillPrompt($: EngineInterface, payload: string) {
   try {
     emitted = JSON.parse(payload)
   } catch {
-    $.ui.status('graph: the canvas answered something unreadable')
+    $.ui.toast('graph: the canvas answered something unreadable')
     return
   }
   if (typeof emitted.graph !== 'string') return
   const graph = emitted.graph
   const hash = (await describe($, graph))?.hash
   if (hash === undefined) {
-    $.ui.status('graph: the edited graph did not read — the engine refused it')
+    $.ui.toast('graph: the edited graph did not read — the engine refused it')
     return
   }
   const changed = typeof emitted.changes === 'string' && emitted.changes ? emitted.changes : 'edited'
@@ -758,7 +771,7 @@ async function fillPrompt($: EngineInterface, payload: string) {
   if (same !== undefined) {
     filled = undefined
     await $.prompt.fill({ text: `graph ${same.version} — ${changed}${where}`, mode: 'replace' })
-    $.ui.status(`graph: ${same.version} put in the prompt by label — edit it or send it`)
+    $.ui.toast(`graph: ${same.version} put in the prompt by label — edit it or send it`)
   } else {
     // The parent goes in the fence's info string, where lineage reads it: the
     // canvas knows exactly which version it opened, so nothing is guessed. The
@@ -775,7 +788,7 @@ async function fillPrompt($: EngineInterface, payload: string) {
       text: `${line}\n\n\`\`\`graph${parent}\n${graph.trimEnd()}\n\`\`\``,
       mode: 'replace',
     })
-    $.ui.status(`graph: ${name ?? 'the graph'} put in the prompt in full — edit it or send it`)
+    $.ui.toast(`graph: ${name ?? 'the graph'} put in the prompt in full — edit it or send it`)
   }
   // Closed, because the pane keeps the keys while it is open: the Enter that
   // sends the prompt would rename a node instead. No call hands them back.
@@ -905,6 +918,22 @@ function fits(frame: Frame | undefined, room: number): boolean {
 }
 
 /**
+ * A message ligament did not draw, as the engine draws it, with a line under it
+ * saying why: on the message it is about, where it stays, rather than on the
+ * status line, which the next report takes.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as `draw`'s.
+async function withNote($: EngineInterface, e: any, next: (input: unknown) => unknown, why: string) {
+  const { Box, Text } = $.ui.resolve(e)
+  return (
+    <Box flexDirection="column">
+      {await next(e)}
+      <Text dimColor>{why}</Text>
+    </Box>
+  )
+}
+
+/**
  * Draws the fences in one message's text, whoever wrote it.
  *
  * Shared by the assistant's messages and the person's: a canvas fills the
@@ -929,19 +958,16 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
     // running.
     const source = (await graphsIn($, false)).find(g => g.version === label)?.source
     if (source === undefined) {
-      $.ui.status(`graph: ${label} is not in this conversation — ${GONE}`)
-      return next(e)
+      return withNote($, e, next, `${label} is not in this conversation — ${GONE}`)
     }
     const room = e.viewport?.columns ?? FALLBACK_COLUMNS
     const { frame, error } = await frameFor($, source, kindFor(e.surface), room)
     if (frame === undefined) {
-      $.ui.status(`graph: ${label} did not draw — ${error}`)
-      return next(e)
+      return withNote($, e, next, `${label} did not draw — ${error}`)
     }
     if (!fits(frame, room)) {
       const size = frame.kind === 'cells' ? `${frame.columns}x${frame.rows}` : `${frame.columns} wide`
-      $.ui.status(`graph: ${label} not drawn — ${size} in ${room} cols`)
-      return next(e)
+      return withNote($, e, next, `${label} not drawn — ${size} in ${room} cols`)
     }
     const { Box, Markdown, Text } = $.ui.resolve(e)
     return (
@@ -965,14 +991,13 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
   try {
     parts = (await piecesOf($, [text]))[0] ?? []
   } catch (error) {
-    $.ui.status(`graph: not drawn — ${String(error)}`)
-    return next(e)
+    return withNote($, e, next, `not drawn — ${String(error)}`)
   }
   // A code block that is not a graph is the ordinary case, not worth a line.
   if (!parts.some(p => p.kind === 'graph')) return next(e)
   parts = await asNumbered($, parts)
   if (parts.some(p => p.kind === 'prose' && p.text.length > TEXT_MAX)) {
-    $.ui.status('graph: a prose run past what Markdown takes')
+    $.ui.log('graph: a prose run past what Markdown takes', { to: 'debug' })
     return next(e)
   }
 
@@ -993,8 +1018,7 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
     .join(' ')
   if (!drawn.some(f => fits(f, room))) {
     const why = sizes ? `${sizes} in ${room} cols` : answers.find(a => a?.error)?.error ?? 'nothing drew'
-    $.ui.status(`graph: not drawn — ${why}`)
-    return next(e)
+    return withNote($, e, next, `not drawn — ${why}`)
   }
 
   const { Box, Markdown, Text } = $.ui.resolve(e)
@@ -1006,7 +1030,11 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
       // it to `/graph`, and beside it what the drawing leaves out of what was
       // written.
       const said = saids[i]
-      const line = said === undefined ? '' : versionLine(said, part)
+      const about = found.get(text)
+      const line =
+        said === undefined
+          ? ''
+          : versionLine(said, part, about?.version === part.version ? about?.said : undefined)
       if (line) {
         children.push(
           <Text key={`r${i}`} dimColor>
@@ -1030,10 +1058,17 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
     if (prose) children.push(<Markdown key={`p${i}`} text={prose} />)
   })
 
-  $.ui.status(
-    `graph: drew ${sizes} as ${kind} in ${room} cols · ${versions
-      .filter(v => v !== undefined)
-      .join(' ')}`,
+  const note = found.get(text)
+  if (note !== undefined && note.version === undefined) {
+    children.push(
+      <Text key="found" dimColor>
+        {note.said}
+      </Text>,
+    )
+  }
+  $.ui.log(
+    `graph: drew ${sizes} as ${kind} in ${room} cols · ${versions.filter(v => v !== undefined).join(' ')}`,
+    { to: 'debug' },
   )
 
   return <Box flexDirection="column">{children}</Box>
@@ -1113,11 +1148,10 @@ async function drawPlan($: EngineInterface, e: any, next: (input: unknown) => un
   try {
     drawn = await drawnPlan($, plan, room)
   } catch (error) {
-    $.ui.status(`graph: plan not drawn — ${String(error)}`)
-    return next(e)
+    return withNote($, e, next, `plan not drawn — ${String(error)}`)
   }
   const { text, versions } = drawn
-  if (versions.length > 0) $.ui.status(`graph: plan ${versions.join(' ')}`)
+  if (versions.length > 0) $.ui.log(`graph: plan ${versions.join(' ')}`, { to: 'debug' })
   if (approved) return next({ ...e, props: { ...e.props, output: { ...output, plan: text } } })
   if (text.length > TEXT_MAX) return next(e)
 
@@ -1155,7 +1189,7 @@ async function newestThatDraws(
     const drawn = await frameFor($, graph.source, 'rows')
     if (drawn.frame !== undefined) {
       if (skipped.length > 0) {
-        $.ui.status(`graph: opened ${graph.version}, skipped ${skipped.join(', ')} — ${error}`)
+        $.ui.toast(`graph: opened ${graph.version}, skipped ${skipped.join(', ')} — ${error}`)
       }
       return graph
     }
@@ -1282,14 +1316,16 @@ async function freeze($: EngineInterface, history: Said[], text: string): Promis
   // fence no longer shows what was written: a `parent=` that named nothing
   // and was taken out; a label in the prose that names no version.
   const dropped = links.find(link => typeof link.unresolved === 'string')
+  const stored = typeof frozen.text === 'string' ? frozen.text : text
   if (dropped) {
-    $.ui.status(
-      `graph: parent=${dropped.unresolved} names no version in the conversation; stored as a new graph, ${dropped.version}`,
-    )
+    remember(found, stored, {
+      version: dropped.version,
+      said: `parent=${dropped.unresolved} names no version in the conversation; stored as a new graph, ${dropped.version}`,
+    })
   } else if (unknown.length > 0) {
-    $.ui.status(`graph: the reply names ${unknown.join(', ')}, which is no version in the conversation`)
+    remember(found, stored, { said: `the reply names ${unknown.join(', ')}, which is no version in the conversation` })
   }
-  return typeof frozen.text === 'string' ? frozen.text : text
+  return stored
 }
 
 /**
@@ -1383,7 +1419,7 @@ export const register: Register = (on, options) => {
     // is numbered as the conversation is read, `parent=` and all, which is
     // what writing it in now would have done.
     if (read === undefined) {
-      $.ui.status('graph: stored unlabelled — the conversation could not be read in time')
+      $.ui.log('graph: stored unlabelled — the conversation could not be read in time')
       return next(e)
     }
     // Blocks earlier in this row are history for the later ones.
