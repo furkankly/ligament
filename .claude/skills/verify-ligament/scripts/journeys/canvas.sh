@@ -60,6 +60,34 @@ clickOn parse
 "$V" type q
 check canvas-close "$V" expect-no-pane
 
+# The agent draws a version while a canvas is open on an older one. The send
+# lands last, so it takes the next number, and its parent stays what it edited.
+"$V" type 'Run the shell command sleep 15 with the Bash tool. After it finishes, reply with only one mermaid fence, opening line ```mermaid parent=verify-one, the newest version of the graph, title kept, plus ship --> agentnode[agentnode].'
+"$V" key enter
+sleep 4
+opened=$("$V" labels | grep -oE 'version=verify-one@[0-9]+' | sed 's/.*@//' | sort -n | tail -1)
+"$V" type '/graph verify-one'
+"$V" key enter
+sleep 4
+need 'the canvas opened while the agent is at work' "$V" expect-pane "verify-one@$opened · Verify one"
+clickOn reject
+"$V" type x
+agentDrew() {
+  local i
+  for i in $(seq 1 24); do
+    "$V" labels | grep -qE "^assistant: \`\`\`mermaid version=verify-one@$((opened + 1)) parent=" && return 0
+    sleep 5
+  done
+  echo "the agent drew no version while the canvas was open" >&2
+  return 1
+}
+need 'the agent drew a version while the canvas was open' agentDrew
+"$V" type s
+"$V" key enter
+"$V" wait branch >/dev/null
+check canvas-send-after-agent "$V" expect-label "^user: \`\`\`graph version=verify-one@$((opened + 2)) parent=verify-one@$opened\$"
+check canvas-send-after-agent-unique "$V" expect-unique-labels
+
 # An edit and the send pressed together, which the overlay posts as one: the
 # edit is in what is sent. Two keys, not `type xs`, which arrives as a paste.
 "$V" ask '/graph verify-one' burst >/dev/null
