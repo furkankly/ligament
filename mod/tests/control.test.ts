@@ -49,7 +49,11 @@ function world(on: On) {
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.close', () => ({ value: {} }))
-  on('ui.blit', () => ({ value: {} }))
+  const blits: string[] = []
+  on('ui.blit', (_, e) => {
+    blits.push(e.key)
+    return { value: {} }
+  })
   on('ui.status', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
 
@@ -84,6 +88,7 @@ function world(on: On) {
 
   return {
     writes,
+    blits,
     /** The most control-file writes ever in flight together. */
     mostAtOnce: () => most,
     /** Holds every control-file write until the returned call lets them go. */
@@ -225,6 +230,24 @@ test('while a name is being typed, `s` and `q` are text', async ($, on) => {
   await settle()
 
   expect(toChild(files.writes)).toEqual(['key s', 'key q'])
+  files.say('exit')
+})
+
+test('a same-sized frame paints in place, unless the mode the hint reads has changed', async ($, on) => {
+  const { files } = await opened($, on)
+  const before = files.blits.length
+
+  files.say(`10 3 normal ${BLANK}`)
+  await settle()
+  expect(files.blits.length, 'the same mode paints in place').toBe(before + 1)
+
+  files.say(`10 3 editing ${BLANK}`)
+  await settle()
+  expect(files.blits.length, 'a change of mode redraws the pane').toBe(before + 1)
+
+  files.say(`10 3 editing ${BLANK}`)
+  await settle()
+  expect(files.blits.length, 'and it paints in place again').toBe(before + 2)
   files.say('exit')
 })
 

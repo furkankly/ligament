@@ -51,6 +51,7 @@ read -r srow scol < <(at ship)
 
 clickOn fail
 "$V" key enter
+check canvas-rename-hint "$V" expect-pane 'typing a name'
 "$V" key backspace backspace backspace backspace
 "$V" type reject
 "$V" key enter
@@ -69,6 +70,19 @@ check canvas-undo "$V" expect-pane 'build'
 "$V" type U
 check canvas-redo "$V" expect-pane --absent 'build'
 
+# A new node, from the selection, named as it is made. With no name it is gone.
+clickOn ship
+"$V" type a
+check canvas-add-names "$V" expect-pane 'typing a name'
+"$V" key enter
+check canvas-add-unnamed "$V" expect-pane --absent '▌'
+check canvas-add-unnamed-hint "$V" expect-pane --absent 'typing a name'
+check canvas-add-unnamed-selection "$V" expect-pane '●ship●'
+"$V" type a
+"$V" type notify
+"$V" key enter
+check canvas-add "$V" expect-pane 'notify'
+
 "$V" type s
 check canvas-send-prompt "$V" expect-screen '^❯.{1,2}graph verify-one — '
 "$V" key enter
@@ -77,6 +91,7 @@ check canvas-send-stored "$V" expect-label '^user: ```graph version=verify-one@2
 check canvas-send-connect "$V" expect-label '^user: graph verify-one@2 — .*connected `parse` to `ship`'
 check canvas-send-rename "$V" expect-label '^user: graph verify-one@2 — .*renamed `fail` to `reject`'
 check canvas-send-mark "$V" expect-label '^user: graph verify-one@2 — .*marked `parse` done'
+check canvas-send-add "$V" expect-label '^user: graph verify-one@2 — .*added `notify`.*connected .*`ship` to `notify`'
 check canvas-send-delete "$V" expect-label '^user: graph verify-one@2 — .*removed `build`'
 
 # The model may answer the send by drawing a version of its own, which is then

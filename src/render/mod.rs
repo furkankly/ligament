@@ -67,21 +67,33 @@ pub fn natural_within(
     look: &Look,
     columns: Option<u16>,
 ) -> Result<(Flow, Drawing), crate::Error> {
+    natural_with_direction(graph, look, columns).map(|(flow, drawing, _)| (flow, drawing))
+}
+
+/// [`natural_within`], and which way the drawing it kept runs, for a canvas that
+/// goes on placing nodes in it.
+pub fn natural_with_direction(
+    graph: &crate::Graph,
+    look: &Look,
+    columns: Option<u16>,
+) -> Result<(Flow, Drawing, crate::graph::Direction), crate::Error> {
     let draw = |graph: &crate::Graph| -> Result<Option<(Flow, Drawing)>, crate::Error> {
         let mut flow = graph.to_flow(look)?;
         Ok(natural(&mut flow, look).map(|drawing| (flow, drawing)))
     };
     let drawn = draw(graph)?.ok_or_else(|| crate::Error::Parse("the graph drew nothing".into()))?;
     if columns.is_none_or(|c| drawn.1.area.width <= c) {
-        return Ok(drawn);
+        return Ok((drawn.0, drawn.1, graph.direction));
     }
     let turned = crate::Graph {
         direction: graph.direction.turned(),
         ..graph.clone()
     };
     Ok(match draw(&turned)? {
-        Some(other) if other.1.area.width < drawn.1.area.width => other,
-        _ => drawn,
+        Some(other) if other.1.area.width < drawn.1.area.width => {
+            (other.0, other.1, turned.direction)
+        }
+        _ => (drawn.0, drawn.1, graph.direction),
     })
 }
 
@@ -407,6 +419,19 @@ mod tests {
         let (_, as_written) = natural_within(&graph, &look, None).unwrap();
         let (_, roomy) = natural_within(&graph, &look, Some(500)).unwrap();
         assert_eq!(roomy.area, as_written.area);
+    }
+
+    /// A canvas places new nodes in the drawing it was given, so it is told which
+    /// way that runs: not the way the graph was written, once it is turned.
+    #[test]
+    fn the_direction_said_is_the_one_drawn() {
+        use crate::graph::Direction;
+        let graph = crate::read(ACROSS).unwrap().graph;
+        let look = Look::default();
+        let (.., roomy) = natural_with_direction(&graph, &look, Some(500)).unwrap();
+        assert_eq!(roomy, Direction::LeftToRight);
+        let (.., fitted) = natural_with_direction(&graph, &look, Some(40)).unwrap();
+        assert_eq!(fitted, Direction::TopToBottom);
     }
 
     /// Too wide for its room, a graph is drawn the other way round, and the

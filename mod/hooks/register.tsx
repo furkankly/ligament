@@ -743,13 +743,17 @@ async function switchPicture($: EngineInterface) {
   $.ui.invalidate('ui.render')
 }
 
-/** Paints a frame in place, falling back to a redraw when the size changed. */
+/**
+ * Paints a frame in place, falling back to a redraw when the size changed, or
+ * the mode, which the hint under the picture says and a blit cannot reach.
+ */
 async function paint($: EngineInterface, next: NonNullable<typeof frame>) {
   const isSameSize = frame?.columns === next.columns && frame.rows === next.rows
+  const isSameMode = frame?.isEditing === next.isEditing
   frame = next
   // Only a Raster can be blitted; any other frame is a redraw, or reaches the
   // overlay in reply to its next post, whichever comes first.
-  if (isSameSize && next.kind === 'cells') {
+  if (isSameSize && isSameMode && next.kind === 'cells') {
     const { deny } = await $.ui.blit({ requestId: PANE, key: 'graph', cells: next.picture })
     if (deny === undefined) return
   }

@@ -63,7 +63,9 @@ use crate::graph::Flow;
 use rataflow::{HandleStyle, TextContent};
 use ratatui::widgets::BorderType;
 
-use crate::graph::{Edge, Error, GLYPHS, Graph, Look, Node, UNCHANGED, prefix_of, quoted};
+use crate::graph::{
+    Direction, Edge, Error, GLYPHS, Graph, Look, Node, UNCHANGED, prefix_of, quoted,
+};
 use crate::input::Event;
 use crate::render;
 
@@ -152,6 +154,13 @@ const MARK_KEY: &str = "x";
 const UNDO_KEY: &str = "u";
 const REDO_KEY: &str = "U";
 
+/// The key that adds a node. Unbound in rataflow's keymap, and text while a name
+/// is being typed.
+const ADD_KEY: &str = "a";
+
+/// Cells between a node and one added from it, room for the arrow to read as one.
+const ADD_GAP: f64 = 6.0;
+
 /// The key that shows every key. Unbound in rataflow's keymap, and text while a
 /// name is being typed.
 const KEYMAP_KEY: &str = "?";
@@ -160,6 +169,7 @@ const KEYMAP_KEY: &str = "?";
 /// short for all of it cuts from the end. `s` and `q` are the host's, and listed
 /// here because a person does not care whose they are.
 const KEYMAP: &[(&str, &str)] = &[
+    ("a", "add a node, from the selected one"),
     ("drag", "move a node"),
     ("handle", "drag from one to connect"),
     ("enter", "rename"),
@@ -184,9 +194,13 @@ const CARET: char = '▌';
 ///
 /// rataflow draws whatever a node's content is and routes pointers and keys,
 /// but nothing in it types — so the mode, the caret and the resize are ours.
+#[derive(Clone)]
 struct Editing {
     node_id: String,
     text: String,
+    /// What was selected before a new node took the selection, to go back to if
+    /// it is never named.
+    selected_before: Vec<String>,
 }
 
 /// Every node's title, by id: what the person sees named, without the glyph,
@@ -273,6 +287,31 @@ impl History {
     }
 }
 
+/// A name was just committed: a step if it changed anything. A node added and
+/// never named was a change of mind, so it goes, with its edge, and the selection
+/// goes back to what it was. Only that: the last step would bring back an older
+/// selection, since a selection is no step.
+fn named(
+    history: &mut History,
+    renamed: &Editing,
+    flow: &mut Flow,
+    titles: &mut Titles,
+    classes: &Classes,
+) {
+    let id = renamed.node_id.as_str();
+    let is_new = !history.now.titles.contains_key(id);
+    if is_new && titles.get(id).is_none_or(String::is_empty) {
+        flow.remove_node(id);
+        titles.remove(id);
+        flow.clear_selection();
+        for was in &renamed.selected_before {
+            flow.toggle_node_selection(was);
+        }
+    } else if *titles != history.now.titles {
+        history.record(flow, titles, classes);
+    }
+}
+
 /// Whether what the flow reported finishes an edit of the graph. A drag counts
 /// when it ends, so one drag is one step.
 fn is_edit(response: &rataflow::EventResponse) -> bool {
@@ -291,7 +330,7 @@ fn is_edit(response: &rataflow::EventResponse) -> bool {
 /// Runs until the control file says `quit` or the host goes away.
 pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
     // The graph stays as written, `graph` below; only its layout is turned.
-    let (mut flow, _) = render::natural_within(graph, &options.look, options.fit)?;
+    let (mut flow, _, runs) = render::natural_with_direction(graph, &options.look, options.fit)?;
     let mut titles: Titles = graph
         .nodes
         .iter()
@@ -362,6 +401,7 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                     }
                     // While renaming, keys are text and the graph does not see
                     // them; the pointer still belongs to the canvas.
+                    let renaming = editing.clone();
                     if let Some(key) = typed(&event)
                         && edit(
                             &mut flow,
@@ -372,10 +412,24 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                             &options.look,
                         )
                     {
-                        // A rename is one step, taken when it is committed.
-                        if editing.is_none() && titles != history.now.titles {
-                            history.record(&flow, &titles, &classes);
+                        // A rename is one step, taken when it is committed, and
+                        // an add is the same step as the name it is given.
+                        if let (Some(renamed), None) = (&renaming, &editing) {
+                            named(&mut history, renamed, &mut flow, &mut titles, &classes);
                         }
+                        is_dirty = true;
+                        continue;
+                    }
+                    if typed(&event).as_deref() == Some(ADD_KEY) {
+                        add(
+                            &mut flow,
+                            &mut editing,
+                            &mut titles,
+                            &classes,
+                            graph,
+                            runs,
+                            &options.look,
+                        );
                         is_dirty = true;
                         continue;
                     }
@@ -579,7 +633,12 @@ fn receipt(now: &Graph, opened: &Graph, flow: &Flow, titles: &Titles) -> String 
     let edited = |id: &str| {
         let was = opened.nodes.iter().find(|n| n.id == id);
         let is = now.nodes.iter().find(|n| n.id == id);
-        matches!((was, is), (Some(was), Some(is)) if was.title != is.title || was.class != is.class)
+        match (was, is) {
+            (Some(was), Some(is)) => was.title != is.title || was.class != is.class,
+            // Its clause is the one that says it was added.
+            (None, Some(_)) => true,
+            _ => false,
+        }
     };
     let selected: Vec<String> = flow
         .nodes()
@@ -724,6 +783,7 @@ fn edit(
         *editing = Some(Editing {
             node_id: node_id.clone(),
             text,
+            selected_before: Vec::new(),
         });
         return true;
     };
@@ -778,6 +838,146 @@ fn paste(
         look,
     );
     true
+}
+
+/// Adds a node with its name open: connected from the selected node if exactly
+/// one is selected, and otherwise on its own in the middle of the view.
+///
+/// It stays out of the history until it is named, in [`named`]. An id the graph
+/// opened with is not reused, even after a delete: the send would read the new
+/// node as the old one changed.
+fn add(
+    flow: &mut Flow,
+    editing: &mut Option<Editing>,
+    titles: &mut Titles,
+    classes: &Classes,
+    opened: &Graph,
+    runs: Direction,
+    look: &Look,
+) {
+    let selected: Vec<String> = flow
+        .nodes()
+        .filter(|n| n.selected)
+        .map(|n| n.id.clone())
+        .collect();
+    let from = match selected.as_slice() {
+        [only] => Some(only.clone()),
+        _ => None,
+    };
+    let selected_before = selected.clone();
+    let is_taken = |id: &str| flow.node(id).is_some() || opened.nodes.iter().any(|n| n.id == id);
+    let id = (1..)
+        .map(|i| format!("n{i}"))
+        .find(|id| !is_taken(id))
+        .expect("the numbers do not run out");
+    let (x, y) = free_place(flow, from.as_deref(), runs, look);
+
+    let mut node = rataflow::Node::from_text(id.as_str(), (x, y), "");
+    node.content.border_type = crate::graph::border_of(None);
+    if flow.add_node(node).is_err() {
+        return;
+    }
+    if let Some(source) = from {
+        flow.add_edge_from_connection(
+            rataflow::Connection {
+                source,
+                source_handle: None,
+                target: id.clone(),
+                target_handle: None,
+            },
+            crate::route::Line::default(),
+        );
+    }
+    bring_into_view(flow, x, y, look);
+    flow.clear_selection();
+    flow.select_node(&id);
+    titles.insert(id, String::new());
+    edit(flow, editing, titles, classes, EDIT_KEY, look);
+    if let Some(open) = editing {
+        open.selected_before = selected_before;
+    }
+}
+
+/// The room a new node may come to fill: as wide as a name can wrap at.
+fn new_node_size(look: &Look) -> (f64, f64) {
+    (look.max_label as f64 + 2.0, 3.0)
+}
+
+/// Where a new node goes: past `from`, the way the graph is drawn to run, or the
+/// middle of the view. Then along the other axis until nothing is in its way, so
+/// its name has room to grow.
+///
+/// `runs` rather than the edges' own directions, whose sum a loop's back edges
+/// can turn against the graph, and then the arrow points backwards.
+fn free_place(flow: &Flow, from: Option<&str>, runs: Direction, look: &Look) -> (f64, f64) {
+    let (width, height) = new_node_size(look);
+    let from_box = from.and_then(|id| flow.node_bounds(id));
+    let (mut x, mut y) = match &from_box {
+        Some(b) => match runs {
+            Direction::LeftToRight => (b.x() + b.width() + ADD_GAP, b.y()),
+            Direction::RightToLeft => (b.x() - width - ADD_GAP, b.y()),
+            Direction::TopToBottom => (b.x(), b.y() + b.height() + ADD_GAP),
+            Direction::BottomToTop => (b.x(), b.y() - height - ADD_GAP),
+        },
+        None => {
+            let area = flow.canvas_area();
+            let middle = flow.viewport.canvas_to_world(rataflow::Position::new(
+                f64::from(area.width) / 2.0,
+                f64::from(area.height) / 2.0,
+            ));
+            (middle.x, middle.y)
+        }
+    };
+    let is_free = |x: f64, y: f64| {
+        flow.nodes().all(|n| {
+            flow.node_bounds(&n.id).is_none_or(|b| {
+                x + width + 1.0 <= b.x()
+                    || b.x() + b.width() + 1.0 <= x
+                    || y + height + 1.0 <= b.y()
+                    || b.y() + b.height() + 1.0 <= y
+            })
+        })
+    };
+    // More steps than a pane has rows or a graph has room to be crowded in.
+    for _ in 0..256 {
+        if is_free(x, y) {
+            break;
+        }
+        if runs.is_vertical() {
+            x += width + 1.0;
+        } else {
+            y += height + 1.0;
+        }
+    }
+    (x, y)
+}
+
+/// Moves the camera the least that shows a new node's room, since the person is
+/// about to type into it.
+fn bring_into_view(flow: &mut Flow, x: f64, y: f64, look: &Look) {
+    let (width, height) = new_node_size(look);
+    let area = flow.canvas_area();
+    let zoom = flow.viewport.zoom;
+    let shift = |start: f64, size: f64, room: f64| {
+        let end = start + size;
+        if start < 0.0 || size > room {
+            -start
+        } else if end > room {
+            room - end
+        } else {
+            0.0
+        }
+    };
+    flow.viewport.x += shift(
+        x * zoom + flow.viewport.x,
+        width * zoom,
+        f64::from(area.width),
+    );
+    flow.viewport.y += shift(
+        y * zoom + flow.viewport.y,
+        height * zoom,
+        f64::from(area.height),
+    );
 }
 
 /// Puts `text` in the node and resizes the box around it.
@@ -1142,6 +1342,317 @@ mod tests {
         history.record(&flow, &titles, &classes);
         assert!(!history.redo(&mut flow, &mut titles, &mut classes));
         assert!(flow.nodes().any(|n| n.id == "b"), "the delete stays undone");
+    }
+
+    /// The selection is not a step, so it can have moved since the last one. A
+    /// change of mind about adding keeps it, and the next add starts from it.
+    #[test]
+    fn a_node_never_named_leaves_the_selection_as_it_was_since_the_last_step() {
+        let (graph, mut flow, mut titles, look) = opened(CHAIN, "c");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        flow.clear_selection();
+        flow.select_node("b");
+        let edges = flow.edges().len();
+
+        add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &mut classes,
+            &graph,
+            &look,
+            "",
+        );
+        assert!(flow.nodes().any(|n| n.id == "b" && n.selected), "still b");
+        assert!(
+            !flow.nodes().any(|n| n.id == "c" && n.selected),
+            "not the last step's c"
+        );
+        assert_eq!(flow.edges().len(), edges, "its edge went with it");
+
+        let id = add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &mut classes,
+            &graph,
+            &look,
+            "notify",
+        );
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert!(now.edges().iter().any(|e| e.from == "b" && e.to == id));
+    }
+
+    /// `a` as the loop runs it, then a name typed and committed.
+    fn add_named(
+        history: &mut History,
+        flow: &mut Flow,
+        titles: &mut Titles,
+        classes: &mut Classes,
+        graph: &Graph,
+        look: &Look,
+        name: &str,
+    ) -> String {
+        let mut editing = None;
+        add(
+            flow,
+            &mut editing,
+            titles,
+            classes,
+            graph,
+            graph.direction,
+            look,
+        );
+        let id = editing
+            .as_ref()
+            .map(|e: &Editing| e.node_id.clone())
+            .unwrap();
+        for c in name.chars() {
+            assert!(edit(
+                flow,
+                &mut editing,
+                titles,
+                classes,
+                &c.to_string(),
+                look
+            ));
+        }
+        let renamed = editing.clone().unwrap();
+        assert!(edit(flow, &mut editing, titles, classes, EDIT_KEY, look));
+        assert!(editing.is_none());
+        named(history, &renamed, flow, titles, classes);
+        id
+    }
+
+    #[test]
+    fn a_node_added_from_the_selection_is_connected_and_named_as_it_is_made() {
+        let (graph, mut flow, mut titles, look) = opened(CHAIN, "c");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let id = add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &mut classes,
+            &graph,
+            &look,
+            "notify",
+        );
+
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(
+            now.nodes.iter().find(|n| n.id == id).unwrap().title,
+            "notify"
+        );
+        assert!(now.edges().iter().any(|e| e.from == "c" && e.to == id));
+        // What goes out comes back, with the new node in it.
+        let back = crate::read(&now.to_mermaid()).unwrap().graph;
+        assert_eq!(back.to_mermaid(), now.to_mermaid());
+
+        let said = receipt(&now, &graph, &flow, &titles);
+        assert!(said.contains("added `notify`"), "{said}");
+        assert!(said.contains("connected `c` to `notify`"), "{said}");
+        assert!(!said.contains("selected"), "{said}");
+    }
+
+    #[test]
+    fn a_node_added_and_never_named_leaves_nothing_behind() {
+        let (graph, mut flow, mut titles, look) = opened(CHAIN, "c");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let before = sent(&flow, &graph, &titles, &classes);
+
+        let id = add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &mut classes,
+            &graph,
+            &look,
+            "",
+        );
+
+        assert!(flow.node(&id).is_none());
+        assert_eq!(sent(&flow, &graph, &titles, &classes), before);
+        assert!(flow.nodes().any(|n| n.id == "c" && n.selected), "as it was");
+        assert!(
+            !history.undo(&mut flow, &mut titles, &mut classes),
+            "a change of mind is no step to undo"
+        );
+    }
+
+    #[test]
+    fn an_added_node_and_its_name_are_one_step_to_undo() {
+        let (graph, mut flow, mut titles, look) = opened(CHAIN, "c");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let before = sent(&flow, &graph, &titles, &classes);
+        let id = add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &mut classes,
+            &graph,
+            &look,
+            "notify",
+        );
+        let with = sent(&flow, &graph, &titles, &classes);
+
+        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(sent(&flow, &graph, &titles, &classes), before);
+        assert!(flow.node(&id).is_none());
+
+        assert!(history.redo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(sent(&flow, &graph, &titles, &classes), with);
+    }
+
+    #[test]
+    fn with_nothing_selected_a_node_is_added_on_its_own() {
+        let (graph, mut flow, mut titles, look) = opened(CHAIN, "missing");
+        let _ = render::in_area(&mut flow, 80, 24);
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let edges = flow.edges().len();
+        let id = add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &mut classes,
+            &graph,
+            &look,
+            "alone",
+        );
+        assert!(flow.node(&id).is_some());
+        assert_eq!(flow.edges().len(), edges);
+    }
+
+    /// A new node goes the way the graph runs, and several from one node do not
+    /// land on each other.
+    #[test]
+    fn added_nodes_follow_the_flow_and_stay_clear_of_each_other() {
+        for (source, is_right) in [
+            ("flowchart LR\n a --> b\n", true),
+            ("flowchart TB\n a --> b\n", false),
+        ] {
+            let (graph, mut flow, mut titles, look) = opened(source, "b");
+            let mut classes = classes_of(&graph);
+            let mut history = History::new(&flow, &titles, &classes);
+            let b = flow.node_bounds("b").unwrap();
+            let mut ids = Vec::new();
+            for name in ["one", "two", "three"] {
+                flow.clear_selection();
+                flow.select_node("b");
+                ids.push(add_named(
+                    &mut history,
+                    &mut flow,
+                    &mut titles,
+                    &mut classes,
+                    &graph,
+                    &look,
+                    name,
+                ));
+            }
+            let first = flow.node_bounds(&ids[0]).unwrap();
+            if is_right {
+                assert!(
+                    first.x() >= b.x() + b.width(),
+                    "{first:?} is not right of {b:?}"
+                );
+            } else {
+                assert!(
+                    first.y() >= b.y() + b.height(),
+                    "{first:?} is not below {b:?}"
+                );
+            }
+            let boxes: Vec<_> = flow
+                .nodes()
+                .map(|n| flow.node_bounds(&n.id).unwrap())
+                .collect();
+            for (i, p) in boxes.iter().enumerate() {
+                for q in &boxes[i + 1..] {
+                    let apart = p.x() + p.width() <= q.x()
+                        || q.x() + q.width() <= p.x()
+                        || p.y() + p.height() <= q.y()
+                        || q.y() + q.height() <= p.y();
+                    assert!(apart, "{p:?} overlaps {q:?} in {source}");
+                }
+            }
+        }
+    }
+
+    /// A loop's back edges run against the graph, and can outweigh the ones with
+    /// it. A new node still goes the way the graph is written to run, or its arrow
+    /// points backwards.
+    #[test]
+    fn a_graph_with_back_edges_still_adds_forwards() {
+        let source = "flowchart LR\n a --> b\n b --> c\n c --> a\n c --> b\n";
+        let (graph, mut flow, mut titles, look) = opened(source, "b");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let b = flow.node_bounds("b").unwrap();
+        let id = add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &mut classes,
+            &graph,
+            &look,
+            "next",
+        );
+        let new = flow.node_bounds(&id).unwrap();
+        assert!(
+            new.x() >= b.x() + b.width(),
+            "{new:?} is not right of {b:?}"
+        );
+    }
+
+    /// The send reads an id it opened with as that node changed, so a new node
+    /// never takes one, even after the node that had it is deleted.
+    #[test]
+    fn a_new_node_does_not_take_the_id_of_one_deleted() {
+        let (graph, mut flow, mut titles, look) = opened("flowchart LR\n n1 --> n2\n", "n1");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        press(&mut flow, "delete");
+        history.record(&flow, &titles, &classes);
+        let id = add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &mut classes,
+            &graph,
+            &look,
+            "fresh",
+        );
+        assert_eq!(id, "n3");
+    }
+
+    /// The person is about to type into it, so it cannot be off the edge.
+    #[test]
+    fn an_added_node_is_brought_into_view() {
+        let (graph, mut flow, mut titles, look) = opened(CHAIN, "c");
+        let _ = render::in_area(&mut flow, 30, 12);
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let id = add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &mut classes,
+            &graph,
+            &look,
+            "notify",
+        );
+        let b = flow.node_bounds(&id).unwrap();
+        let area = flow.canvas_area();
+        let left = b.x() * flow.viewport.zoom + flow.viewport.x;
+        let right = left + b.width() * flow.viewport.zoom;
+        assert!(
+            left >= 0.0 && right <= f64::from(area.width),
+            "{left}..{right} in {}",
+            area.width
+        );
     }
 
     /// Going back is about the graph: the camera stays where the person put it.

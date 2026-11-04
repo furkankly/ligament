@@ -988,6 +988,13 @@ handling, then to rataflow:
   append, `backspace` deletes, any other named key is swallowed (so an arrow does
   not pan the camera), and `enter` or `esc` commits the trimmed text into
   `Titles`. While editing the frame's mode is `editing`.
+- `a` (`ADD_KEY`) adds a node with its name open, connected from the selected
+  node if exactly one is selected, else alone in the middle of the view. It goes
+  `ADD_GAP` past that node the way the drawing runs, which is the direction
+  written unless the canvas turned it to fit, then along the other axis until its room is clear, and
+  the camera moves if that is off screen. Its id is the first free `n<k>`, never
+  one the graph opened with. Committing a name makes the add one history step;
+  committing none takes it away (`named`).
 - `?` (`KEYMAP_KEY`) draws `KEYMAP` over the frame with `render::keymap`, in the
   buffer so every surface shows it. Whatever input comes next, key or pointer,
   only closes it. `s` and `q` are the host's and still act.

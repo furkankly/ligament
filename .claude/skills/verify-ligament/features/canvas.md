@@ -14,6 +14,7 @@ which is stored with the next version number when sent.
 - `canvas-rename` `enter` on a selected node edits its name, `enter` again keeps the edit.
 - `canvas-mark` `x` steps the selected node through `done` ✓, `doing` ●, `skipped` ○, `failed` ✗.
 - `canvas-delete` `delete` removes the selected node.
+- `canvas-add` `a` adds a node connected from the selected one, with its name open; `enter` on no name takes it away again.
 - `canvas-undo` `u` takes the last edit back: `delete`'s node returns.
 - `canvas-redo` `U` makes it again.
 - `canvas-send` `s` closes the pane and puts `graph <name> — <changes> (parent <name>@n)` and the graph in the prompt; sending stores it as `<name>@n+1`.

@@ -91,7 +91,7 @@ impl Direction {
 
     /// Whether ranks stack vertically, which decides whether equal node widths
     /// matter. See [`Graph::to_flow`].
-    fn is_vertical(self) -> bool {
+    pub(crate) fn is_vertical(self) -> bool {
         matches!(self, Self::TopToBottom | Self::BottomToTop)
     }
 }
