@@ -18,7 +18,6 @@ include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 # terminal, so crossterm would be weight for no gain.
 rataflow = { path = "../rataflow", default-features = false, features = [
   "dagre",
-  "serde",
 ] }
 # Pinned to what rataflow builds against: Buffer and Color cross the boundary,
 # so two versions would be two incompatible types.

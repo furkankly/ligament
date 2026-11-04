@@ -33,9 +33,6 @@ const GROUP_HEADER: f64 = 1.0;
 /// nodes by [`crate::route`].
 pub type Flow = rataflow::Flow<TextContent, Line>;
 
-/// A [`Flow`] as it crosses the stateless protocol.
-pub type FlowSnapshot = rataflow::FlowSnapshot<TextContent, Line>;
-
 use ratatui::style::Style;
 use ratatui::widgets::BorderType;
 use serde::{Deserialize, Serialize};
@@ -910,10 +907,8 @@ pub fn cut(line: &str, max: usize) -> String {
 /// Applies everything that is presentation rather than graph data.
 ///
 /// A snapshot carries nodes, edges and the viewport — deliberately, since style
-/// is the app's and not the graph's. So none of this survives a round trip, and
-/// every entry point has to put it back: [`Graph::to_flow`] on the way in, and
-/// `wire::apply` after rebuilding from a snapshot. Forgetting it there is
-/// invisible until a handle swallows a click.
+/// is the app's and not the graph's. So none of this survives a round trip: a
+/// flow rebuilt from a snapshot needs it again, or a handle swallows a click.
 pub fn dress(mut flow: Flow) -> Flow {
     // A handle draws its own character over the node's border, so it has to be
     // the border's own line or it punches a hole in it. The border type is read

@@ -1,10 +1,10 @@
 //! A canvas that stays alive, so rataflow keeps its own interaction state.
 //!
-//! A drag in flight, an edge preview following the cursor, a selection box and
-//! undo history are none of them in a snapshot, so the stateless `apply` path
-//! cannot carry them, and rebuilding them outside rataflow would be a worse
-//! state machine than the one already there. So the canvas is a process with a
-//! `Flow` in it, and the host does nothing but forward input and paint frames.
+//! A drag in flight, an edge preview following the cursor and a selection box
+//! are none of them in a snapshot, and rebuilding them outside rataflow would
+//! be a worse state machine than the one already there. So the canvas is a
+//! process with a `Flow` in it, and the host does nothing but forward input and
+//! paint frames.
 //!
 //! # Input arrives in a file
 //!
@@ -64,8 +64,8 @@ use rataflow::{HandleStyle, TextContent};
 use ratatui::widgets::BorderType;
 
 use crate::graph::{Edge, Error, GLYPHS, Graph, Look, Node, UNCHANGED, prefix_of, quoted};
+use crate::input::Event;
 use crate::render;
-use crate::wire::Event;
 
 /// How the canvas runs.
 pub struct Options {
@@ -258,7 +258,7 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                         dissolve_selected_groups(&mut flow);
                     }
                     let response = event.apply_to(&mut flow);
-                    crate::wire::settle(&mut flow, &response);
+                    crate::input::settle(&mut flow, &response);
                 }
             }
             is_dirty = true;
@@ -745,18 +745,18 @@ fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<Command> {
         }
         "pointer" => {
             let action = match words.next()? {
-                "down" => crate::wire::PointerAction::Down,
-                "drag" => crate::wire::PointerAction::Drag,
-                "up" => crate::wire::PointerAction::Up,
-                "moved" => crate::wire::PointerAction::Moved,
-                "scrollup" => crate::wire::PointerAction::ScrollUp,
-                "scrolldown" => crate::wire::PointerAction::ScrollDown,
+                "down" => crate::input::PointerAction::Down,
+                "drag" => crate::input::PointerAction::Drag,
+                "up" => crate::input::PointerAction::Up,
+                "moved" => crate::input::PointerAction::Moved,
+                "scrollup" => crate::input::PointerAction::ScrollUp,
+                "scrolldown" => crate::input::PointerAction::ScrollDown,
                 _ => return None,
             };
             let button = match words.next()? {
-                "right" => crate::wire::Button::Right,
-                "middle" => crate::wire::Button::Middle,
-                _ => crate::wire::Button::Left,
+                "right" => crate::input::Button::Right,
+                "middle" => crate::input::Button::Middle,
+                _ => crate::input::Button::Left,
             };
             let x = words.next()?.parse().ok()?;
             let y = words.next()?.parse().ok()?;
@@ -773,8 +773,8 @@ fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<Command> {
 }
 
 /// Modifier words in any order; anything else is ignored.
-fn mods<'a>(words: impl Iterator<Item = &'a str>) -> crate::wire::Mods {
-    let mut mods = crate::wire::Mods::default();
+fn mods<'a>(words: impl Iterator<Item = &'a str>) -> crate::input::Mods {
+    let mut mods = crate::input::Mods::default();
     for word in words {
         match word {
             "ctrl" => mods.ctrl = true,
@@ -789,7 +789,7 @@ fn mods<'a>(words: impl Iterator<Item = &'a str>) -> crate::wire::Mods {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire::{Button, PointerAction};
+    use crate::input::{Button, PointerAction};
 
     /// A canvas on `source` with `id` selected, as `run` would set one up.
     fn opened(source: &str, id: &str) -> (Graph, Flow, Titles, Look) {
@@ -949,7 +949,7 @@ mod tests {
             mods: Default::default(),
         };
         let response = delete.apply_to(&mut flow);
-        crate::wire::settle(&mut flow, &response);
+        crate::input::settle(&mut flow, &response);
         assert!(flow.node_bounds("ci").is_none());
         let after = [
             flow.node_bounds("lint").unwrap(),

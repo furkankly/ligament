@@ -1,12 +1,12 @@
 //! The CLI a host drives. Every subcommand but `canvas` is a filter, stdin or
 //! a file to stdout; `canvas` runs until told to stop. See `USAGE`.
 //!
-//! Arguments are parsed by hand: eight subcommands and a handful of flags do not
+//! Arguments are parsed by hand: six subcommands and a handful of flags do not
 //! justify a dependency, and the engine stays small enough to spawn per call.
 
 use std::io::Read;
 
-use ligament::{Parsed, canvas, fence, graph::Look, lineage, read, render, wire};
+use ligament::{Parsed, canvas, fence, graph::Look, lineage, read, render};
 
 const USAGE: &str = "\
 ligament — graphs as an interaction surface for coding agents
@@ -16,8 +16,6 @@ usage:
                                             draw a graph (default --text)
   ligament normalize [file]                 one graph's canonical mermaid
   ligament hash [file]                      one graph's content hash and what it is
-  ligament open [--columns N --rows M] [f]  start a canvas on a graph
-  ligament apply [file]                     replay a gesture, redraw
   ligament fences [file]                    which parts of messages are graphs
   ligament lineage --freeze [file]          write each version's label and parent
   ligament lineage --mend [file]            number a canvas send as it is sent
@@ -37,8 +35,6 @@ reads stdin when no file is given.
              draws a graph learns what it is without parsing it twice
   --columns  the room the drawing has: one wider than that is drawn the
              other way round as well, and the narrower kept
-  open    takes the same, and answers as apply does
-  apply   takes a JSON request: { snapshot, columns, rows, events }
   fences  takes a JSON array of message texts; answers one array per text
           of its pieces in order, { kind: prose, text } or { kind: graph,
           fence, body, version?, parent? }, which join back to the text
@@ -106,15 +102,8 @@ fn main() {
             text(rest, "--columns").and_then(|c| c.parse().ok()),
             &look,
         ),
-        "open" => open_command(
-            &source,
-            number(rest, "--columns", 80),
-            number(rest, "--rows", 24),
-            &look,
-        ),
         "normalize" => normalize_command(&source),
         "hash" => read(&source).map(|g| about(&g)).map_err(|e| e.to_string()),
-        "apply" => apply_command(&source),
         "fences" => fences_command(&source),
         "lineage" if rest.iter().any(|a| a == "--mend") => mend_command(&source),
         "lineage" if rest.iter().any(|a| a == "--carry") => carry_command(&source),
@@ -209,18 +198,6 @@ fn render_command(
         Some(name) => name + &picture,
         None => picture,
     })
-}
-
-fn open_command(source: &str, columns: u16, rows: u16, look: &Look) -> Result<String, String> {
-    let graph = read(source).map_err(|e| e.to_string())?.graph;
-    let response = wire::open(&graph, columns, rows, look).map_err(|e| e.to_string())?;
-    serde_json::to_string(&response).map_err(|e| e.to_string())
-}
-
-fn apply_command(source: &str) -> Result<String, String> {
-    let request: wire::Request = serde_json::from_str(source).map_err(|e| e.to_string())?;
-    let response = wire::apply(request).map_err(|e| e.to_string())?;
-    serde_json::to_string(&response).map_err(|e| e.to_string())
 }
 
 fn fences_command(source: &str) -> Result<String, String> {

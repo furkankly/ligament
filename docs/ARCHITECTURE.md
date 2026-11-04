@@ -68,9 +68,9 @@ One format in the middle, one layout engine, four emitters, two seams.
 | `src/route.rs` | edges routed around the nodes, from where the nodes are |
 | `src/render/` | geometry to pixels: `text` rows, a packed `cells` grid, `runs`, `svg` |
 | `src/render/mod.rs` | `natural` (crop to ink), `in_area`, `center`, the `Drawing` type |
-| `src/wire.rs` | the stateless protocol: `open` once, `apply` per gesture |
-| `src/canvas.rs` | the stateful one: a process that holds a live flow |
-| `src/main.rs` | the CLI: eight subcommands, and no logic of its own |
+| `src/canvas.rs` | a process that holds a live flow |
+| `src/input.rs` | the person's pointer and keys, handed to that flow |
+| `src/main.rs` | the CLI: six subcommands, and no logic of its own |
 | `mod/` | the Claude Code plugin |
 | `mod/skills/draw/` | when a graph is worth drawing, which is judgement, not code |
 
@@ -85,8 +85,6 @@ whatever its consumer reads best.
 | Boundary | Format |
 | :- | :- |
 | model ↔ transcript, `graph` tool, filled prompt | mermaid |
-| host ↔ engine, stateless | JSON (`Request` / `Response`) |
-| engine → another renderer | JSON (`FlowSnapshot`) |
 | engine → a surface | packed cells, or monospace rows |
 | host → canvas child | `<seq> <verb> [args]` lines |
 
@@ -362,13 +360,8 @@ Two drawings of one layout, because the element tables differ by surface.
 
 **Above the raster.** A vector renderer does not want a cell buffer — it wants
 the geometry. That is the second seam, and it already exists as data:
-rataflow's `FlowSnapshot` serialises ids, positions and dimensions, which is
-what `ligament open` answers with today:
-
-```json
-{"snapshot":{"nodes":[{"id":"parse","position":{"x":21.0,"y":3.0},
-  "width":18.0,"height":3.0, ...}],"edges":[...],"viewport":{...}}}
-```
+rataflow's `FlowSnapshot`, with its `serde` feature, serialises ids, positions
+and dimensions. Nothing here emits it today.
 
 React Flow's own node shape is `{ id, position: {x, y}, data: { label } }` and
 its edge shape is `{ id, source, target }`. So a desktop renderer is a
@@ -453,8 +446,8 @@ known size, and the last error. Everything else the mod needs, it computes.
 
 A gesture cannot be replayed from a snapshot. The snapshot carries nodes, edges,
 viewport and per-node selection; it does not carry drag state, the edge preview
-being pulled, a box selection in progress, or undo. A stateless protocol —
-`open` once, `apply` per gesture — cannot express a drag.
+being pulled, or a box selection in progress, so a call per gesture cannot
+express a drag.
 
 So `ligament canvas` holds a live `Flow` for as long as the pane is open. Two
 pipes, because a child's stdin is written once and closed:
@@ -477,9 +470,6 @@ pipes, because a child's stdin is written once and closed:
   line `emitted {"changes": …, "graph": …}`: the diff line and the mermaid,
   JSON-encoded so a multi-line graph fits one line. Nothing is written to disk
   on the way out, so no control line can name a path for the child to write.
-
-`src/wire.rs` keeps the stateless protocol for hosts that cannot hold a
-process. The Claude Code mod does not use it.
 
 **First-frame sizing.** The pane's real size is known only once it has drawn, so
 `/graph` opens the pane and holds the graph; the pane's render hook records the

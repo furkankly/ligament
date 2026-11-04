@@ -26,7 +26,7 @@ src/paint.rs      the colours `classDef`, `style` and `linkStyle` ask for
 src/route.rs      edges routed around the nodes, from where the nodes are
 src/render/       geometry to pixels: text rows, or a packed cell grid
 src/canvas.rs     a live Flow behind a pane: control file in, frames out
-src/wire.rs       the stateless protocol, for a host that cannot hold a process
+src/input.rs      the person's pointer and keys, handed to the canvas's flow
 src/main.rs       the CLI (`ligament --help`), and no logic of its own
 mod/              the Claude Code plugin; mod/skills/draw/ is when to draw
 ```
@@ -81,4 +81,4 @@ mod actually runs.
 
 [Conventional Commits](https://www.conventionalcommits.org/), lowercase
 imperative subject. Scope is a module: `graph`, `mermaid`, `render`, `canvas`,
-`wire`, `cli`, `mod`, `docs`.
+`input`, `cli`, `mod`, `docs`.

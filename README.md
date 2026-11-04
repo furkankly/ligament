@@ -84,17 +84,14 @@ ligament render [--text|--cells|--svg] [f]  # draw a graph
 ligament hash [file]                       # its content hash and one line about it
 ligament normalize [file]                 # its one canonical mermaid spelling
 ligament canvas --control PATH [--svg] [f]  # a live, editable canvas
-ligament open [--columns N --rows M] [f]  # stateless canvas: first frame
-ligament apply [file]                     # stateless canvas: replay a gesture
 ligament fences [file]                    # which parts of messages are graphs
 ligament lineage --freeze [file]          # write each version's label and parent
 ligament lineage --list [file]            # every version in a conversation
 ligament lineage --carry [file]           # what a compaction keeps of each graph
 ```
 
-Each takes the native JSON graph or mermaid flowchart source, except `apply`,
-which takes a JSON snapshot and gesture. `canvas` is what the plugin runs;
-`open` and `apply` are for a host that cannot keep a process alive.
+Each takes the native JSON graph or mermaid flowchart source. `canvas` is what
+the plugin runs.
 
 Reads stdin when given no file.
 

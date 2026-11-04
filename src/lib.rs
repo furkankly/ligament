@@ -15,35 +15,32 @@
 //! Two ways to run:
 //!
 //! - **One-shot filters.** [`render`] takes source and draws it, which is what
-//!   a transcript shows; [`wire::open`] and [`wire::apply`] replay a gesture
-//!   against a snapshot, for a host that cannot hold a process. Each is a
-//!   process per call, affordable because the round trip is about 3ms in
-//!   release.
+//!   a transcript shows. Each is a process per call, affordable because the
+//!   round trip is about 3ms in release.
 //! - **A canvas that stays alive.** [`canvas::run`] keeps a `Flow` for as long
 //!   as a pane is open, input through a control file and frames out on stdout,
-//!   because a drag in flight, an edge preview and an undo stack live in
-//!   rataflow and do not survive a snapshot. This is what the Claude Code mod
-//!   runs.
+//!   because a drag in flight and an edge preview live in rataflow and do not
+//!   survive a snapshot. This is what the Claude Code mod runs.
 //!
 //! Nothing here opens a terminal or needs a backend.
 //!
 //! # Layers
 //!
 //! [`graph`] is the format, [`mermaid`] an importer in front of it, [`render`]
-//! the projections, [`wire`] the stateless protocol and [`canvas`] the
-//! stateful one. Everything a host could plausibly do in its own language
+//! the projections, and [`canvas`] a live flow, with [`input`] what reaches it.
+//! Everything a host could plausibly do in its own language
 //! belongs here instead: a host is transport and presentation, and logic that
 //! drifts into it stops being testable.
 
 pub mod canvas;
 pub mod fence;
 pub mod graph;
+pub mod input;
 pub mod lineage;
 pub mod mermaid;
 pub mod paint;
 pub mod render;
 pub mod route;
-pub mod wire;
 
 pub use graph::{Direction, Edge, Error, Graph, Node};
 pub use mermaid::Parsed;

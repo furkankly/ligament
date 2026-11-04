@@ -1,36 +1,14 @@
-//! The stateless protocol: a snapshot and a gesture in, a snapshot and a
-//! drawing back.
-//!
-//! For a host that cannot hold a process. `open` and `apply` are pure
-//! functions, affordable per gesture because the whole round trip — spawn,
-//! parse, lay out, render, encode — is about 3ms in release. The Claude Code
-//! mod does not use them: it runs [`canvas`](crate::canvas), which keeps
-//! what a snapshot cannot. The [`Event`] type and [`settle`] are shared by
-//! both.
-//!
-//! # Why a sequence of events rather than one
-//!
-//! A snapshot carries nodes, edges, the viewport and per-node selection, but
-//! not rataflow's interaction state — the drag in flight, the half-drawn
-//! connection — so a `down` in one process is forgotten by the next. The
-//! client therefore sends the gesture, not the moment: the `down` that began
-//! it and the position now, replayed so rataflow's own state machine stays the
-//! only thing deciding what a drag means. What no gesture can carry — an edge
-//! preview, a box selection, undo — needs the canvas.
+//! The person's pointer and keys, in the words the control file gives them,
+//! handed to the [`canvas`](crate::canvas)'s flow.
 
 use rataflow::{
     EventResponse, FlowEvent, KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 
-use crate::graph::{Flow, FlowSnapshot};
-use serde::{Deserialize, Serialize};
-
-use crate::graph::Error;
-use crate::render;
+use crate::graph::Flow;
 
 /// Which button an event carries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Button {
     #[default]
     Left,
@@ -49,8 +27,7 @@ impl From<Button> for MouseButton {
 }
 
 /// What the pointer did, in the host's words.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerAction {
     Down,
     Drag,
@@ -61,13 +38,10 @@ pub enum PointerAction {
 }
 
 /// Modifier keys held, each absent unless true.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Mods {
-    #[serde(default)]
     pub ctrl: bool,
-    #[serde(default)]
     pub shift: bool,
-    #[serde(default)]
     pub alt: bool,
 }
 
@@ -82,23 +56,19 @@ impl From<Mods> for Modifiers {
 }
 
 /// One thing the person did.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Pointer {
         action: PointerAction,
-        #[serde(default)]
         button: Button,
         /// Cells from the region's top left; the host clamps its own edges.
         x: u16,
         y: u16,
-        #[serde(default, flatten)]
         mods: Mods,
     },
     Key {
         /// A named key (`up`, `enter`, `esc`, `tab`, …) or the character typed.
         key: String,
-        #[serde(default, flatten)]
         mods: Mods,
     },
 }
@@ -200,68 +170,6 @@ fn key_code(key: &str) -> KeyCode {
     }
 }
 
-/// What the host sends: where the graph stands, how much room there is, and the
-/// gesture to replay into it.
-#[derive(Debug, Deserialize)]
-pub struct Request {
-    pub snapshot: FlowSnapshot,
-    pub columns: u16,
-    pub rows: u16,
-    /// The gesture, oldest first. A click is one event; a drag step is the
-    /// `down` that began it and the position now.
-    #[serde(default)]
-    pub events: Vec<Event>,
-}
-
-/// What the host gets back: the graph as it now stands, and its picture.
-#[derive(Debug, Serialize)]
-pub struct Response {
-    pub snapshot: FlowSnapshot,
-    pub columns: u16,
-    pub rows: u16,
-    pub cells: String,
-}
-
-/// A canvas's first frame: a graph laid out, centred, and drawn.
-///
-/// The response is `apply`'s, so a host handles one shape for the whole
-/// lifetime of a pane: `open` once, `apply` per gesture.
-pub fn open(
-    graph: &crate::Graph,
-    columns: u16,
-    rows: u16,
-    look: &crate::graph::Look,
-) -> Result<Response, Error> {
-    let mut flow = graph.to_flow(look)?;
-    render::center(&mut flow);
-    Ok(draw(&mut flow, columns, rows))
-}
-
-/// Replays the gesture and redraws.
-pub fn apply(request: Request) -> Result<Response, Error> {
-    let mut flow = crate::graph::dress(Flow::from_snapshot(request.snapshot).map_err(Error::Flow)?);
-    // The region has to be known before the first event: hit testing turns
-    // cells into world positions, and that transform needs the canvas area.
-    let _ = render::in_area(&mut flow, request.columns, request.rows);
-    for event in &request.events {
-        let response = event.apply_to(&mut flow);
-        settle(&mut flow, &response);
-    }
-    Ok(draw(&mut flow, request.columns, request.rows))
-}
-
-/// The graph as it now stands, and its picture.
-fn draw(flow: &mut Flow, columns: u16, rows: u16) -> Response {
-    let drawing = render::in_area(flow, columns, rows);
-    let cells = render::cells::emit(&drawing);
-    Response {
-        snapshot: flow.to_snapshot(),
-        columns: cells.columns,
-        rows: cells.rows,
-        cells: cells.base64,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -350,45 +258,30 @@ mod tests {
     /// test is what notices if that tightening is ever undone.
     #[test]
     fn a_drag_moves_the_node_it_began_on() {
-        let opened = open(&graph(), 44, 16, &crate::graph::Look::default()).unwrap();
-        let b = opened
-            .snapshot
-            .nodes
-            .iter()
-            .find(|n| n.id == "b")
-            .unwrap()
-            .clone();
-        let vp = opened.snapshot.viewport;
+        let mut flow = graph().to_flow(&crate::graph::Look::default()).unwrap();
+        crate::render::center(&mut flow);
+        // Hit testing turns cells into world positions, which needs the area.
+        let _ = crate::render::in_area(&mut flow, 44, 16);
+        let b = flow.node("b").unwrap();
+        let was = b.position;
+        let vp = flow.viewport;
         let cx = (b.position.x * vp.zoom + vp.x + b.width / 2.0).round() as u16;
         let cy = (b.position.y * vp.zoom + vp.y + b.height / 2.0).round() as u16;
-        let request = Request {
-            snapshot: opened.snapshot.clone(),
-            columns: 44,
-            rows: 16,
-            events: vec![
-                Event::Pointer {
-                    action: PointerAction::Down,
-                    button: Button::Left,
-                    x: cx,
-                    y: cy,
-                    mods: Mods::default(),
-                },
-                Event::Pointer {
-                    action: PointerAction::Drag,
-                    button: Button::Left,
-                    x: cx + 6,
-                    y: cy,
-                    mods: Mods::default(),
-                },
-            ],
-        };
-        let after = apply(request).unwrap();
-        let moved = after.snapshot.nodes.iter().find(|n| n.id == "b").unwrap();
+        for (action, x) in [(PointerAction::Down, cx), (PointerAction::Drag, cx + 6)] {
+            let event = Event::Pointer {
+                action,
+                button: Button::Left,
+                x,
+                y: cy,
+                mods: Mods::default(),
+            };
+            let response = event.apply_to(&mut flow);
+            settle(&mut flow, &response);
+        }
+        let now = flow.node("b").unwrap().position;
         assert!(
-            moved.position.x > b.position.x,
-            "drag should move the node right: {:?} -> {:?}",
-            b.position,
-            moved.position
+            now.x > was.x,
+            "drag should move the node right: {was:?} -> {now:?}"
         );
     }
 }

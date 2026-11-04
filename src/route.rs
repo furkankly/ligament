@@ -29,7 +29,6 @@ use rataflow::{
     FloatingEdge, FloatingRoute, HandlePosition, Path, Position, Rect,
 };
 use ratatui::buffer::Buffer;
-use serde::{Deserialize, Serialize};
 
 use crate::graph::Flow;
 
@@ -82,16 +81,13 @@ const ROOM: i32 = 3;
 ///
 /// Landing on the perimeter keeps edges from different directions apart where
 /// they meet a node, and slides each end along the border as its node moves.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Line {
-    #[serde(flatten)]
     pub floating: FloatingEdge,
     /// Derived from the node places on every drawing, so it is not data.
-    #[serde(skip)]
     route: Option<Route>,
     /// Where the layout made room for the label, and the two boxes it was
     /// planned between: used while they stay where they were.
-    #[serde(skip)]
     planned: Option<Planned>,
 }
 
@@ -1154,7 +1150,7 @@ mod tests {
     /// before the render are for the boxes it draws.
     #[test]
     fn a_dragged_nodes_edges_are_routed_where_it_is() {
-        use crate::wire::{Button, Event, Mods, PointerAction};
+        use crate::input::{Button, Event, Mods, PointerAction};
         let graph = crate::read("flowchart TB\n a[alpha] --> b[beta]\n a --> c[gamma]")
             .unwrap()
             .graph;
@@ -1175,7 +1171,7 @@ mod tests {
             at(PointerAction::Drag, x + 12),
         ] {
             let response = event.apply_to(&mut flow);
-            crate::wire::settle(&mut flow, &response);
+            crate::input::settle(&mut flow, &response);
         }
         crate::render::in_area(&mut flow, 60, 20);
         let edge = flow.edges().iter().find(|e| e.target == "b").unwrap();

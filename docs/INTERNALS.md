@@ -466,8 +466,7 @@ Finally `dress(flow).with_theme(look.theme)`.
 
 ### `dress`: presentation that does not survive a snapshot
 
-`dress` is the one place presentation is put back; `to_flow` and `wire::apply`
-both call it:
+`dress` is the one place presentation is put on; `to_flow` calls it:
 
 - each node's handle style becomes the characters of its own border
   (`handle_chars(border_type)` reads `BorderType::border_symbols`: top
@@ -481,7 +480,7 @@ both call it:
 row reaches the target handle, the bottom row the source handle, and the middle
 row is body to drag. rataflow's default 1.5 covers all three rows (pressing the
 middle starts a connection); 0.5 makes the handles unhittable (a border press
-lands 0.5 away and the comparison is strict). `wire::tests::a_drag_moves_the_node_it_began_on`
+lands 0.5 away and the comparison is strict). `input::tests::a_drag_moves_the_node_it_began_on`
 notices if this is undone.
 
 Two choices are recorded in the `to_flow` doc as measured and rejected:
@@ -667,7 +666,7 @@ its own direction; only this drawing turns. Returns the flow too, for the
 palette.
 
 **`in_area(flow, columns, rows)`**: a fixed region in the flow's own viewport,
-for a canvas. `wire` uses it.
+for a canvas's tests.
 
 **`in_area_with_strip(flow, columns, rows, strip)`**: the canvas frame. The
 graph gets `rows - STRIP_ROWS` rows; below, a `─` rule in `muted`, then the
@@ -969,8 +968,8 @@ line.
 
 | Verb | Args | Effect |
 | :- | :- | :- |
-| `pointer` | `down\|drag\|up\|moved\|scrollup\|scrolldown` `left\|right\|middle` `x y` `[ctrl] [shift] [alt]` | a `wire::Event::Pointer` in cells from the region's top-left |
-| `key` | `<name or char>` `[ctrl] [shift] [alt]` | a `wire::Event::Key`; names include `up down left right enter tab backtab backspace delete esc home end pageup pagedown space` |
+| `pointer` | `down\|drag\|up\|moved\|scrollup\|scrolldown` `left\|right\|middle` `x y` `[ctrl] [shift] [alt]` | an `input::Event::Pointer` in cells from the region's top-left |
+| `key` | `<name or char>` `[ctrl] [shift] [alt]` | an `input::Event::Key`; names include `up down left right enter tab backtab backspace delete esc home end pageup pagedown space` |
 | `resize` | `cols rows [cell_aspect]` | new grid; a third word must be a positive finite number or the line is dropped |
 | `paste` | `<text>` | text pasted into the pane, its whitespace runs single spaces; typed into a title being renamed, ignored otherwise, since outside a rename every letter is a command |
 | `emit` | | write the graph as it stands (below) |
@@ -1004,7 +1003,7 @@ handling, then to rataflow:
 would drop the border type and colours) and resizes the box as `from_text`
 would; for a group it changes the one-line name and leaves the box alone.
 
-Every pointer and key response goes through `wire::settle`, which acts on what
+Every pointer and key response goes through `input::settle`, which acts on what
 rataflow reports rather than applies: a `ConnectionCompleted` adds an edge with a
 default `Line`, a `ReconnectionCompleted` reconnects it.
 
@@ -1051,23 +1050,6 @@ selected it appends `selected <titles>` (or is only that when nothing changed),
 because a selection at the moment of sending is usually the answer to a question
 asked as a graph. A selected node that was renamed or marked is left out of
 it: it was selected to be edited, and its clause already names it.
-
-### The stateless path (`src/wire.rs`)
-
-For a host that cannot hold a process. The mod does not use it.
-
-- `ligament open [--columns N --rows M] [source]`: `to_flow`, `center`, draw.
-- `ligament apply` reads `Request { snapshot, columns, rows, events }`.
-  `Flow::from_snapshot`, then `dress`, then one `in_area` render so hit testing
-  knows the canvas area, then each event through `apply_to` and `settle`, then
-  draw.
-
-Both answer `Response { snapshot, columns, rows, cells }` (cells as base64), so a
-host handles one shape: `open` once, `apply` per gesture. A gesture is sent
-whole (the `down` that began it and the position now) because a snapshot
-carries nodes, edges, viewport and selection but not the drag in flight.
-`Event` is JSON-tagged by `kind`: `{"kind":"pointer","action":"drag","button":"left","x":12,"y":4,"shift":true}`
-or `{"kind":"key","key":"enter"}`.
 
 ### The mod side (`mod/hooks/register.tsx`, `mod/hooks/canvas.tsx`)
 
@@ -1320,8 +1302,6 @@ default).
 | `render [--text\|--cells\|--svg] [--hash] [--columns N]` | mermaid or `Graph` JSON | `--text` (default): rows; `--cells`: `<cols> <rows> <base64>`; `--svg`: one `<svg>` line at natural size. With `--hash`, prefixed by `hash <g…>`, `title <title>` when it has one, `about <summary>` and, when anything was left out, `left <a> · <b>`. `--columns` turns a too-wide drawing |
 | `hash` | the same | those header lines only |
 | `normalize` | the same | `to_mermaid()`, the canonical spelling |
-| `open [--columns N --rows M]` | the same | `wire::Response` JSON (default 80 × 24) |
-| `apply` | `wire::Request` JSON | `wire::Response` JSON |
 | `canvas --control PATH [--columns --rows] [--svg [--cell-aspect A] \| --runs] [--fit N]` | mermaid or JSON | frames, `emitted` and `applied <seq>` lines until `quit`; prints nothing at exit |
 | `fences` | JSON array of message texts | per text, its pieces (`{kind: prose, text}` / `{kind: graph, fence, body, version?, parent?}`) |
 | `lineage --freeze \| --mend \| --list \| --carry` | JSON | see §7 |
