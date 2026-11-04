@@ -1794,7 +1794,7 @@ export const register: Register = (on, options) => {
             cells. The rest of the keys are the engine's, behind `?`. */}
         <Text dimColor wrap="truncate-end">
           {frame.isEditing
-            ? 'typing a name — enter to finish'
+            ? 'typing — enter to finish'
             : 'drag to move · handle to connect · s sends'}
         </Text>
         <Box flexDirection="row" columnGap={2}>

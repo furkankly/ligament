@@ -51,11 +51,23 @@ read -r srow scol < <(at ship)
 
 clickOn fail
 "$V" key enter
-check canvas-rename-hint "$V" expect-pane 'typing a name'
+check canvas-rename-hint "$V" expect-pane 'typing — enter'
 "$V" key backspace backspace backspace backspace
 "$V" type reject
 "$V" key enter
 check canvas-rename "$V" expect-pane 'reject'
+
+# An edge's label, on the `no` edge, whose ends stay until the send: selected,
+# says itself, typed over.
+clickOn '─no─'
+check canvas-edge-select "$V" expect-pane 'valid\? → reject'
+"$V" key enter
+check canvas-edge-hint "$V" expect-pane 'typing — enter'
+"$V" key backspace backspace
+"$V" type refused
+"$V" key enter
+check canvas-edge-label "$V" expect-pane 'refused'
+check canvas-edge-label-gone "$V" expect-pane --absent '─no─'
 
 clickOn parse
 "$V" type x
@@ -73,10 +85,10 @@ check canvas-redo "$V" expect-pane --absent 'build'
 # A new node, from the selection, named as it is made. With no name it is gone.
 clickOn ship
 "$V" type a
-check canvas-add-names "$V" expect-pane 'typing a name'
+check canvas-add-names "$V" expect-pane 'typing — enter'
 "$V" key enter
 check canvas-add-unnamed "$V" expect-pane --absent '▌'
-check canvas-add-unnamed-hint "$V" expect-pane --absent 'typing a name'
+check canvas-add-unnamed-hint "$V" expect-pane --absent 'typing — enter'
 check canvas-add-unnamed-selection "$V" expect-pane '●ship●'
 "$V" type a
 "$V" type notify
@@ -91,6 +103,7 @@ check canvas-send-stored "$V" expect-label '^user: ```graph version=verify-one@2
 check canvas-send-connect "$V" expect-label '^user: graph verify-one@2 — .*connected `parse` to `ship`'
 check canvas-send-rename "$V" expect-label '^user: graph verify-one@2 — .*renamed `fail` to `reject`'
 check canvas-send-mark "$V" expect-label '^user: graph verify-one@2 — .*marked `parse` done'
+check canvas-send-label "$V" expect-label '^user: graph verify-one@2 — .*relabelled `valid\?` to `reject`'
 check canvas-send-add "$V" expect-label '^user: graph verify-one@2 — .*added `notify`.*connected .*`ship` to `notify`'
 check canvas-send-delete "$V" expect-label '^user: graph verify-one@2 — .*removed `build`'
 

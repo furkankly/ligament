@@ -988,6 +988,9 @@ handling, then to rataflow:
   append, `backspace` deletes, any other named key is swallowed (so an arrow does
   not pan the camera), and `enter` or `esc` commits the trimmed text into
   `Titles`. While editing the frame's mode is `editing`.
+- `enter` on a selected edge types over its label the same way (`Typing::Label`),
+  drawn in place with the caret; an empty one takes the label away. The strip
+  says a selected edge's ends and its label, or how to give it one.
 - `a` (`ADD_KEY`) adds a node with its name open, connected from the selected
   node if exactly one is selected, else alone in the middle of the view. It goes
   `ADD_GAP` past that node the way the drawing runs, which is the direction
@@ -1115,8 +1118,8 @@ for a redraw. The pane shows, stacked in one box: the picture (`Raster` for
 cells on the terminal, `Svg` on the desktop, nothing for runs because the overlay
 draws them), and over it, absolutely positioned, a `Client` running
 `canvas.tsx`; then the `left out:` line when there is one; then a
-hint on its own row (`drag to move · handle to connect · s sends`, or `typing a
-name — enter to finish` in editing mode), then buttons `? keys` (which sends
+hint on its own row (`drag to move · handle to connect · s sends`, or `typing —
+enter to finish` in editing mode), then buttons `? keys` (which sends
 `key ?`), `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), on the desktop
 `v` to switch between runs and SVG (restarting the child), and `q` to close. A
 pane that moved to another surface than the child draws for says so rather than

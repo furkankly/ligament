@@ -170,9 +170,10 @@ const KEYMAP_KEY: &str = "?";
 /// here because a person does not care whose they are.
 const KEYMAP: &[(&str, &str)] = &[
     ("a", "add a node, from the selected one"),
+    ("click", "select a node or an edge"),
     ("drag", "move a node"),
     ("handle", "drag from one to connect"),
-    ("enter", "rename"),
+    ("enter", "rename a node, label an edge"),
     ("x", "mark done, doing, skipped, failed"),
     ("del", "remove"),
     ("u / U", "undo / redo"),
@@ -196,11 +197,20 @@ const CARET: char = '▌';
 /// but nothing in it types — so the mode, the caret and the resize are ours.
 #[derive(Clone)]
 struct Editing {
-    node_id: String,
+    target: Typing,
     text: String,
     /// What was selected before a new node took the selection, to go back to if
     /// it is never named.
     selected_before: Vec<String>,
+}
+
+/// What the text being typed goes into.
+#[derive(Clone)]
+enum Typing {
+    /// A node's title, by the node's id.
+    Title(String),
+    /// An edge's label, by the edge's id.
+    Label(String),
 }
 
 /// Every node's title, by id: what the person sees named, without the glyph,
@@ -287,7 +297,7 @@ impl History {
     }
 }
 
-/// A name was just committed: a step if it changed anything. A node added and
+/// Typing was just committed: a step if it changed anything. A node added and
 /// never named was a change of mind, so it goes, with its edge, and the selection
 /// goes back to what it was. Only that: the last step would bring back an older
 /// selection, since a selection is no step.
@@ -298,7 +308,16 @@ fn named(
     titles: &mut Titles,
     classes: &Classes,
 ) {
-    let id = renamed.node_id.as_str();
+    let id = match &renamed.target {
+        Typing::Title(id) => id.as_str(),
+        Typing::Label(id) => {
+            let label_of = |flow: &Flow| flow.edge(id).and_then(|e| e.label.clone());
+            if label_of(flow) != label_of(&history.now.flow) {
+                history.record(flow, titles, classes);
+            }
+            return;
+        }
+    };
     let is_new = !history.now.titles.contains_key(id);
     if is_new && titles.get(id).is_none_or(String::is_empty) {
         flow.remove_node(id);
@@ -517,7 +536,15 @@ fn paint(
         .as_deref()
         .and_then(|id| opened.nodes.iter().find(|n| n.id == id))
         .and_then(|n| n.detail.as_deref());
-    let strip = title.map(|title| render::Strip { title, detail });
+    let edge = edge_strip(flow, titles);
+    let strip = match (title, &edge) {
+        (Some(title), _) => Some(render::Strip { title, detail }),
+        (None, Some((ends, label))) => Some(render::Strip {
+            title: ends,
+            detail: Some(label),
+        }),
+        (None, None) => None,
+    };
     let mut drawing = render::in_area_with_strip(flow, columns, rows, strip);
     if screen.shows_keymap {
         render::keymap(&mut drawing, flow, KEYMAP);
@@ -550,6 +577,19 @@ fn paint(
     // A host reading lines wants each frame now, not when the pipe buffer fills.
     let _ = writeln!(out, "{}", screen.painted);
     let _ = out.flush();
+}
+
+/// What the strip says of a selected edge: its ends, and its label or how to
+/// give it one, since nothing else says an edge can be labelled.
+fn edge_strip(flow: &Flow, titles: &Titles) -> Option<(String, String)> {
+    let edge = flow.edges().iter().find(|e| e.selected)?;
+    let named = |id: &str| titles.get(id).cloned().unwrap_or_else(|| id.to_string());
+    let ends = format!("{} → {}", named(&edge.source), named(&edge.target));
+    let label = edge
+        .label
+        .clone()
+        .unwrap_or_else(|| "no label — enter to add one".to_string());
+    Some((ends, label))
 }
 
 /// The graph as it now stands, with what the flow cannot hold merged back in.
@@ -772,27 +812,49 @@ fn edit(
             .filter(|n| n.selected)
             .map(|n| n.id.clone())
             .collect();
-        let [node_id] = selected.as_slice() else {
-            return false;
-        };
-        // The caret opens where the name ends, so pressing the edit key by
+        let edges: Vec<String> = flow
+            .edges()
+            .iter()
+            .filter(|e| e.selected)
+            .map(|e| e.id.clone())
+            .collect();
+        // The caret opens where the text ends, so pressing the edit key by
         // accident costs a keystroke rather than a label.
-        let text = titles.get(node_id).cloned().unwrap_or_default();
-        let prefix = prefix_for(classes, node_id);
-        show(flow, node_id, &format!("{text}{CARET}"), &prefix, look);
+        let (target, text) = match (selected.as_slice(), edges.as_slice()) {
+            ([node_id], _) => (
+                Typing::Title(node_id.clone()),
+                titles.get(node_id).cloned().unwrap_or_default(),
+            ),
+            ([], [edge_id]) => (
+                Typing::Label(edge_id.clone()),
+                flow.edge(edge_id)
+                    .and_then(|e| e.label.clone())
+                    .unwrap_or_default(),
+            ),
+            _ => return false,
+        };
+        show_typing(flow, &target, &text, classes, look);
         *editing = Some(Editing {
-            node_id: node_id.clone(),
+            target,
             text,
             selected_before: Vec::new(),
         });
         return true;
     };
-    let prefix = prefix_for(classes, &open.node_id);
     match key {
         "esc" | EDIT_KEY => {
-            let title = open.text.trim().to_string();
-            show(flow, &open.node_id, &title, &prefix, look);
-            titles.insert(open.node_id.clone(), title);
+            let typed = open.text.trim().to_string();
+            match &open.target {
+                Typing::Title(id) => {
+                    let prefix = prefix_for(classes, id);
+                    show(flow, id, &typed, &prefix, look);
+                    titles.insert(id.clone(), typed);
+                }
+                // An edge with nothing to say has no label at all.
+                Typing::Label(id) => {
+                    flow.set_edge_label(id, (!typed.is_empty()).then_some(typed));
+                }
+            }
             *editing = None;
             return true;
         }
@@ -805,17 +867,20 @@ fn edit(
         // pan the camera out from under the title.
         _ => return true,
     }
-    show(
-        flow,
-        &open.node_id,
-        &format!("{}{CARET}", open.text),
-        &prefix,
-        look,
-    );
+    show_typing(flow, &open.target, &open.text, classes, look);
     true
 }
 
-/// Types pasted text into the title being renamed, and says whether there
+/// Draws the text being typed where it will end up, with the caret after it.
+fn show_typing(flow: &mut Flow, target: &Typing, text: &str, classes: &Classes, look: &Look) {
+    let shown = format!("{text}{CARET}");
+    match target {
+        Typing::Title(id) => show(flow, id, &shown, &prefix_for(classes, id), look),
+        Typing::Label(id) => flow.set_edge_label(id, Some(shown)),
+    }
+}
+
+/// Types pasted text into the title or label being typed, and says whether there
 /// was one. Control characters are dropped, so a pasted line break cannot end
 /// up inside a title.
 fn paste(
@@ -829,14 +894,7 @@ fn paste(
         return false;
     };
     open.text.extend(text.chars().filter(|c| !c.is_control()));
-    let prefix = prefix_for(classes, &open.node_id);
-    show(
-        flow,
-        &open.node_id,
-        &format!("{}{CARET}", open.text),
-        &prefix,
-        look,
-    );
+    show_typing(flow, &open.target, &open.text, classes, look);
     true
 }
 
@@ -1384,6 +1442,198 @@ mod tests {
         assert!(now.edges().iter().any(|e| e.from == "b" && e.to == id));
     }
 
+    const LABELLED: &str = "flowchart LR\n a[a] -->|yes| b[b]\n b --> c[c]\n";
+
+    /// A canvas on `LABELLED` with the edge leaving `from` selected.
+    fn on_edge(from: &str) -> (Graph, Flow, Titles, Look) {
+        let (graph, mut flow, titles, look) = opened(LABELLED, "missing");
+        let id = flow
+            .edges()
+            .iter()
+            .find(|e| e.source == from)
+            .map(|e| e.id.clone())
+            .unwrap();
+        flow.select_edge(&id);
+        (graph, flow, titles, look)
+    }
+
+    /// Keys as the loop hands them to [`edit`], ending with the commit's step.
+    fn typed_into(
+        history: &mut History,
+        flow: &mut Flow,
+        titles: &mut Titles,
+        classes: &Classes,
+        look: &Look,
+        keys: &[&str],
+    ) {
+        let mut editing = None;
+        for key in keys {
+            let renaming = editing.clone();
+            assert!(
+                edit(flow, &mut editing, titles, classes, key, look),
+                "{key}"
+            );
+            if let (Some(renamed), None) = (&renaming, &editing) {
+                named(history, renamed, flow, titles, classes);
+            }
+        }
+    }
+
+    fn label_from(flow: &Flow, from: &str) -> Option<String> {
+        flow.edges()
+            .iter()
+            .find(|e| e.source == from)?
+            .label
+            .clone()
+    }
+
+    #[test]
+    fn enter_on_a_selected_edge_gives_it_a_label() {
+        let (graph, mut flow, mut titles, look) = on_edge("b");
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let keys = ["enter", "o", "k", "space", "n", "o", "w", "enter"];
+        typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
+
+        assert_eq!(label_from(&flow, "b").as_deref(), Some("ok now"));
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(now.changes_since(&graph), "relabelled `b` to `c`");
+        assert!(
+            now.to_mermaid().contains("|ok now|"),
+            "{}",
+            now.to_mermaid()
+        );
+    }
+
+    #[test]
+    fn typing_on_an_edge_opens_at_its_label_and_can_change_it() {
+        let (graph, mut flow, mut titles, look) = on_edge("a");
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let keys = [
+            "enter",
+            "backspace",
+            "backspace",
+            "backspace",
+            "n",
+            "o",
+            "enter",
+        ];
+        typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
+        assert_eq!(label_from(&flow, "a").as_deref(), Some("no"));
+    }
+
+    #[test]
+    fn a_label_typed_away_leaves_no_label() {
+        let (graph, mut flow, mut titles, look) = on_edge("a");
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let keys = ["enter", "backspace", "backspace", "backspace", "enter"];
+        typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
+        assert_eq!(label_from(&flow, "a"), None);
+        let back = crate::read(&harvest(&flow, &graph, &titles, &classes).to_mermaid());
+        assert!(back.unwrap().graph.edges()[0].label.is_none());
+    }
+
+    #[test]
+    fn a_new_label_is_a_step_and_an_unchanged_one_is_not() {
+        let (graph, mut flow, mut titles, look) = on_edge("a");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+
+        typed_into(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &classes,
+            &look,
+            &["enter", "enter"],
+        );
+        assert!(
+            !history.undo(&mut flow, &mut titles, &mut classes),
+            "nothing changed"
+        );
+
+        let keys = [
+            "enter",
+            "backspace",
+            "backspace",
+            "backspace",
+            "n",
+            "o",
+            "enter",
+        ];
+        typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
+        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(label_from(&flow, "a").as_deref(), Some("yes"));
+        assert!(history.redo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(label_from(&flow, "a").as_deref(), Some("no"));
+    }
+
+    #[test]
+    fn a_selected_edge_says_its_ends_and_its_label_or_how_to_give_one() {
+        let (graph, flow, titles, _) = on_edge("a");
+        let _ = graph;
+        assert_eq!(
+            edge_strip(&flow, &titles),
+            Some(("a → b".to_string(), "yes".to_string()))
+        );
+        let (_, flow, titles, _) = on_edge("b");
+        let (_, label) = edge_strip(&flow, &titles).unwrap();
+        assert!(label.contains("enter"), "{label}");
+    }
+
+    /// Whatever a person types in a label comes back from the mermaid it goes
+    /// out as.
+    #[test]
+    fn a_label_with_mermaids_own_marks_survives_a_send() {
+        let (graph, mut flow, mut titles, look) = on_edge("b");
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let mut editing = None;
+        assert!(edit(
+            &mut flow,
+            &mut editing,
+            &mut titles,
+            &classes,
+            "enter",
+            &look
+        ));
+        assert!(paste(
+            &mut flow,
+            &mut editing,
+            &classes,
+            "a|b \"c\" --> d",
+            &look
+        ));
+        let renamed = editing.clone().unwrap();
+        assert!(edit(
+            &mut flow,
+            &mut editing,
+            &mut titles,
+            &classes,
+            "enter",
+            &look
+        ));
+        named(&mut history, &renamed, &mut flow, &mut titles, &classes);
+
+        let now = harvest(&flow, &graph, &titles, &classes);
+        let back = crate::read(&now.to_mermaid()).unwrap();
+        assert!(
+            back.left.is_empty(),
+            "left out: {:?}\n{}",
+            back.left,
+            now.to_mermaid()
+        );
+        let edge = back
+            .graph
+            .edges()
+            .into_iter()
+            .find(|e| e.from == "b")
+            .unwrap();
+        assert_eq!(edge.label.as_deref(), Some("a|b \"c\" --> d"));
+    }
+
     /// `a` as the loop runs it, then a name typed and committed.
     fn add_named(
         history: &mut History,
@@ -1406,7 +1656,9 @@ mod tests {
         );
         let id = editing
             .as_ref()
-            .map(|e: &Editing| e.node_id.clone())
+            .map(|e: &Editing| match &e.target {
+                Typing::Title(id) | Typing::Label(id) => id.clone(),
+            })
             .unwrap();
         for c in name.chars() {
             assert!(edit(
