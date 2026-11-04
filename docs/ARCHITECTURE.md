@@ -464,10 +464,12 @@ pipes, because a child's stdin is written once and closed:
   leaves behind: an unparseable object, or a line to skip.
 - **Out: frames on stdout.** `<cols> <rows> <mode> <base64 cells>`, emitted only
   when the drawing changed — the host repaints in place, so an unchanged frame
-  is a wasted write and a wasted blit. `mode` is `graph` or `editing`, which is
-  how the host knows a title is being typed into. And, answering `emit`, one
-  line `emitted {"changes": …, "graph": …}`: the diff line and the mermaid,
-  JSON-encoded so a multi-line graph fits one line. Nothing is written to disk
+  is a wasted write and a wasted blit. `mode` is `graph` or `editing`, for the
+  host's hint. And, when `s` is pressed and nothing is being typed, one line
+  `emitted {"changes": …, "graph": …}`: the diff line and the mermaid,
+  JSON-encoded so a multi-line graph fits one line; on `q`, likewise, `close`.
+  The child decides because only it knows the mode: `a` then `q` can reach the
+  host in one post, ahead of any frame saying a name is open. Nothing is written to disk
   on the way out, so no control line can name a path for the child to write.
 
 **First-frame sizing.** The pane's real size is known only once it has drawn, so

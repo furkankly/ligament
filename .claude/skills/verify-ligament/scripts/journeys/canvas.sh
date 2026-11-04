@@ -106,6 +106,14 @@ check canvas-add-names "$V" expect-pane 'typing — enter'
 check canvas-add-unnamed "$V" expect-pane --absent '▌'
 check canvas-add-unnamed-hint "$V" expect-pane --absent 'typing — enter'
 check canvas-add-unnamed-selection "$V" expect-pane '●ship●'
+# `a` and a name starting with a command's letter, pressed together, which the
+# overlay posts as one.
+"$V" key a q
+check canvas-add-letter-not-close "$V" expect-pane 'q▌'
+"$V" key backspace enter
+"$V" key a s
+check canvas-add-letter-not-send "$V" expect-pane 's▌'
+"$V" key backspace enter
 "$V" type a
 "$V" type notify
 "$V" key enter

@@ -28,15 +28,16 @@
 //! <cols> <rows> <mode> <base64 cells>
 //! ```
 //!
-//! `mode` is `graph` or `editing`. The host needs it because focus is
-//! all-or-nothing: once a click gives the region the keyboard, every key goes
-//! there, so a host that wants `q` to close the pane has to know whether `q` is
-//! a command or a letter typed into a node's name. Only the flow knows that.
+//! `mode` is `graph` or `editing`, for the host's hint under the picture.
 //!
-//! And, answering `emit`, the graph as it now stands:
+//! And, on `s`, the graph as it now stands, or on `q`, that the pane should close,
+//! unless text is being typed, when each is a letter. Focus is all-or-nothing:
+//! once a click gives the region the keyboard, every key comes here, and only
+//! this loop knows which it is.
 //!
 //! ```text
 //! emitted {"changes": "<one line>", "graph": "<mermaid>"}
+//! close
 //! ```
 //!
 //! And after each read that applied something, the highest `seq` applied, so
@@ -132,8 +133,6 @@ enum Command {
     /// Text pasted into the pane: typed into a title being renamed, and
     /// ignored otherwise, since outside a rename every letter is a command.
     Paste(String),
-    /// Write the graph as it now stands to stdout.
-    Emit,
     /// The host is done with this canvas.
     Quit,
 }
@@ -157,6 +156,13 @@ const REDO_KEY: &str = "U";
 /// The key that reads and edits the selected node's detail. Unbound in rataflow's
 /// keymap, and text while something is being typed.
 const DETAIL_KEY: &str = "d";
+
+/// The keys that send the graph to the prompt and close the pane, which only the
+/// host can do. Decided here rather than there, since whether one is a command or
+/// a letter of a name depends on keys ahead of it the host has not yet heard the
+/// answer to: `a` then `q` in one post would close the pane.
+const SEND_KEY: &str = "s";
+const CLOSE_KEY: &str = "q";
 
 /// The key that adds a node. Unbound in rataflow's keymap, and text while a name
 /// is being typed.
@@ -378,6 +384,31 @@ fn named(
     }
 }
 
+/// What to tell the host for `key`, if it is one of the host's: never while text
+/// is being typed, when it is a letter.
+fn for_the_host(
+    key: &str,
+    is_typing: bool,
+    flow: &Flow,
+    opened: &Graph,
+    titles: &Titles,
+    classes: &Classes,
+) -> Option<String> {
+    match key {
+        _ if is_typing => None,
+        CLOSE_KEY => Some("close".to_string()),
+        SEND_KEY => {
+            let now = harvest(flow, opened, titles, classes);
+            let line = serde_json::json!({
+                "changes": receipt(&now, opened, flow, titles),
+                "graph": now.to_mermaid(),
+            });
+            Some(format!("emitted {line}"))
+        }
+        _ => None,
+    }
+}
+
 /// Whether what the flow reported finishes an edit of the graph. A drag counts
 /// when it ends, so one drag is one step.
 fn is_edit(response: &rataflow::EventResponse) -> bool {
@@ -426,17 +457,6 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
             applied = seq;
             match command {
                 Command::Quit => return Ok(()),
-                Command::Emit => {
-                    let now = harvest(&flow, graph, &titles, &classes);
-                    let line = serde_json::json!({
-                        "changes": receipt(&now, graph, &flow, &titles),
-                        "graph": now.to_mermaid(),
-                    });
-                    let mut out = std::io::stdout().lock();
-                    let _ = writeln!(out, "emitted {line}");
-                    let _ = out.flush();
-                    continue;
-                }
                 Command::Resize {
                     columns: c,
                     rows: r,
@@ -453,6 +473,15 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                     continue;
                 }
                 Command::Input(event) => {
+                    let host_key = typed(&event).and_then(|key| {
+                        for_the_host(&key, editing.is_some(), &flow, graph, &titles, &classes)
+                    });
+                    if let Some(line) = host_key {
+                        let mut out = std::io::stdout().lock();
+                        let _ = writeln!(out, "{line}");
+                        let _ = out.flush();
+                        continue;
+                    }
                     // Open, the keymap covers the graph, so whatever comes next
                     // only closes it: a key or a click must not act on what the
                     // person cannot see.
@@ -1212,7 +1241,6 @@ fn commands(text: &str) -> Vec<(u64, Command)> {
 fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<Command> {
     match words.next()? {
         "quit" => Some(Command::Quit),
-        "emit" => Some(Command::Emit),
         // The rest of the line, its words joined by single spaces: the
         // control file is one command a line.
         "paste" => {
@@ -1872,6 +1900,21 @@ mod tests {
             "d",
             &look
         ));
+    }
+
+    /// The host cannot tell these apart: `a` then `q` can reach it in one post,
+    /// before any frame has said a name is open.
+    #[test]
+    fn s_and_q_are_the_hosts_unless_text_is_being_typed() {
+        let (graph, flow, titles, _) = opened(CHAIN, "b");
+        let classes = classes_of(&graph);
+        let said = |key, is_typing| for_the_host(key, is_typing, &flow, &graph, &titles, &classes);
+
+        assert_eq!(said("q", false).as_deref(), Some("close"));
+        assert!(said("s", false).unwrap().starts_with("emitted {"));
+        assert_eq!(said("q", true), None);
+        assert_eq!(said("s", true), None);
+        assert_eq!(said("x", false), None);
     }
 
     /// `a` as the loop runs it, then a name typed and committed.
@@ -2539,7 +2582,6 @@ mod tests {
             }
         );
         assert!(commands("5 resize 95 35 -1\n").is_empty());
-        assert_eq!(commands("2 emit\n")[0].1, Command::Emit);
         assert_eq!(commands("3 quit\n")[0].1, Command::Quit);
     }
 }

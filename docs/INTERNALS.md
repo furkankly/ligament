@@ -972,7 +972,6 @@ line.
 | `key` | `<name or char>` `[ctrl] [shift] [alt]` | an `input::Event::Key`; names include `up down left right enter tab backtab backspace delete esc home end pageup pagedown space` |
 | `resize` | `cols rows [cell_aspect]` | new grid; a third word must be a positive finite number or the line is dropped |
 | `paste` | `<text>` | text pasted into the pane, its whitespace runs single spaces; typed into a title being renamed, ignored otherwise, since outside a rename every letter is a command |
-| `emit` | | write the graph as it stands (below) |
 | `quit` | | return |
 
 Polling is `options.poll` (16 ms) while input arrives and `IDLE_POLL` (48 ms)
@@ -1046,7 +1045,8 @@ markup (starts `<svg`), or runs JSON (starts `[`), neither of which base64 can
 start with. A frame identical to the previous one is not written. Each line is
 flushed at once.
 
-**Output: the emitted graph.** On `emit`:
+**Output: the emitted graph.** On `s`, when nothing is being typed
+(`for_the_host`), and likewise `close` on `q`, which the host acts on:
 
 ```
 emitted {"changes": "<receipt>", "graph": "<to_mermaid of the harvested graph>"}
@@ -1152,9 +1152,12 @@ line and posts it; it keeps no gesture state.
 The `ui.message` hook takes each post's lines newer than `overlaySeq` (reset when
 a remounted overlay counts from one again), turns the last `size` line into
 `measured` for the size watcher, and sends the rest to the child through `send`,
-in order. Unless the frame is in editing mode, `key s` goes as `emit` where it
-stands, and `key q` closes the pane, ending the list there, so an edit in the
-same post as `s` is in what is sent. A runs frame newer than the overlay's `have`
+in order, `s` and `q` among them: whether either is a command only the child can
+tell, since a key ahead of it in the same post may have opened a name. A close
+from the loop reading the child's output (`close`, or after a send) or from the
+close button tells the child to quit itself (`closePane`), since those calls do
+not reach the `ui.close` hook. A runs
+frame newer than the overlay's `have`
 goes back as its next props. The `ui.scroll` hook turns a wheel over the graph into up to four
 `pointer scrollup|scrolldown left <col> <row>` lines (zooming at the pointer) and
 leaves a wheel elsewhere to scroll the pane.

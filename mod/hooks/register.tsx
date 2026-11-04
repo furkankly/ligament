@@ -827,6 +827,25 @@ async function fillPrompt($: EngineInterface, payload: string) {
   }
   // Closed, because the pane keeps the keys while it is open: the Enter that
   // sends the prompt would rename a node instead. No call hands them back.
+  await closePane($)
+}
+
+/** The pane is going: the child stops, and with it the watcher that would start one. */
+async function letChildGo($: EngineInterface) {
+  stopSync?.()
+  stopSync = undefined
+  pending = undefined
+  // `quit` lets the child exit on its own; the loop in `start` then cleans up.
+  await send($, ['quit'])
+}
+
+/**
+ * Closes the pane from the loop reading the child's output or from a button,
+ * whose calls do not reach the `ui.close` hook: left to it, the child would poll
+ * on behind a closed pane until the next `/graph`.
+ */
+async function closePane($: EngineInterface) {
+  await letChildGo($)
   await $.ui.close({ id: PANE })
 }
 
@@ -900,6 +919,7 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
       for (const line of lines) {
         if (line.startsWith('applied ')) heard(Number(line.slice('applied '.length)))
         else if (line.startsWith('emitted ')) await fillPrompt($, line.slice('emitted '.length))
+        else if (line === 'close') await closePane($)
         else if (line) newest = line
       }
       if (newest === undefined) continue
@@ -1822,7 +1842,7 @@ export const register: Register = (on, options) => {
             label="close"
             plain
             dimColor
-            onPress={() => $.ui.close({ id: PANE })}
+            onPress={() => void closePane($)}
           />
         </Box>
       </Box>
@@ -1855,20 +1875,7 @@ export const register: Register = (on, options) => {
     if (pointer !== undefined && frame !== undefined && frame.kind !== 'cells') {
       lastPointer = pointer.slice('pointer '.length)
     }
-    // Two keys the host keeps for itself, unless a name is being typed: `q`
-    // closes, `s` sends the graph to the prompt. Each acts where it stands among
-    // the lines of its post, so an edit made just before `s` is in what is sent.
-    if (frame?.isEditing) {
-      await send($, forChild)
-    } else {
-      const closing = forChild.indexOf('key q')
-      const ahead = closing < 0 ? forChild : forChild.slice(0, closing)
-      await send($, ahead.map(line => (line === 'key s' ? 'emit' : line)))
-      if (closing >= 0) {
-        await $.ui.close({ id: PANE })
-        return next(e)
-      }
-    }
+    await send($, forChild)
 
     // A text frame newer than the one the overlay draws goes back as its next
     // props, without waiting on a redraw of the pane.
@@ -1929,13 +1936,7 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.close', async ($, e, next) => {
-    // `quit` lets the child exit on its own; the loop in `start` then cleans up.
-    if (e.id === PANE) {
-      stopSync?.()
-      stopSync = undefined
-      pending = undefined
-      await send($, ['quit'])
-    }
+    if (e.id === PANE) await letChildGo($)
     return next(e)
   })
 }

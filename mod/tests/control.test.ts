@@ -45,10 +45,12 @@ function world(on: On) {
     else if (e.argv[1] === 'lineage' && e.argv[2] === '--list') {
       stdout = JSON.stringify([{ version: 'flow@1', body: BODY, end: true, newest: true }])
     } else if (e.argv[1] === 'render') stdout = `hash g000001\ntitle Flow\nabout a graph\n10 3 ${BLANK}\n`
+    else if (e.argv[1] === 'hash') stdout = 'hash g000002\ntitle Flow\nabout a graph\n'
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.close', () => ({ value: {} }))
+  on('prompt.fill', () => ({ isFilled: true }))
   const blits: string[] = []
   on('ui.blit', (_, e) => {
     blits.push(e.key)
@@ -181,55 +183,36 @@ const toChild = (writes: string[]) =>
     .map(l => l.line)
     .filter(line => !line.startsWith('resize '))
 
-test('an edit in the same post as `s` reaches the child ahead of the send', async ($, on) => {
+test('`s` and `q` go to the child with the lines around them, in order', async ($, on) => {
   const { ui, files } = await opened($, on)
 
-  await ui.post(post(1, ['key x', 'key s']), { in: 'input' })
+  await ui.post(post(1, ['key x', 'key s', 'key a', 'key q']), { in: 'input' })
   await settle()
 
-  expect(toChild(files.writes)).toEqual(['key x', 'emit'])
+  expect(toChild(files.writes)).toEqual(['key x', 'key s', 'key a', 'key q'])
   files.say('exit')
 })
 
-test('a line after `s` in the same post still reaches the child', async ($, on) => {
+test('the pane closes when the child says so, and not on a `q` alone', async ($, on) => {
   const { ui, files } = await opened($, on)
-
-  await ui.post(post(1, ['key s', 'key a']), { in: 'input' })
+  await ui.post(post(1, ['key q']), { in: 'input' })
   await settle()
+  expect(toChild(files.writes)).toEqual(['key q'])
 
-  expect(toChild(files.writes)).toEqual(['emit', 'key a'])
+  files.say('close')
+  await settle()
+  expect(toChild(files.writes)).toEqual(['key q', 'quit'])
   files.say('exit')
 })
 
-test('`s` then `q` in one post sends the graph before the pane closes', async ($, on) => {
+test('a send closes the pane and the child goes with it', async ($, on) => {
   const { ui, files } = await opened($, on)
-
-  await ui.post(post(1, ['key s', 'key q']), { in: 'input' })
+  await ui.post(post(1, ['key s']), { in: 'input' })
   await settle()
 
-  expect(toChild(files.writes)).toEqual(['emit', 'quit'])
-  files.say('exit')
-})
-
-test('`q` then `s` in one post closes the pane and sends nothing', async ($, on) => {
-  const { ui, files } = await opened($, on)
-
-  await ui.post(post(1, ['key q', 'key s']), { in: 'input' })
+  files.say(`emitted ${JSON.stringify({ changes: 'marked', graph: BODY })}`)
   await settle()
-
-  expect(toChild(files.writes)).toEqual(['quit'])
-  files.say('exit')
-})
-
-test('while a name is being typed, `s` and `q` are text', async ($, on) => {
-  const { ui, files } = await opened($, on)
-  files.say(`10 3 editing ${BLANK}`)
-  await settle()
-
-  await ui.post(post(1, ['key s', 'key q']), { in: 'input' })
-  await settle()
-
-  expect(toChild(files.writes)).toEqual(['key s', 'key q'])
+  expect(toChild(files.writes)).toEqual(['key s', 'quit'])
   files.say('exit')
 })
 
