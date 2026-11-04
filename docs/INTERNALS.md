@@ -1144,10 +1144,11 @@ line and posts it; it keeps no gesture state.
 
 The `ui.message` hook takes each post's lines newer than `overlaySeq` (reset when
 a remounted overlay counts from one again), turns the last `size` line into
-`measured` for the size watcher, and, unless the frame is in editing mode,
-intercepts `key q` (close) and `key s` (send `emit`). Everything else goes to the
-child through `send`. A runs frame newer than the overlay's `have` goes back as
-its next props. The `ui.scroll` hook turns a wheel over the graph into up to four
+`measured` for the size watcher, and sends the rest to the child through `send`,
+in order. Unless the frame is in editing mode, `key s` goes as `emit` where it
+stands, and `key q` closes the pane, ending the list there, so an edit in the
+same post as `s` is in what is sent. A runs frame newer than the overlay's `have`
+goes back as its next props. The `ui.scroll` hook turns a wheel over the graph into up to four
 `pointer scrollup|scrolldown left <col> <row>` lines (zooming at the pointer) and
 leaves a wheel elsewhere to scroll the pane.
 

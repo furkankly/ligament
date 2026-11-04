@@ -170,6 +170,64 @@ test('no line leaves the file before the child has said it applied it', async ($
   files.say('exit')
 })
 
+/** What the control file has held, in order, without the pane's own resizes. */
+const toChild = (writes: string[]) =>
+  linesOf(writes.at(-1))
+    .map(l => l.line)
+    .filter(line => !line.startsWith('resize '))
+
+test('an edit in the same post as `s` reaches the child ahead of the send', async ($, on) => {
+  const { ui, files } = await opened($, on)
+
+  await ui.post(post(1, ['key x', 'key s']), { in: 'input' })
+  await settle()
+
+  expect(toChild(files.writes)).toEqual(['key x', 'emit'])
+  files.say('exit')
+})
+
+test('a line after `s` in the same post still reaches the child', async ($, on) => {
+  const { ui, files } = await opened($, on)
+
+  await ui.post(post(1, ['key s', 'key a']), { in: 'input' })
+  await settle()
+
+  expect(toChild(files.writes)).toEqual(['emit', 'key a'])
+  files.say('exit')
+})
+
+test('`s` then `q` in one post sends the graph before the pane closes', async ($, on) => {
+  const { ui, files } = await opened($, on)
+
+  await ui.post(post(1, ['key s', 'key q']), { in: 'input' })
+  await settle()
+
+  expect(toChild(files.writes)).toEqual(['emit', 'quit'])
+  files.say('exit')
+})
+
+test('`q` then `s` in one post closes the pane and sends nothing', async ($, on) => {
+  const { ui, files } = await opened($, on)
+
+  await ui.post(post(1, ['key q', 'key s']), { in: 'input' })
+  await settle()
+
+  expect(toChild(files.writes)).toEqual(['quit'])
+  files.say('exit')
+})
+
+test('while a name is being typed, `s` and `q` are text', async ($, on) => {
+  const { ui, files } = await opened($, on)
+  files.say(`10 3 editing ${BLANK}`)
+  await settle()
+
+  await ui.post(post(1, ['key s', 'key q']), { in: 'input' })
+  await settle()
+
+  expect(toChild(files.writes)).toEqual(['key s', 'key q'])
+  files.say('exit')
+})
+
 test('a line the child said it applied is left out of the next write', async ($, on) => {
   const { ui, files } = await opened($, on)
   await ui.post(post(1, ['key a', 'key b', 'key c']), { in: 'input' })

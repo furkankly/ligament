@@ -1847,18 +1847,19 @@ export const register: Register = (on, options) => {
       lastPointer = pointer.slice('pointer '.length)
     }
     // Two keys the host keeps for itself, unless a name is being typed: `q`
-    // closes, `s` sends the graph to the prompt.
-    if (!frame?.isEditing) {
-      if (fresh.includes('key q')) {
+    // closes, `s` sends the graph to the prompt. Each acts where it stands among
+    // the lines of its post, so an edit made just before `s` is in what is sent.
+    if (frame?.isEditing) {
+      await send($, forChild)
+    } else {
+      const closing = forChild.indexOf('key q')
+      const ahead = closing < 0 ? forChild : forChild.slice(0, closing)
+      await send($, ahead.map(line => (line === 'key s' ? 'emit' : line)))
+      if (closing >= 0) {
         await $.ui.close({ id: PANE })
         return next(e)
       }
-      if (fresh.includes('key s')) {
-        await send($, ['emit'])
-        return next(e)
-      }
     }
-    if (forChild.length > 0) await send($, forChild)
 
     // A text frame newer than the one the overlay draws goes back as its next
     // props, without waiting on a redraw of the pane.

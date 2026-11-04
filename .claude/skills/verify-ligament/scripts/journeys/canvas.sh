@@ -60,4 +60,11 @@ clickOn parse
 "$V" type q
 check canvas-close "$V" expect-no-pane
 
+# An edit and the send pressed together, which the overlay posts as one: the
+# edit is in what is sent. Two keys, not `type xs`, which arrives as a paste.
+"$V" ask '/graph verify-one' burst >/dev/null
+clickOn ship
+"$V" key x s
+check canvas-send-burst "$V" expect-screen '^❯.{1,2}graph verify-one — .*marked `ship` done'
+
 finish

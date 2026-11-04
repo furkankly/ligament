@@ -20,7 +20,8 @@ which is stored with the next version number when sent.
 Checked by `scripts/journeys/canvas.sh`: each edit on the pane as it happens,
 then again in the line the send stores (`canvas-send-connect`,
 `canvas-send-rename`, `canvas-send-mark`, `canvas-send-delete`), and
-`canvas-open-newest` for the person's version opening as the newest. The
+`canvas-open-newest` for the person's version opening as the newest, and
+`canvas-send-burst` for an edit and `s` pressed together. The
 journey deletes `build` rather than `ship`, so the connection to `ship` is
 still there to be named.
 
