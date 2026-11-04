@@ -152,6 +152,31 @@ const MARK_KEY: &str = "x";
 const UNDO_KEY: &str = "u";
 const REDO_KEY: &str = "U";
 
+/// The key that shows every key. Unbound in rataflow's keymap, and text while a
+/// name is being typed.
+const KEYMAP_KEY: &str = "?";
+
+/// What [`KEYMAP_KEY`] lists, with what a person edits by first, since a pane too
+/// short for all of it cuts from the end. `s` and `q` are the host's, and listed
+/// here because a person does not care whose they are.
+const KEYMAP: &[(&str, &str)] = &[
+    ("drag", "move a node"),
+    ("handle", "drag from one to connect"),
+    ("enter", "rename"),
+    ("x", "mark done, doing, skipped, failed"),
+    ("del", "remove"),
+    ("u / U", "undo / redo"),
+    ("s", "send to the prompt"),
+    ("q", "close"),
+    ("+ - f", "zoom in, out, fit"),
+    ("0", "reset the zoom"),
+    ("arrows", "select the nearest"),
+    ("tab", "select the next"),
+    ("h j k l", "pan"),
+    ("c", "center on the selection"),
+    ("m", "select several"),
+];
+
 /// Drawn after the text being typed, so a node says it is being edited.
 const CARET: char = '▌';
 
@@ -284,6 +309,7 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
         painted: String::new(),
         picture: options.picture,
         cell_aspect: options.cell_aspect,
+        shows_keymap: false,
     };
     paint(&mut flow, graph, &titles, columns, rows, false, &mut screen);
 
@@ -326,6 +352,14 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                     continue;
                 }
                 Command::Input(event) => {
+                    // Open, the keymap covers the graph, so whatever comes next
+                    // only closes it: a key or a click must not act on what the
+                    // person cannot see.
+                    if screen.shows_keymap {
+                        screen.shows_keymap = false;
+                        is_dirty = true;
+                        continue;
+                    }
                     // While renaming, keys are text and the graph does not see
                     // them; the pointer still belongs to the canvas.
                     if let Some(key) = typed(&event)
@@ -342,6 +376,11 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                         if editing.is_none() && titles != history.now.titles {
                             history.record(&flow, &titles, &classes);
                         }
+                        is_dirty = true;
+                        continue;
+                    }
+                    if typed(&event).as_deref() == Some(KEYMAP_KEY) {
+                        screen.shows_keymap = true;
                         is_dirty = true;
                         continue;
                     }
@@ -405,6 +444,7 @@ struct Screen {
     painted: String,
     picture: Picture,
     cell_aspect: f64,
+    shows_keymap: bool,
 }
 
 fn paint(
@@ -424,7 +464,10 @@ fn paint(
         .and_then(|id| opened.nodes.iter().find(|n| n.id == id))
         .and_then(|n| n.detail.as_deref());
     let strip = title.map(|title| render::Strip { title, detail });
-    let drawing = render::in_area_with_strip(flow, columns, rows, strip);
+    let mut drawing = render::in_area_with_strip(flow, columns, rows, strip);
+    if screen.shows_keymap {
+        render::keymap(&mut drawing, flow, KEYMAP);
+    }
     let mode = if is_editing { "editing" } else { "graph" };
     // `<columns> <rows> <mode> <picture>`: packed cells, markup starting
     // `<svg`, or rows starting `[`, neither of which base64 can.

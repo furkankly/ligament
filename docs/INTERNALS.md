@@ -988,6 +988,9 @@ handling, then to rataflow:
   append, `backspace` deletes, any other named key is swallowed (so an arrow does
   not pan the camera), and `enter` or `esc` commits the trimmed text into
   `Titles`. While editing the frame's mode is `editing`.
+- `?` (`KEYMAP_KEY`) draws `KEYMAP` over the frame with `render::keymap`, in the
+  buffer so every surface shows it. Whatever input comes next, key or pointer,
+  only closes it. `s` and `q` are the host's and still act.
 - `u` and `U` (`UNDO_KEY`, `REDO_KEY`) step through `History`: the flow, titles
   and classes as each edit left them, with the camera left where it is. An edit
   is a finished delete, drag, connection or reconnection (`is_edit`), a mark, or
@@ -1105,9 +1108,9 @@ for a redraw. The pane shows, stacked in one box: the picture (`Raster` for
 cells on the terminal, `Svg` on the desktop, nothing for runs because the overlay
 draws them), and over it, absolutely positioned, a `Client` running
 `canvas.tsx`; then the `left out:` line when there is one; then a
-legend (`drag to move · border to connect · enter renames · x marks · del removes · u undoes
-· + − zoom · s sends`, or `typing a name — enter to finish` in editing mode) and
-buttons `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), on the desktop
+hint on its own row (`drag to move · handle to connect · s sends`, or `typing a
+name — enter to finish` in editing mode), then buttons `? keys` (which sends
+`key ?`), `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), on the desktop
 `v` to switch between runs and SVG (restarting the child), and `q` to close. A
 pane that moved to another surface than the child draws for says so rather than
 draw. On the desktop a debug line of pointer, body and measured sizes sits above

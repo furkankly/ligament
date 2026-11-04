@@ -211,6 +211,55 @@ pub fn in_area_with_strip(
     Drawing { buffer, area }
 }
 
+/// Covers the middle of a drawing with a box listing `keys`, each a key and what
+/// it does. Past the box's room, the last rows and the ends of lines are cut.
+///
+/// Drawn into the buffer, so every surface shows the same box, whichever way it
+/// draws a frame.
+pub fn keymap(drawing: &mut Drawing, flow: &Flow, keys: &[(&str, &str)]) {
+    const TITLE: &str = " keys · any key closes ";
+    let palette = flow.theme.palette();
+    let area = drawing.area;
+    let buffer = &mut drawing.buffer;
+    let widest = |of: fn(&(&str, &str)) -> usize| keys.iter().map(of).max().unwrap_or(0);
+    let key_width = widest(|(key, _)| key.chars().count());
+    let does_width = widest(|(_, does)| does.chars().count());
+    // A border and a space on each side, and two spaces between the columns.
+    let inside = (key_width + 2 + does_width).max(TITLE.chars().count());
+    let width = ((inside + 4) as u16).min(area.width);
+    let height = (keys.len() as u16 + 2).min(area.height);
+    let left = (area.width - width) / 2;
+    let top = (area.height - height) / 2;
+    let room = width.saturating_sub(4) as usize;
+
+    let ground = Style::default().bg(palette.canvas_bg);
+    let line = ground.fg(palette.muted);
+    for row in top..top + height {
+        let (start, fill, end) = match row {
+            _ if row == top => ('╭', '─', '╮'),
+            _ if row == top + height - 1 => ('╰', '─', '╯'),
+            _ => ('│', ' ', '│'),
+        };
+        let middle: String = std::iter::repeat_n(fill, width.saturating_sub(2) as usize).collect();
+        buffer.set_string(left, row, format!("{start}{middle}{end}"), line);
+    }
+    buffer.set_stringn(left + 1, top, TITLE, width.saturating_sub(2) as usize, line);
+    for (i, (key, does)) in keys
+        .iter()
+        .take(height.saturating_sub(2) as usize)
+        .enumerate()
+    {
+        let row = top + 1 + i as u16;
+        let key_style = ground.fg(palette.accent);
+        buffer.set_stringn(left + 2, row, key, room, key_style);
+        let at = key_width + 2;
+        if at < room {
+            let text = ground.fg(palette.text);
+            buffer.set_stringn(left + 2 + at as u16, row, does, room - at, text);
+        }
+    }
+}
+
 /// Draws into a fixed region, for a canvas whose size the host decides.
 ///
 /// Here the viewport is the graph's own: a pane has a width and a height, and
@@ -308,6 +357,44 @@ fn grow(rect: Rect, bounds: Rect, gutter: u16) -> Rect {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_keymap_covers_the_graph_and_lists_what_it_is_given() {
+        let graph = crate::read("flowchart LR\n parse --> ship\n")
+            .unwrap()
+            .graph;
+        let mut flow = graph.to_flow(&Look::default()).unwrap();
+        let mut drawing = in_area(&mut flow, 60, 20);
+        keymap(
+            &mut drawing,
+            &flow,
+            &[("u / U", "undo / redo"), ("q", "close")],
+        );
+        let drawn = text::emit(&drawing);
+        assert!(drawn.contains("keys · any key closes"), "{drawn}");
+        assert!(drawn.contains("u / U  undo / redo"), "{drawn}");
+        assert!(drawn.contains("q      close"), "{drawn}");
+    }
+
+    /// The smallest pane a host can leave: what does not fit is cut, and nothing
+    /// is drawn outside the frame.
+    #[test]
+    fn a_keymap_in_a_tiny_frame_stays_inside_it() {
+        let graph = crate::read("flowchart LR\n parse --> ship\n")
+            .unwrap()
+            .graph;
+        let mut flow = graph.to_flow(&Look::default()).unwrap();
+        let long = "does something with far more words than this frame has room for";
+        for (columns, rows) in [(1, 1), (3, 2), (20, 4), (5, 40)] {
+            let mut drawing = in_area(&mut flow, columns, rows);
+            keymap(
+                &mut drawing,
+                &flow,
+                &[("a key", long), ("b", "c"), ("d", "e")],
+            );
+            assert_eq!(drawing.buffer.area, drawing.area);
+        }
+    }
+
     use super::*;
 
     /// A chain written across: far wider than it is tall.

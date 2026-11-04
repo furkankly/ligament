@@ -55,8 +55,8 @@ const DEFAULT_BINARY = 'ligament'
 /** The pane the canvas draws in. */
 const PANE = 'ligament'
 
-/** Rows the legend takes under the graph. */
-const LEGEND_ROWS = 1
+/** Rows the legend takes under the graph: its hint, then its buttons. */
+const LEGEND_ROWS = 2
 
 /**
  * A version of a graph, as `ligament lineage --list` reads the conversation:
@@ -1786,12 +1786,17 @@ export const register: Register = (on, options) => {
         {openedLeft ? (
           <Text dimColor wrap="truncate-end">{`left out: ${openedLeft}`}</Text>
         ) : null}
+        {/* A row of its own: beside the buttons a docked pane leaves it a dozen
+            cells. The rest of the keys are the engine's, behind `?`. */}
+        <Text dimColor wrap="truncate-end">
+          {frame.isEditing
+            ? 'typing a name — enter to finish'
+            : 'drag to move · handle to connect · s sends'}
+        </Text>
         <Box flexDirection="row" columnGap={2}>
-          <Text dimColor>
-            {frame.isEditing
-              ? 'typing a name — enter to finish'
-              : 'drag to move · border to connect · enter renames · x marks · del removes · u undoes · + − zoom · s sends'}
-          </Text>
+          {/* No hotkey: a hotkey is a digit or a lowercase letter, and every
+              letter worth having is already the graph's. */}
+          <Button key="keys" label="? keys" plain dimColor onPress={() => void send($, ['key ?'])} />
           {/* For a pointer with no wheel the pane hears, and for anyone who
               has not clicked the graph to give it the keys. */}
           <Button key="zoom-in" label="+" plain dimColor onPress={() => void send($, ['key +'])} />

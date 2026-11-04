@@ -14,8 +14,31 @@ need 'verify-one@1 stored' "$V" expect-label '^assistant: ```mermaid version=ver
 "$V" ask '/graph verify-one' open >/dev/null
 check canvas-open "$V" expect-pane 'verify-one@1 · Verify one'
 
+# The button works before a click has given the graph the keys, when `?` is
+# still Claude Code's own.
+pressKeys() { local r c; read -r r c < <(at '? keys'); "$V" click "$((c + 1))" "$r"; }
+pressKeys
+check canvas-keys-open "$V" expect-pane 'undo / redo'
+pressKeys
+check canvas-keys-close "$V" expect-pane --absent 'undo / redo'
+
 clickOn parse
 check canvas-select "$V" expect-pane '●parse●'
+
+# Any key closes it and does nothing else: `x` would mark the selected node.
+"$V" type '?'
+check canvas-keys-open-selected "$V" expect-pane 'undo / redo'
+"$V" type x
+check canvas-keys-any-key "$V" expect-pane --absent 'undo / redo'
+check canvas-keys-key-swallowed "$V" expect-pane --absent '✓ parse'
+
+# So does a click, which leaves the selection where it was. On the box's own
+# words: it covers the nodes, so a search for one finds the transcript's copy.
+"$V" type '?'
+read -r srow scol < <(at 'undo / redo')
+"$V" click "$((scol + 1))" "$srow"
+check canvas-keys-click "$V" expect-pane --absent 'undo / redo'
+check canvas-keys-click-swallowed "$V" expect-pane '●parse●'
 
 read -r row col < <(at parse)
 "$V" drag "$((col + 1))" "$row" "$((col + 1))" "$((row + 6))"

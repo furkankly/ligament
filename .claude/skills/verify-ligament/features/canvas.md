@@ -18,6 +18,7 @@ which is stored with the next version number when sent.
 - `canvas-redo` `U` makes it again.
 - `canvas-send` `s` closes the pane and puts `graph <name> — <changes> (parent <name>@n)` and the graph in the prompt; sending stores it as `<name>@n+1`.
 - `canvas-close` `q` closes the pane without sending.
+- `canvas-keys` `?`, or the `? keys` button, covers the graph with every key; any key or click closes it and does nothing else.
 
 Checked by `scripts/journeys/canvas.sh`: each edit on the pane as it happens,
 then again in the line the send stores (`canvas-send-connect`,
