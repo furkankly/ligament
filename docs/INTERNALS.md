@@ -988,6 +988,12 @@ handling, then to rataflow:
   append, `backspace` deletes, any other named key is swallowed (so an arrow does
   not pan the camera), and `enter` or `esc` commits the trimmed text into
   `Titles`. While editing the frame's mode is `editing`.
+- `u` and `U` (`UNDO_KEY`, `REDO_KEY`) step through `History`: the flow, titles
+  and classes as each edit left them, with the camera left where it is. An edit
+  is a finished delete, drag, connection or reconnection (`is_edit`), a mark, or
+  a committed rename that changed a title. Whole flows, not snapshots, so nothing
+  has to be put back: a flow rebuilt from a snapshot would need `dress` and the
+  theme again at every restore.
 - `x` (`MARK_KEY`) steps every selected node through `GLYPHS`
   (done → doing → skipped → failed → back to the class it opened with if that was
   not a state, so a colour class returns). It redraws the label with the new
@@ -1099,7 +1105,7 @@ for a redraw. The pane shows, stacked in one box: the picture (`Raster` for
 cells on the terminal, `Svg` on the desktop, nothing for runs because the overlay
 draws them), and over it, absolutely positioned, a `Client` running
 `canvas.tsx`; then the `left out:` line when there is one; then a
-legend (`drag to move · border to connect · enter renames · x marks · del removes
+legend (`drag to move · border to connect · enter renames · x marks · del removes · u undoes
 · + − zoom · s sends`, or `typing a name — enter to finish` in editing mode) and
 buttons `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), on the desktop
 `v` to switch between runs and SVG (restarting the child), and `q` to close. A

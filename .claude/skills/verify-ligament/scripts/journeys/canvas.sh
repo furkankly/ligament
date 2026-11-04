@@ -41,6 +41,11 @@ clickOn build
 "$V" key delete
 check canvas-delete "$V" expect-pane --absent 'build'
 
+"$V" type u
+check canvas-undo "$V" expect-pane 'build'
+"$V" type U
+check canvas-redo "$V" expect-pane --absent 'build'
+
 "$V" type s
 check canvas-send-prompt "$V" expect-screen '^❯.{1,2}graph verify-one — '
 "$V" key enter

@@ -146,6 +146,12 @@ const EDIT_KEY: &str = "enter";
 /// one press. Unbound in rataflow's keymap.
 const MARK_KEY: &str = "x";
 
+/// The keys that step back and forward through the edits, as rataflow's
+/// `undo_redo` example has them. Unbound in rataflow's keymap, and text while a
+/// name is being typed.
+const UNDO_KEY: &str = "u";
+const REDO_KEY: &str = "U";
+
 /// Drawn after the text being typed, so a node says it is being edited.
 const CARET: char = '▌';
 
@@ -171,6 +177,92 @@ type Titles = HashMap<String, String>;
 /// a class is drawn only as a glyph and a colour.
 type Classes = HashMap<String, Option<String>>;
 
+/// Everything an edit can change.
+///
+/// A whole flow rather than a snapshot, which is what rataflow's example keeps:
+/// a flow rebuilt from a snapshot starts from rataflow's defaults, so `dress`
+/// and the theme would have to go back on at every restore, and a setting added
+/// later could be missed. A copy leaves nothing to put back.
+#[derive(Clone)]
+struct Step {
+    flow: Flow,
+    titles: Titles,
+    classes: Classes,
+}
+
+/// The edits made since the canvas opened, to step back and forward through.
+/// Where the camera is, is not an edit: going back leaves it alone.
+struct History {
+    now: Step,
+    back: Vec<Step>,
+    forward: Vec<Step>,
+}
+
+impl History {
+    fn new(flow: &Flow, titles: &Titles, classes: &Classes) -> Self {
+        Self {
+            now: Step {
+                flow: flow.clone(),
+                titles: titles.clone(),
+                classes: classes.clone(),
+            },
+            back: Vec::new(),
+            forward: Vec::new(),
+        }
+    }
+
+    /// An edit has just been made: what stood before it is one step back, and
+    /// what had been undone is out of reach.
+    fn record(&mut self, flow: &Flow, titles: &Titles, classes: &Classes) {
+        let was = std::mem::replace(self, Self::new(flow, titles, classes));
+        self.back = was.back;
+        self.back.push(was.now);
+    }
+
+    /// Says whether there was anything to go back to.
+    fn undo(&mut self, flow: &mut Flow, titles: &mut Titles, classes: &mut Classes) -> bool {
+        let Some(step) = self.back.pop() else {
+            return false;
+        };
+        self.forward.push(std::mem::replace(&mut self.now, step));
+        self.restore(flow, titles, classes);
+        true
+    }
+
+    /// Says whether there was anything undone to make again.
+    fn redo(&mut self, flow: &mut Flow, titles: &mut Titles, classes: &mut Classes) -> bool {
+        let Some(step) = self.forward.pop() else {
+            return false;
+        };
+        self.back.push(std::mem::replace(&mut self.now, step));
+        self.restore(flow, titles, classes);
+        true
+    }
+
+    fn restore(&self, flow: &mut Flow, titles: &mut Titles, classes: &mut Classes) {
+        let viewport = flow.viewport;
+        *flow = self.now.flow.clone();
+        flow.viewport = viewport;
+        titles.clone_from(&self.now.titles);
+        classes.clone_from(&self.now.classes);
+    }
+}
+
+/// Whether what the flow reported finishes an edit of the graph. A drag counts
+/// when it ends, so one drag is one step.
+fn is_edit(response: &rataflow::EventResponse) -> bool {
+    use rataflow::FlowEvent::{ConnectionCompleted, Deleted, NodeDragEnded, ReconnectionCompleted};
+    response.events().iter().any(|event| {
+        matches!(
+            event,
+            ConnectionCompleted(_)
+                | ReconnectionCompleted { .. }
+                | NodeDragEnded { .. }
+                | Deleted { .. }
+        )
+    })
+}
+
 /// Runs until the control file says `quit` or the host goes away.
 pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
     // The graph stays as written, `graph` below; only its layout is turned.
@@ -182,6 +274,7 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
         .collect();
     let mut classes = classes_of(graph);
     let mut editing: Option<Editing> = None;
+    let mut history = History::new(&flow, &titles, &classes);
     let mut columns = options.columns;
     let mut rows = options.rows;
     render::center(&mut flow);
@@ -245,13 +338,26 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                             &options.look,
                         )
                     {
+                        // A rename is one step, taken when it is committed.
+                        if editing.is_none() && titles != history.now.titles {
+                            history.record(&flow, &titles, &classes);
+                        }
                         is_dirty = true;
                         continue;
                     }
                     if typed(&event).as_deref() == Some(MARK_KEY)
                         && mark(&mut flow, &mut classes, &titles, graph, &options.look)
                     {
+                        history.record(&flow, &titles, &classes);
                         is_dirty = true;
+                        continue;
+                    }
+                    if typed(&event).as_deref() == Some(UNDO_KEY) {
+                        is_dirty |= history.undo(&mut flow, &mut titles, &mut classes);
+                        continue;
+                    }
+                    if typed(&event).as_deref() == Some(REDO_KEY) {
+                        is_dirty |= history.redo(&mut flow, &mut titles, &mut classes);
                         continue;
                     }
                     if matches!(typed(&event).as_deref(), Some("delete" | "backspace")) {
@@ -259,6 +365,11 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                     }
                     let response = event.apply_to(&mut flow);
                     crate::input::settle(&mut flow, &response);
+                    // Mid-rename the flow holds the caret, which is no step to
+                    // come back to.
+                    if editing.is_none() && is_edit(&response) {
+                        history.record(&flow, &titles, &classes);
+                    }
                 }
             }
             is_dirty = true;
@@ -882,6 +993,140 @@ mod tests {
         let drawn = render::text::emit(&render::in_area(&mut flow, 40, 12));
         let top = drawn.lines().find(|l| l.contains('┏')).expect("the store");
         assert!(!top.contains('─'), "{drawn}");
+    }
+
+    const CHAIN: &str = "flowchart LR\n a[a] --> b[b]\n b --> c[c]\n";
+
+    /// A key as the loop hands it to the flow.
+    fn press(flow: &mut Flow, key: &str) -> rataflow::EventResponse {
+        let event = Event::Key {
+            key: key.into(),
+            mods: Default::default(),
+        };
+        let response = event.apply_to(flow);
+        crate::input::settle(flow, &response);
+        response
+    }
+
+    /// What is sent if the person sends now.
+    fn sent(flow: &Flow, graph: &Graph, titles: &Titles, classes: &Classes) -> String {
+        harvest(flow, graph, titles, classes).to_mermaid()
+    }
+
+    #[test]
+    fn undo_brings_back_a_deleted_node_and_its_edges_and_redo_removes_them() {
+        let (graph, mut flow, mut titles, _) = opened(CHAIN, "b");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let before = sent(&flow, &graph, &titles, &classes);
+
+        let response = press(&mut flow, "delete");
+        assert!(is_edit(&response));
+        history.record(&flow, &titles, &classes);
+        let gone = sent(&flow, &graph, &titles, &classes);
+        assert_ne!(gone, before);
+
+        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(sent(&flow, &graph, &titles, &classes), before);
+        assert_eq!(flow.edges().len(), 2);
+
+        assert!(history.redo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(sent(&flow, &graph, &titles, &classes), gone);
+    }
+
+    /// A mark and a rename live beside the flow as well as on it, so going back
+    /// has to reach both: what is drawn and what is sent.
+    #[test]
+    fn undo_takes_back_a_mark_and_a_rename_as_drawn_and_as_sent() {
+        let (graph, mut flow, mut titles, look) = opened(CHAIN, "b");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let before = sent(&flow, &graph, &titles, &classes);
+        let label = |flow: &Flow| {
+            let b = flow.nodes().find(|n| n.id == "b").unwrap();
+            b.content.text.to_string()
+        };
+
+        assert!(mark(&mut flow, &mut classes, &titles, &graph, &look));
+        history.record(&flow, &titles, &classes);
+        let marked = sent(&flow, &graph, &titles, &classes);
+        assert_eq!(label(&flow), "✓ b");
+
+        let mut editing = None;
+        for key in ["enter", "x", "y", "enter"] {
+            assert!(edit(
+                &mut flow,
+                &mut editing,
+                &mut titles,
+                &classes,
+                key,
+                &look
+            ));
+        }
+        history.record(&flow, &titles, &classes);
+        assert_eq!(titles["b"], "bxy");
+
+        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(titles["b"], "b");
+        assert_eq!(label(&flow), "✓ b");
+        assert_eq!(sent(&flow, &graph, &titles, &classes), marked);
+
+        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(label(&flow), "b");
+        assert_eq!(classes["b"], None);
+        assert_eq!(sent(&flow, &graph, &titles, &classes), before);
+    }
+
+    #[test]
+    fn nothing_to_undo_or_redo_changes_nothing() {
+        let (graph, mut flow, mut titles, _) = opened(CHAIN, "b");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        assert!(!history.undo(&mut flow, &mut titles, &mut classes));
+        assert!(!history.redo(&mut flow, &mut titles, &mut classes));
+    }
+
+    #[test]
+    fn an_edit_after_an_undo_leaves_nothing_to_redo() {
+        let (graph, mut flow, mut titles, look) = opened(CHAIN, "b");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        press(&mut flow, "delete");
+        history.record(&flow, &titles, &classes);
+        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+
+        assert!(mark(&mut flow, &mut classes, &titles, &graph, &look));
+        history.record(&flow, &titles, &classes);
+        assert!(!history.redo(&mut flow, &mut titles, &mut classes));
+        assert!(flow.nodes().any(|n| n.id == "b"), "the delete stays undone");
+    }
+
+    /// Going back is about the graph: the camera stays where the person put it.
+    #[test]
+    fn undo_leaves_the_camera_where_it_is() {
+        let (graph, mut flow, mut titles, _) = opened(CHAIN, "b");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        press(&mut flow, "delete");
+        history.record(&flow, &titles, &classes);
+        flow.viewport.x += 7.0;
+        let camera = flow.viewport.x;
+
+        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(flow.viewport.x, camera);
+    }
+
+    /// Looking around is not an edit: it would be a step that seems to do
+    /// nothing when undone.
+    #[test]
+    fn only_a_change_to_the_graph_is_a_step() {
+        let (_, mut flow, _, _) = opened(CHAIN, "missing");
+        assert!(
+            !is_edit(&press(&mut flow, "delete")),
+            "nothing was selected"
+        );
+        assert!(!is_edit(&press(&mut flow, "+")));
+        assert!(!is_edit(&press(&mut flow, "tab")));
     }
 
     const GROUPED: &str =

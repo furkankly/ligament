@@ -1790,7 +1790,7 @@ export const register: Register = (on, options) => {
           <Text dimColor>
             {frame.isEditing
               ? 'typing a name — enter to finish'
-              : 'drag to move · border to connect · enter renames · x marks · del removes · + − zoom · s sends'}
+              : 'drag to move · border to connect · enter renames · x marks · del removes · u undoes · + − zoom · s sends'}
           </Text>
           {/* For a pointer with no wheel the pane hears, and for anyone who
               has not clicked the graph to give it the keys. */}
