@@ -17,9 +17,6 @@ import type { CanvasPost, CanvasProps } from './canvas'
 // the terminal's alone: a grid of cells, each with its own colours. Everywhere
 // else the same graph goes into `Code`, monospace on every surface, which keeps
 // the box drawing and loses the colour.
-//
-// Every path out sets the status line, so a fence left as source says which
-// path took it.
 
 /**
  * Whether a text can hold a fence at all: the one test made here, so a message
@@ -1276,6 +1273,32 @@ async function mend(
 }
 
 /**
+ * A prompt is numbered at Enter, but a reply being written then is stored
+ * first, and may take that number. So it is numbered again where it joins the
+ * conversation: the same number when nothing came between, the next one free
+ * when something did, and the canvas's line, as `prompt.submit` left it, moves
+ * with it.
+ */
+async function joining($: EngineInterface, e: any, next: (input: any) => any) {
+  if (e.agentId !== undefined || e.message.isMeta) return next(e)
+  const named = (block: { type: string; text?: unknown }) =>
+    block.type === 'text' && typeof block.text === 'string' && NAMES_A_PARENT.test(block.text)
+  if (!e.message.content.some(named)) return next(e)
+  const history = await conversationTexts($)
+  const content = []
+  for (const block of e.message.content) {
+    if (!named(block)) {
+      content.push(block)
+      continue
+    }
+    const text = String(block.text)
+    const line = text.split('\n').find(said => SENT_LINE.test(said))
+    content.push({ ...block, text: await mend($, text, history, line ? { line } : undefined) })
+  }
+  return next({ ...e, message: { ...e.message, content } })
+}
+
+/**
  * A run of text that can carry a graph: whether the model wrote it, which
  * decides how the engine weighs its graphs, and whether it is a plan. A
  * reply's and a plan's graphs are versions; anything else counts only by a
@@ -1500,31 +1523,13 @@ export const register: Register = (on, options) => {
     // Whatever went wrong, the prompt is sent as typed.
     .catch(($, e, next) => next(e))
 
-  // A prompt sent while the model only writes waits for the turn and joins
-  // the conversation after the reply ahead of it, which may have taken the
-  // number it was given at Enter. So it is numbered again as it joins: the
-  // same number when nothing came between, the next one free when something
-  // did, and the canvas's line, as `prompt.submit` left it, moves with it.
-  on('session.append', { door: 'prompt' }, async ($, e, next) => {
-    if (e.agentId !== undefined) return next(e)
-    const named = (block: { type: string; text?: unknown }) =>
-      block.type === 'text' && typeof block.text === 'string' && NAMES_A_PARENT.test(block.text)
-    if (!e.message.content.some(named)) return next(e)
-    const history = await conversationTexts($)
-    const content = []
-    for (const block of e.message.content) {
-      if (!named(block)) {
-        content.push(block)
-        continue
-      }
-      const text = String(block.text)
-      const line = text.split('\n').find(said => SENT_LINE.test(said))
-      content.push({ ...block, text: await mend($, text, history, line ? { line } : undefined) })
-    }
-    return next({ ...e, message: { ...e.message, content } })
-  })
-    // Whatever went wrong, the prompt is stored as `prompt.submit` left it.
-    .catch(($, e, next) => next(e))
+  // It joins as its own row after the turn when the model only writes, and is
+  // delivered into the turn past a tool call. Whatever went wrong, the prompt
+  // is stored as `prompt.submit` left it.
+  on('session.append', { door: 'prompt' }, joining).catch(($, e, next) => next(e))
+  on('session.append', { door: 'delivery' }, async ($, e, next) =>
+    e.message.name === 'queued_command' ? joining($, e, next) : next(e),
+  ).catch(($, e, next) => next(e))
 
   // A compaction replaces the conversation, and with it every graph, which
   // `/graph`, the tool and a label read from the conversation alone. So the

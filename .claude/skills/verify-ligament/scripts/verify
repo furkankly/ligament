@@ -88,13 +88,14 @@ if top is not None:
 }
 
 # A prompt sent while the model answers is stored as a `queued_command`
-# attachment, not a user message, so it is read too, as `queued:`.
+# attachment, not a user message, so it is read too, as `queued:`. What the
+# model reads is its `rendered` text; its `prompt` keeps the number from Enter.
 labelLines() {
   for f in $(transcripts); do
     jq -r '(select(.type == "user" or .type == "assistant")
         | {role: .type, text: (.message.content | if type == "string" then . else (map(.text? // empty) | join("\n")) end)}),
       (select(.type == "attachment" and .attachment.type == "queued_command")
-        | {role: "queued", text: (.attachment.prompt | tostring)})
+        | {role: "queued", text: ((.rendered[0].content? // .attachment.prompt) | tostring)})
       | .role as $role | .text
       | split("\n")[] | select(test("^```(mermaid|graph)|^graph [a-z0-9-]+@[0-9]+ —"))
       | "\($role): \(.)"' "$f"
@@ -107,7 +108,7 @@ fenceBodies() {
   for f in $(transcripts); do
     jq -r '(select(.type == "user" or .type == "assistant")
         | .message.content | if type == "string" then . else (map(.text? // empty) | join("\n")) end),
-      (select(.type == "attachment" and .attachment.type == "queued_command") | .attachment.prompt | tostring)' "$f"
+      (select(.type == "attachment" and .attachment.type == "queued_command") | (.rendered[0].content? // .attachment.prompt) | tostring)' "$f"
   done | awk -v label="$1" '
     in_fence && /^```/ { printf "%s%c", body, 0; in_fence = 0; next }
     in_fence { body = body $0 "\n"; next }

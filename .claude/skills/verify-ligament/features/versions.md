@@ -19,6 +19,8 @@ name or by exact version, and a parent that names nothing is dropped.
 - `label-mid-turn-reach` once the turn is over, `/graph <label>` opens that revision.
 - `label-typed-not-shown` a fence stored with a `version=` the engine does not believe is not drawn under that label.
 - `label-mid-reply-unique` a revision sent while the model only writes, which goes out after the turn, does not take the label of the reply it waited behind.
+- `label-mid-tool-unique` a revision sent while the model writes a graph and then a tool call, delivered into the turn after the tool, does not take that graph's label.
+- `label-mid-tool-listed` `/graph list` holds that revision as the newest version, as the model reads it.
 
 Checked by `scripts/journeys/versions.sh`.
 
@@ -63,8 +65,8 @@ model in the way, so these checks fail only for ligament's reasons.
   `$V expect-pane "$queued · Verify one"`. A precondition between them: the
   turn ended with a version of its own, or uniqueness proves nothing.
 - **A typed label (`label-typed-not-shown`).**
-  `$V paste "$(typed 'version=verify-one@9' 'fail --> retry[retry]')" typed-label`,
-  then `$V expect-screen --absent 'verify-one@9 · '`. A fence the person types
+  `$V paste "$(typed 'version=verify-one@99' 'fail --> retry[retry]')" typed-label`,
+  then `$V expect-screen --absent 'verify-one@99 · '`. A fence the person types
   with no `parent=` is stored as written, as a reply is after a stalled
   freeze, and reaches the same drawing; a stall cannot be made on purpose.
 - **Mid-reply (`label-mid-reply-unique`).** Start a turn that uses no tools,
@@ -77,6 +79,13 @@ model in the way, so these checks fail only for ligament's reasons.
   to collide with. Then `$V expect-unique-labels`. The queue's record of the
   revision keeps the number it was given at Enter; the stored row has the one
   it took as it joined.
+- **Mid-tool (`label-mid-tool-unique`, `label-mid-tool-listed`).** The same,
+  with a fence and then a 15-second `sleep` in one response, and the revision
+  sent with no quiet line. A precondition: the row before the `queued:` one is
+  the reply, a new version. Then `$V expect-unique-labels`, `$V ask '/graph list'`
+  and `$V expect-screen "$delivered  Verify one · parent .*· newest"`. The
+  attachment's `prompt` keeps the number from Enter; `$V labels` reads its
+  `rendered` text, which is what the model reads and what a resume restores.
 
 ## Gotchas
 

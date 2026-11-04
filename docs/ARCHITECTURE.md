@@ -392,7 +392,7 @@ we chose a text format" answers itself: a renderer never sees the text.
 
 ## The mod
 
-Sixteen hooks in `mod/hooks/register.tsx`, by job:
+Seventeen hooks in `mod/hooks/register.tsx`, by job:
 
 | Hook | Job |
 | :- | :- |
@@ -402,7 +402,7 @@ Sixteen hooks in `mod/hooks/register.tsx`, by job:
 | `session.append` | forget the listing drawings are labelled by, since a row changed the conversation |
 | `session.append{response}` | write each version's label and exact parent into a reply before it is stored |
 | `prompt.submit` | number a canvas send, and its line, as the prompt is sent |
-| `session.append{prompt}` | number it again as it joins, after a reply it waited behind |
+| `session.append{prompt}`, `session.append{delivery}` | number it again as it joins, after a reply it waited behind |
 | `session.compact` | carry each graph and its history into what the conversation becomes |
 | `ui.render{Pane, requestId=ligament}` | the canvas pane, and the only place a real pane size exists |
 | `ui.message`, `ui.scroll` | pointer and key events from the pane into control lines |

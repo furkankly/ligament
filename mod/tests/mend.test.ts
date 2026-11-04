@@ -117,3 +117,82 @@ test('a prompt graph naming no parent joins untouched, with no engine call', asy
   const stored = session.appended().at(-1)?.message.content[0]
   expect(stored && 'text' in stored ? stored.text : undefined).toBe(plain)
 })
+
+test('a prompt folded into a running turn is numbered again as it arrives, after the reply ahead of it', async ($, on) => {
+  const reply = `\`\`\`graph version=flow@2 parent=flow@1\n${BODY}  b --> c\n\`\`\``
+  on('session.messages', () => ({ value: [{ role: 'assistant', content: [{ type: 'text', text: reply }] }] }))
+  on('process.run', (_, e) => {
+    const input = JSON.parse(String(e.init?.stdin)) as { text: string }
+    return {
+      value: {
+        exitCode: 0,
+        stdout: JSON.stringify(input.text.replaceAll('flow@2', 'flow@3')),
+        stderr: '',
+        isStdoutTruncated: false,
+        isStderrTruncated: false,
+      },
+    }
+  })
+  const session = mock.session(on)
+  const sent = FILLED.replace('parent=flow@1', 'version=flow@2 parent=flow@1')
+
+  await $.session.append({
+    message: {
+      type: 'attachment',
+      name: 'queued_command',
+      role: 'user',
+      content: [{ type: 'text', text: sent }],
+    },
+    door: 'delivery',
+    origin: { kind: 'composer' },
+    uuid: 'q1',
+  })
+
+  const stored = session.appended().at(-1)?.message.content[0]
+  expect(stored && 'text' in stored ? stored.text : undefined).toBe(sent.replaceAll('flow@2', 'flow@3'))
+})
+
+test('a delivery that is no queued prompt is left alone, graph or not', async ($, on) => {
+  const asked: string[] = []
+  mends(on, asked)
+  const session = mock.session(on)
+
+  await $.session.append({
+    message: {
+      type: 'attachment',
+      name: 'task_notification',
+      role: 'user',
+      content: [{ type: 'text', text: FILLED }],
+    },
+    door: 'delivery',
+    origin: { kind: 'engine' },
+    uuid: 'm1',
+  })
+
+  expect(asked).toEqual([])
+  const stored = session.appended().at(-1)?.message.content[0]
+  expect(stored && 'text' in stored ? stored.text : undefined).toBe(FILLED)
+})
+
+test('a hidden queued prompt is left alone, as it is at Enter', async ($, on) => {
+  const asked: string[] = []
+  mends(on, asked)
+  const session = mock.session(on)
+
+  await $.session.append({
+    message: {
+      type: 'attachment',
+      name: 'queued_command',
+      role: 'user',
+      isMeta: true,
+      content: [{ type: 'text', text: FILLED }],
+    },
+    door: 'delivery',
+    origin: { kind: 'engine' },
+    uuid: 'h1',
+  })
+
+  expect(asked).toEqual([])
+  const stored = session.appended().at(-1)?.message.content[0]
+  expect(stored && 'text' in stored ? stored.text : undefined).toBe(FILLED)
+})
