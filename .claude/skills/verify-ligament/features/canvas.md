@@ -16,6 +16,7 @@ which is stored with the next version number when sent.
 - `canvas-delete` `delete` removes the selected node.
 - `canvas-add` `a` adds a node connected from the selected one, with its name open; `enter` on no name takes it away again.
 - `canvas-edge-label` a click selects an edge and the strip says its ends and label; `enter` types over its label, and an empty one takes it away.
+- `canvas-detail` `d` opens the selected node's detail in a box to read and type in; a node with one has `…` on its border, one without says `no detail — d to add`, and an empty one takes it away.
 - `canvas-undo` `u` takes the last edit back: `delete`'s node returns.
 - `canvas-redo` `U` makes it again.
 - `canvas-send` `s` closes the pane and puts `graph <name> — <changes> (parent <name>@n)` and the graph in the prompt; sending stores it as `<name>@n+1`.

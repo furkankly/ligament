@@ -991,6 +991,12 @@ handling, then to rataflow:
 - `enter` on a selected edge types over its label the same way (`Typing::Label`),
   drawn in place with the caret; an empty one takes the label away. The strip
   says a selected edge's ends and its label, or how to give it one.
+- `d` (`DETAIL_KEY`) opens the selected node's detail in a box over the frame
+  (`render::text_box`, `Typing::Detail`), wrapped whole, which is how a detail
+  too long for the strip's two rows is read; `enter` ends it and an empty one
+  takes it away. The pointer does nothing while the box is open. Details live in
+  `Titles` beside the names, so a change is a history step like a rename. A node
+  with one has `…` on its bottom border (`mark_details`).
 - `a` (`ADD_KEY`) adds a node with its name open, connected from the selected
   node if exactly one is selected, else alone in the middle of the view. It goes
   `ADD_GAP` past that node the way the drawing runs, which is the direction

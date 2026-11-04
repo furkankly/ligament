@@ -253,9 +253,8 @@ display. See **Rendering: one layout, many emitters**.
   the name. See **Hashes name graphs; they do not carry them**.
 
 What it costs: every feature has to be sayable in mermaid or it goes one-way.
-`detail` is the live example — `%% id: text` round-trips, but a node added on
-the canvas has no detail, because the flow holds a `TextContent` and nothing
-more.
+`detail` is how that gets paid: mermaid has nothing for it, so it rides in a
+comment, `%% id: text`, which any other reader of the fence skips.
 
 ## Why JSON underneath
 

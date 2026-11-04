@@ -172,7 +172,7 @@ flowchart TB
 - **`-->|label|`** labels an edge, as does `-- label -->`. Keep it to a word
   or two — `yes`, `no`, `on timeout`, `retry`.
 - **`%% id: text`** is the detail behind a node, which the canvas shows for the
-  selected one. This is where a sentence goes.
+  selected one, and a person can edit there. This is where a sentence goes.
 - **`a & b --> c`** fans out, and **`;`** may end or join statements.
 - **`subgraph id [Title]` … `end`** draws a frame titled `Title` around the
   nodes first mentioned inside it. Groups nest, and `id` is a node like any

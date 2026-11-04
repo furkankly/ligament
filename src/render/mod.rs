@@ -45,6 +45,8 @@ pub const STRIP_ROWS: u16 = 4;
 pub struct Strip<'a> {
     pub title: &'a str,
     pub detail: Option<&'a str>,
+    /// Ends the last row when `detail` does not fit, and says what to do about it.
+    pub cut: &'a str,
 }
 
 /// A rasterized graph: the buffer, and the part of it worth showing.
@@ -171,6 +173,7 @@ pub fn in_area_with_strip(
     columns: u16,
     rows: u16,
     strip: Option<Strip<'_>>,
+    marked: &[String],
 ) -> Drawing {
     let columns = columns.max(1);
     let rows = rows.max(1);
@@ -181,12 +184,13 @@ pub fn in_area_with_strip(
     let mut buffer = Buffer::empty(area);
     crate::route::refresh(flow);
     (&mut *flow).render(Rect::new(0, 0, columns, graph_rows), &mut buffer);
+    mark_details(&mut buffer, flow, marked, columns, graph_rows);
 
     if rows > graph_rows {
         let muted = Style::default().fg(palette.muted);
         buffer.set_string(0, graph_rows, "─".repeat(columns as usize), muted);
         match strip {
-            Some(Strip { title, detail }) => {
+            Some(Strip { title, detail, cut }) => {
                 buffer.set_stringn(
                     0,
                     graph_rows + 1,
@@ -194,18 +198,25 @@ pub fn in_area_with_strip(
                     columns as usize,
                     Style::default().fg(palette.accent),
                 );
-                let body = detail.unwrap_or("no detail");
+                let body = detail.unwrap_or("no detail — d to add");
                 let text = Style::default().fg(if detail.is_some() {
                     palette.text
                 } else {
                     palette.muted
                 });
-                for (i, line) in crate::graph::wrap(body, columns.max(1) as usize)
-                    .lines()
-                    .take((rows - graph_rows).saturating_sub(2) as usize)
-                    .enumerate()
-                {
-                    buffer.set_stringn(0, graph_rows + 2 + i as u16, line, columns as usize, text);
+                let wrapped = crate::graph::wrap(body, columns.max(1) as usize);
+                let lines: Vec<&str> = wrapped.lines().collect();
+                let room = (rows - graph_rows).saturating_sub(2) as usize;
+                for (i, line) in lines.iter().take(room).enumerate() {
+                    let row = graph_rows + 2 + i as u16;
+                    if i + 1 == room && lines.len() > room {
+                        let keep = (columns as usize).saturating_sub(cut.chars().count());
+                        let line: String = line.chars().take(keep).collect();
+                        let line = format!("{}{cut}", line.trim_end());
+                        buffer.set_stringn(0, row, line, columns as usize, text);
+                    } else {
+                        buffer.set_stringn(0, row, line, columns as usize, text);
+                    }
                 }
             }
             None => {
@@ -221,6 +232,72 @@ pub fn in_area_with_strip(
     }
 
     Drawing { buffer, area }
+}
+
+/// Says on its border that a node has a detail behind it, so that a person can
+/// see which do without selecting each. On the border rather than in the title,
+/// so the box keeps its size and nothing moves when one is added.
+fn mark_details(buffer: &mut Buffer, flow: &Flow, marked: &[String], columns: u16, rows: u16) {
+    let muted = Style::default().fg(flow.theme.palette().muted);
+    let viewport = flow.viewport;
+    for id in marked {
+        let Some(node) = flow.node_bounds(id) else {
+            continue;
+        };
+        let right = (node.x() + node.width()) * viewport.zoom + viewport.x;
+        let bottom = (node.y() + node.height()) * viewport.zoom + viewport.y;
+        // The cell before the corner: the middle of a side may hold a handle.
+        let (x, y) = (right.round() - 2.0, bottom.round() - 1.0);
+        if x >= 0.0 && y >= 0.0 && x < f64::from(columns) && y < f64::from(rows) {
+            buffer.set_string(x as u16, y as u16, "…", muted);
+        }
+    }
+}
+
+/// A box over the middle of a drawing, its title on the top border and its inside
+/// empty: where it is, by its left column and top row.
+fn panel(buffer: &mut Buffer, flow: &Flow, title: &str, width: u16, height: u16) -> (u16, u16) {
+    let palette = flow.theme.palette();
+    let area = *buffer.area();
+    let left = (area.width - width) / 2;
+    let top = (area.height - height) / 2;
+    let line = Style::default().bg(palette.canvas_bg).fg(palette.muted);
+    for row in top..top + height {
+        let (start, fill, end) = match row {
+            _ if row == top => ('╭', '─', '╮'),
+            _ if row == top + height - 1 => ('╰', '─', '╯'),
+            _ => ('│', ' ', '│'),
+        };
+        let middle: String = std::iter::repeat_n(fill, width.saturating_sub(2) as usize).collect();
+        buffer.set_string(left, row, format!("{start}{middle}{end}"), line);
+    }
+    buffer.set_stringn(left + 1, top, title, width.saturating_sub(2) as usize, line);
+    (left, top)
+}
+
+/// Covers the middle of a drawing with a box of text, wrapped to fit: the way to
+/// read what the strip's two rows cut short. Past the box's room the end stays,
+/// since that is where the caret is.
+pub fn text_box(drawing: &mut Drawing, flow: &Flow, title: &str, text: &str) {
+    /// Wide enough to read a sentence at a time and narrow enough to read at all.
+    const MOST_COLUMNS: u16 = 60;
+    let area = drawing.area;
+    let width = (MOST_COLUMNS + 4).min(area.width);
+    let room = width.saturating_sub(4) as usize;
+    let wrapped = crate::graph::wrap(text, room.max(1));
+    let lines: Vec<&str> = wrapped.lines().collect();
+    let height = (lines.len().max(1) as u16 + 2).min(area.height);
+    let (left, top) = panel(&mut drawing.buffer, flow, title, width, height);
+    let shown = height.saturating_sub(2) as usize;
+    let style = Style::default()
+        .bg(flow.theme.palette().canvas_bg)
+        .fg(flow.theme.palette().text);
+    let skipped = lines.len().saturating_sub(shown);
+    for (i, line) in lines.iter().skip(skipped).enumerate() {
+        drawing
+            .buffer
+            .set_stringn(left + 2, top + 1 + i as u16, line, room, style);
+    }
 }
 
 /// Covers the middle of a drawing with a box listing `keys`, each a key and what
@@ -240,22 +317,10 @@ pub fn keymap(drawing: &mut Drawing, flow: &Flow, keys: &[(&str, &str)]) {
     let inside = (key_width + 2 + does_width).max(TITLE.chars().count());
     let width = ((inside + 4) as u16).min(area.width);
     let height = (keys.len() as u16 + 2).min(area.height);
-    let left = (area.width - width) / 2;
-    let top = (area.height - height) / 2;
+    let (left, top) = panel(buffer, flow, TITLE, width, height);
     let room = width.saturating_sub(4) as usize;
 
     let ground = Style::default().bg(palette.canvas_bg);
-    let line = ground.fg(palette.muted);
-    for row in top..top + height {
-        let (start, fill, end) = match row {
-            _ if row == top => ('╭', '─', '╮'),
-            _ if row == top + height - 1 => ('╰', '─', '╯'),
-            _ => ('│', ' ', '│'),
-        };
-        let middle: String = std::iter::repeat_n(fill, width.saturating_sub(2) as usize).collect();
-        buffer.set_string(left, row, format!("{start}{middle}{end}"), line);
-    }
-    buffer.set_stringn(left + 1, top, TITLE, width.saturating_sub(2) as usize, line);
     for (i, (key, does)) in keys
         .iter()
         .take(height.saturating_sub(2) as usize)
@@ -385,6 +450,100 @@ mod tests {
         assert!(drawn.contains("keys · any key closes"), "{drawn}");
         assert!(drawn.contains("u / U  undo / redo"), "{drawn}");
         assert!(drawn.contains("q      close"), "{drawn}");
+    }
+
+    /// The row of the frame's text holding `word`.
+    fn row_with<'a>(drawn: &'a str, word: &str) -> &'a str {
+        drawn.lines().find(|l| l.contains(word)).unwrap_or("")
+    }
+
+    #[test]
+    fn a_node_with_a_detail_says_so_on_its_border_and_no_other_does() {
+        let graph = crate::read("flowchart LR\n parse --> ship\n")
+            .unwrap()
+            .graph;
+        let mut flow = graph.to_flow(&Look::default()).unwrap();
+        center(&mut flow);
+        let marked = ["parse".to_string()];
+        let drawing = in_area_with_strip(&mut flow, 60, 20, None, &marked);
+        let drawn = text::emit(&drawing);
+        let bottoms: Vec<&str> = drawn.lines().filter(|l| l.contains('╰')).collect();
+        assert_eq!(bottoms.len(), 1, "{drawn}");
+        assert_eq!(bottoms[0].matches('…').count(), 1, "{drawn}");
+        let (at, _) = bottoms[0].split_once('…').unwrap();
+        assert!(
+            at.contains('╰') && !at.contains('╯'),
+            "on parse, the first: {drawn}"
+        );
+    }
+
+    #[test]
+    fn a_detail_too_long_for_the_strip_says_how_to_read_the_rest() {
+        let graph = crate::read("flowchart LR\n parse --> ship\n")
+            .unwrap()
+            .graph;
+        let mut flow = graph.to_flow(&Look::default()).unwrap();
+        let long = "word ".repeat(60);
+        let strip = Strip {
+            title: "parse",
+            detail: Some(&long),
+            cut: "… d for the rest",
+        };
+        let drawn = text::emit(&in_area_with_strip(&mut flow, 40, 20, Some(strip), &[]));
+        assert!(drawn.contains("… d for the rest"), "{drawn}");
+
+        let strip = Strip {
+            title: "parse",
+            detail: Some("short"),
+            cut: "… d for the rest",
+        };
+        let drawn = text::emit(&in_area_with_strip(&mut flow, 40, 20, Some(strip), &[]));
+        assert!(!drawn.contains("for the rest"), "{drawn}");
+        assert_eq!(row_with(&drawn, "short").trim(), "short");
+    }
+
+    #[test]
+    fn a_node_with_no_detail_says_how_to_give_it_one() {
+        let graph = crate::read("flowchart LR\n parse --> ship\n")
+            .unwrap()
+            .graph;
+        let mut flow = graph.to_flow(&Look::default()).unwrap();
+        let strip = Strip {
+            title: "parse",
+            detail: None,
+            cut: "",
+        };
+        let drawn = text::emit(&in_area_with_strip(&mut flow, 40, 20, Some(strip), &[]));
+        assert!(drawn.contains("no detail — d to add"), "{drawn}");
+    }
+
+    #[test]
+    fn a_box_of_text_shows_it_all_and_its_end_when_it_cannot() {
+        let graph = crate::read("flowchart LR\n parse --> ship\n")
+            .unwrap()
+            .graph;
+        let mut flow = graph.to_flow(&Look::default()).unwrap();
+        let long = (0..40)
+            .map(|i| format!("w{i}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        let mut drawing = in_area(&mut flow, 60, 30);
+        text_box(&mut drawing, &flow, " detail of parse ", &long);
+        let drawn = text::emit(&drawing);
+        assert!(drawn.contains("w0 ") && drawn.contains("w39"), "{drawn}");
+
+        // No room for it all: the end stays, where the caret is.
+        let mut drawing = in_area(&mut flow, 20, 5);
+        text_box(&mut drawing, &flow, " detail of parse ", &long);
+        let drawn = text::emit(&drawing);
+        assert!(drawn.contains("w39"), "{drawn}");
+
+        for (columns, rows) in [(1, 1), (3, 2), (5, 40)] {
+            let mut drawing = in_area(&mut flow, columns, rows);
+            text_box(&mut drawing, &flow, " detail of parse ", &long);
+            text_box(&mut drawing, &flow, " detail of parse ", "");
+        }
     }
 
     /// The smallest pane a host can leave: what does not fit is cut, and nothing

@@ -1660,7 +1660,7 @@ mod corpus {
                 crate::render::natural_within(&graph, &look, Some(150)).unwrap();
             crate::render::natural(&mut transcript, &look).unwrap();
             let (mut pane, _) = crate::render::natural_within(&graph, &look, Some(150)).unwrap();
-            crate::render::in_area_with_strip(&mut pane, 70, 40, None);
+            crate::render::in_area_with_strip(&mut pane, 70, 40, None, &[]);
             assert_eq!(routes(&transcript), routes(&pane), "{name}");
         }
     }

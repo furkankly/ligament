@@ -154,6 +154,10 @@ const MARK_KEY: &str = "x";
 const UNDO_KEY: &str = "u";
 const REDO_KEY: &str = "U";
 
+/// The key that reads and edits the selected node's detail. Unbound in rataflow's
+/// keymap, and text while something is being typed.
+const DETAIL_KEY: &str = "d";
+
 /// The key that adds a node. Unbound in rataflow's keymap, and text while a name
 /// is being typed.
 const ADD_KEY: &str = "a";
@@ -174,6 +178,7 @@ const KEYMAP: &[(&str, &str)] = &[
     ("drag", "move a node"),
     ("handle", "drag from one to connect"),
     ("enter", "rename a node, label an edge"),
+    ("d", "read or edit a node's detail"),
     ("x", "mark done, doing, skipped, failed"),
     ("del", "remove"),
     ("u / U", "undo / redo"),
@@ -211,15 +216,54 @@ enum Typing {
     Title(String),
     /// An edge's label, by the edge's id.
     Label(String),
+    /// A node's detail, by the node's id.
+    Detail(String),
 }
 
 /// Every node's title, by id: what the person sees named, without the glyph,
-/// the wrapping or the caret the drawn label carries.
+/// the wrapping or the caret the drawn label carries. And its detail, the long
+/// form behind that title, which no drawing of it holds.
 ///
 /// Kept beside the flow rather than read back off it, because a label is the
 /// title after `wrap`, and `wrap` cuts a long word across lines — reading it
 /// back would rename a node nobody touched.
-type Titles = HashMap<String, String>;
+#[derive(Clone, PartialEq)]
+struct Titles {
+    names: HashMap<String, String>,
+    details: HashMap<String, String>,
+}
+
+impl Titles {
+    fn of(graph: &Graph) -> Self {
+        Self {
+            names: graph
+                .nodes
+                .iter()
+                .map(|n| (n.id.clone(), n.title.clone()))
+                .collect(),
+            details: graph
+                .nodes
+                .iter()
+                .filter_map(|n| Some((n.id.clone(), n.detail.clone()?)))
+                .collect(),
+        }
+    }
+}
+
+/// A node's title is what `titles` means nearly everywhere it is used.
+impl std::ops::Deref for Titles {
+    type Target = HashMap<String, String>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.names
+    }
+}
+
+impl std::ops::DerefMut for Titles {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.names
+    }
+}
 
 /// Every node's class, by id, as the canvas has marked it. Kept beside the
 /// flow for the same reason as [`Titles`]: a flow holds what is drawn, and
@@ -308,26 +352,29 @@ fn named(
     titles: &mut Titles,
     classes: &Classes,
 ) {
-    let id = match &renamed.target {
-        Typing::Title(id) => id.as_str(),
+    match &renamed.target {
         Typing::Label(id) => {
             let label_of = |flow: &Flow| flow.edge(id).and_then(|e| e.label.clone());
             if label_of(flow) != label_of(&history.now.flow) {
                 history.record(flow, titles, classes);
             }
-            return;
         }
-    };
-    let is_new = !history.now.titles.contains_key(id);
-    if is_new && titles.get(id).is_none_or(String::is_empty) {
-        flow.remove_node(id);
-        titles.remove(id);
-        flow.clear_selection();
-        for was in &renamed.selected_before {
-            flow.toggle_node_selection(was);
+        Typing::Title(id)
+            if !history.now.titles.contains_key(id)
+                && titles.get(id).is_none_or(String::is_empty) =>
+        {
+            flow.remove_node(id);
+            titles.remove(id);
+            flow.clear_selection();
+            for was in &renamed.selected_before {
+                flow.toggle_node_selection(was);
+            }
         }
-    } else if *titles != history.now.titles {
-        history.record(flow, titles, classes);
+        Typing::Title(_) | Typing::Detail(_) => {
+            if *titles != history.now.titles {
+                history.record(flow, titles, classes);
+            }
+        }
     }
 }
 
@@ -350,11 +397,7 @@ fn is_edit(response: &rataflow::EventResponse) -> bool {
 pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
     // The graph stays as written, `graph` below; only its layout is turned.
     let (mut flow, _, runs) = render::natural_with_direction(graph, &options.look, options.fit)?;
-    let mut titles: Titles = graph
-        .nodes
-        .iter()
-        .map(|n| (n.id.clone(), n.title.clone()))
-        .collect();
+    let mut titles = Titles::of(graph);
     let mut classes = classes_of(graph);
     let mut editing: Option<Editing> = None;
     let mut history = History::new(&flow, &titles, &classes);
@@ -369,7 +412,7 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
         cell_aspect: options.cell_aspect,
         shows_keymap: false,
     };
-    paint(&mut flow, graph, &titles, columns, rows, false, &mut screen);
+    paint(&mut flow, &titles, columns, rows, None, &mut screen);
 
     let mut last_input = Instant::now();
     loop {
@@ -416,6 +459,18 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                     if screen.shows_keymap {
                         screen.shows_keymap = false;
                         is_dirty = true;
+                        continue;
+                    }
+                    // The box a detail is typed in covers the graph, so the
+                    // pointer has nothing there it could mean.
+                    let is_in_box = matches!(
+                        &editing,
+                        Some(Editing {
+                            target: Typing::Detail(_),
+                            ..
+                        })
+                    );
+                    if is_in_box && typed(&event).is_none() {
                         continue;
                     }
                     // While renaming, keys are text and the graph does not see
@@ -489,11 +544,10 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
         if is_dirty {
             paint(
                 &mut flow,
-                graph,
                 &titles,
                 columns,
                 rows,
-                editing.is_some(),
+                editing.as_ref(),
                 &mut screen,
             );
         }
@@ -522,11 +576,10 @@ struct Screen {
 
 fn paint(
     flow: &mut Flow,
-    opened: &Graph,
     titles: &Titles,
     columns: u16,
     rows: u16,
-    is_editing: bool,
+    editing: Option<&Editing>,
     screen: &mut Screen,
 ) {
     reveal_selection(flow);
@@ -534,22 +587,46 @@ fn paint(
     let title = selected.as_deref().and_then(|id| titles.get(id));
     let detail = selected
         .as_deref()
-        .and_then(|id| opened.nodes.iter().find(|n| n.id == id))
-        .and_then(|n| n.detail.as_deref());
+        .and_then(|id| titles.details.get(id))
+        .map(String::as_str);
     let edge = edge_strip(flow, titles);
     let strip = match (title, &edge) {
-        (Some(title), _) => Some(render::Strip { title, detail }),
+        (Some(title), _) => Some(render::Strip {
+            title,
+            detail,
+            cut: "… d for the rest",
+        }),
         (None, Some((ends, label))) => Some(render::Strip {
             title: ends,
             detail: Some(label),
+            cut: "…",
         }),
         (None, None) => None,
     };
-    let mut drawing = render::in_area_with_strip(flow, columns, rows, strip);
+    let marked: Vec<String> = flow
+        .nodes()
+        .filter(|n| titles.details.contains_key(&n.id))
+        .map(|n| n.id.clone())
+        .collect();
+    let mut drawing = render::in_area_with_strip(flow, columns, rows, strip, &marked);
+    if let Some(Editing {
+        target: Typing::Detail(id),
+        text,
+        ..
+    }) = editing
+    {
+        let name = titles.get(id).map_or(id.as_str(), String::as_str);
+        let title = format!(" detail of {name} · enter to finish ");
+        render::text_box(&mut drawing, flow, &title, &format!("{text}{CARET}"));
+    }
     if screen.shows_keymap {
         render::keymap(&mut drawing, flow, KEYMAP);
     }
-    let mode = if is_editing { "editing" } else { "graph" };
+    let mode = if editing.is_some() {
+        "editing"
+    } else {
+        "graph"
+    };
     // `<columns> <rows> <mode> <picture>`: packed cells, markup starting
     // `<svg`, or rows starting `[`, neither of which base64 can.
     let picture = match screen.picture {
@@ -608,7 +685,7 @@ fn harvest(flow: &Flow, opened: &Graph, titles: &Titles, classes: &Classes) -> G
             Node {
                 id: n.id.clone(),
                 title: titles.get(&n.id).cloned().unwrap_or_else(|| n.id.clone()),
-                detail: was.and_then(|o| o.detail.clone()),
+                detail: titles.details.get(&n.id).cloned(),
                 class: classes.get(&n.id).cloned().flatten(),
                 depends_on: Vec::new(),
                 shape: was.and_then(|o| o.shape.clone()),
@@ -804,7 +881,7 @@ fn edit(
     look: &Look,
 ) -> bool {
     let Some(open) = editing.as_mut() else {
-        if key != EDIT_KEY {
+        if key != EDIT_KEY && key != DETAIL_KEY {
             return false;
         }
         let selected: Vec<String> = flow
@@ -821,6 +898,11 @@ fn edit(
         // The caret opens where the text ends, so pressing the edit key by
         // accident costs a keystroke rather than a label.
         let (target, text) = match (selected.as_slice(), edges.as_slice()) {
+            ([node_id], _) if key == DETAIL_KEY => (
+                Typing::Detail(node_id.clone()),
+                titles.details.get(node_id).cloned().unwrap_or_default(),
+            ),
+            _ if key == DETAIL_KEY => return false,
             ([node_id], _) => (
                 Typing::Title(node_id.clone()),
                 titles.get(node_id).cloned().unwrap_or_default(),
@@ -854,6 +936,12 @@ fn edit(
                 Typing::Label(id) => {
                     flow.set_edge_label(id, (!typed.is_empty()).then_some(typed));
                 }
+                Typing::Detail(id) if typed.is_empty() => {
+                    titles.details.remove(id);
+                }
+                Typing::Detail(id) => {
+                    titles.details.insert(id.clone(), typed);
+                }
             }
             *editing = None;
             return true;
@@ -877,6 +965,8 @@ fn show_typing(flow: &mut Flow, target: &Typing, text: &str, classes: &Classes, 
     match target {
         Typing::Title(id) => show(flow, id, &shown, &prefix_for(classes, id), look),
         Typing::Label(id) => flow.set_edge_label(id, Some(shown)),
+        // Typed in a box over the frame, in `paint`: nothing in the flow holds it.
+        Typing::Detail(_) => {}
     }
 }
 
@@ -1209,11 +1299,7 @@ mod tests {
         let look = Look::default();
         let mut flow = graph.to_flow(&look).unwrap();
         flow.select_node(id);
-        let titles = graph
-            .nodes
-            .iter()
-            .map(|n| (n.id.clone(), n.title.clone()))
-            .collect();
+        let titles = Titles::of(&graph);
         (graph, flow, titles, look)
     }
 
@@ -1634,6 +1720,160 @@ mod tests {
         assert_eq!(edge.label.as_deref(), Some("a|b \"c\" --> d"));
     }
 
+    const CHAINED: &str = "flowchart LR\n a[a] --> b[b]\n  %% a: reads the source\n";
+
+    fn detail_of(
+        flow: &Flow,
+        graph: &Graph,
+        titles: &Titles,
+        classes: &Classes,
+        id: &str,
+    ) -> Option<String> {
+        let now = harvest(flow, graph, titles, classes);
+        now.nodes.iter().find(|n| n.id == id)?.detail.clone()
+    }
+
+    #[test]
+    fn d_gives_a_node_a_detail_that_goes_out_with_the_send() {
+        let (graph, mut flow, mut titles, look) = opened(CHAINED, "b");
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        // Letters that are commands elsewhere are text here.
+        let keys = [
+            "d", "q", "s", "x", "u", "a", "d", ":", "space", "?", "enter",
+        ];
+        typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
+
+        assert_eq!(
+            detail_of(&flow, &graph, &titles, &classes, "b").as_deref(),
+            Some("qsxuad: ?")
+        );
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(now.changes_since(&graph), "edited the detail of `b`");
+        let back = crate::read(&now.to_mermaid()).unwrap().graph;
+        let b = back.nodes.iter().find(|n| n.id == "b").unwrap();
+        assert_eq!(b.detail.as_deref(), Some("qsxuad: ?"));
+    }
+
+    #[test]
+    fn d_opens_at_the_detail_a_node_has_and_can_change_or_clear_it() {
+        let (graph, mut flow, mut titles, look) = opened(CHAINED, "a");
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        typed_into(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &classes,
+            &look,
+            &["d", "!", "enter"],
+        );
+        assert_eq!(
+            detail_of(&flow, &graph, &titles, &classes, "a").as_deref(),
+            Some("reads the source!")
+        );
+
+        let mut keys = vec!["d"];
+        keys.extend(std::iter::repeat_n("backspace", "reads the source!".len()));
+        keys.push("enter");
+        typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
+        assert_eq!(detail_of(&flow, &graph, &titles, &classes, "a"), None);
+        let written = harvest(&flow, &graph, &titles, &classes).to_mermaid();
+        assert!(!written.contains("%%"), "{written}");
+    }
+
+    #[test]
+    fn a_changed_detail_is_a_step_and_reading_one_is_not() {
+        let (graph, mut flow, mut titles, look) = opened(CHAINED, "a");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+
+        typed_into(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &classes,
+            &look,
+            &["d", "enter"],
+        );
+        assert!(
+            !history.undo(&mut flow, &mut titles, &mut classes),
+            "only read"
+        );
+
+        typed_into(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &classes,
+            &look,
+            &["d", "!", "enter"],
+        );
+        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(
+            detail_of(&flow, &graph, &titles, &classes, "a").as_deref(),
+            Some("reads the source")
+        );
+        assert!(history.redo(&mut flow, &mut titles, &mut classes));
+        assert_eq!(
+            detail_of(&flow, &graph, &titles, &classes, "a").as_deref(),
+            Some("reads the source!")
+        );
+    }
+
+    #[test]
+    fn a_node_added_on_the_canvas_can_have_a_detail() {
+        let (graph, mut flow, mut titles, look) = opened(CHAINED, "b");
+        let mut classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles, &classes);
+        let id = add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &mut classes,
+            &graph,
+            &look,
+            "new",
+        );
+        typed_into(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &classes,
+            &look,
+            &["d", "h", "i", "enter"],
+        );
+        assert_eq!(
+            detail_of(&flow, &graph, &titles, &classes, &id).as_deref(),
+            Some("hi")
+        );
+    }
+
+    #[test]
+    fn d_needs_exactly_one_node() {
+        let (graph, mut flow, mut titles, look) = opened(CHAINED, "missing");
+        let classes = classes_of(&graph);
+        let mut editing = None;
+        assert!(!edit(
+            &mut flow,
+            &mut editing,
+            &mut titles,
+            &classes,
+            "d",
+            &look
+        ));
+        flow.select_node("a");
+        flow.toggle_node_selection("b");
+        assert!(!edit(
+            &mut flow,
+            &mut editing,
+            &mut titles,
+            &classes,
+            "d",
+            &look
+        ));
+    }
+
     /// `a` as the loop runs it, then a name typed and committed.
     fn add_named(
         history: &mut History,
@@ -1657,7 +1897,7 @@ mod tests {
         let id = editing
             .as_ref()
             .map(|e: &Editing| match &e.target {
-                Typing::Title(id) | Typing::Label(id) => id.clone(),
+                Typing::Title(id) | Typing::Label(id) | Typing::Detail(id) => id.clone(),
             })
             .unwrap();
         for c in name.chars() {

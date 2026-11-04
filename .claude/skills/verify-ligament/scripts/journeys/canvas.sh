@@ -69,6 +69,22 @@ check canvas-edge-hint "$V" expect-pane 'typing — enter'
 check canvas-edge-label "$V" expect-pane 'refused'
 check canvas-edge-label-gone "$V" expect-pane --absent '─no─'
 
+# A detail: none yet, then one typed, on its border, whole in the box, then sent.
+clickOn parse
+check canvas-detail-none "$V" expect-pane 'no detail — d to add'
+check canvas-detail-unmarked "$V" expect-pane --absent '…'
+"$V" type d
+check canvas-detail-box "$V" expect-pane 'detail of parse'
+check canvas-detail-hint "$V" expect-pane 'typing — enter'
+"$V" type 'reads the source and hands back tokens, then the words go on to the check with every one of their positions kept for the errors'
+"$V" key enter
+check canvas-detail-closed "$V" expect-pane --absent 'detail of parse'
+check canvas-detail-marked "$V" expect-pane '…╯'
+check canvas-detail-cut "$V" expect-pane 'd for the rest'
+"$V" type d
+check canvas-detail-whole "$V" expect-pane 'for the errors'
+"$V" key enter
+
 clickOn parse
 "$V" type x
 check canvas-mark "$V" expect-pane '✓ parse'
@@ -96,7 +112,8 @@ check canvas-add-unnamed-selection "$V" expect-pane '●ship●'
 check canvas-add "$V" expect-pane 'notify'
 
 "$V" type s
-check canvas-send-prompt "$V" expect-screen '^❯.{1,2}graph verify-one — '
+# The fence, not the line above it, which a tall prompt scrolls out of view.
+check canvas-send-prompt "$V" expect-screen '```graph parent=verify-one@1'
 "$V" key enter
 "$V" wait sent >/dev/null
 check canvas-send-stored "$V" expect-label '^user: ```graph version=verify-one@2 parent=verify-one@1$'
@@ -104,6 +121,7 @@ check canvas-send-connect "$V" expect-label '^user: graph verify-one@2 — .*con
 check canvas-send-rename "$V" expect-label '^user: graph verify-one@2 — .*renamed `fail` to `reject`'
 check canvas-send-mark "$V" expect-label '^user: graph verify-one@2 — .*marked `parse` done'
 check canvas-send-label "$V" expect-label '^user: graph verify-one@2 — .*relabelled `valid\?` to `reject`'
+check canvas-send-detail "$V" expect-label '^user: graph verify-one@2 — .*edited the detail of `parse`'
 check canvas-send-add "$V" expect-label '^user: graph verify-one@2 — .*added `notify`.*connected .*`ship` to `notify`'
 check canvas-send-delete "$V" expect-label '^user: graph verify-one@2 — .*removed `build`'
 
