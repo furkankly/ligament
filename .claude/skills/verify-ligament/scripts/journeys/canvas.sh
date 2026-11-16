@@ -52,9 +52,22 @@ read -r srow scol < <(at ship)
 # What is changed and not yet sent is counted on the bar: the link just made.
 check canvas-pending "$V" expect-pane '1 change · s sends'
 
+# Typing is given up by its chord, the name as it was; and by a key typed into
+# the prompt after Escape has handed the keys back, which is all Escape can do.
+clickOn build
+"$V" key enter
+"$V" key x ctrl+r
+check canvas-type-cancel "$V" expect-pane --absent '▌'
+check canvas-type-cancel-kept "$V" expect-pane '●build●'
+"$V" key enter
+"$V" key x esc
+"$V" key z
+check canvas-type-escape "$V" expect-pane --absent '▌'
+"$V" key backspace
+
 clickOn fail
 "$V" key enter
-check canvas-rename-hint "$V" expect-pane 'finish typing'
+check canvas-rename-hint "$V" expect-pane 'enter  save'
 "$V" key backspace backspace backspace backspace
 "$V" type reject
 "$V" key enter
@@ -65,7 +78,7 @@ check canvas-rename "$V" expect-pane 'reject'
 clickOn '─no─'
 check canvas-edge-select "$V" expect-pane 'valid\? → reject'
 "$V" key enter
-check canvas-edge-hint "$V" expect-pane 'finish typing'
+check canvas-edge-hint "$V" expect-pane 'enter  save'
 "$V" key backspace backspace
 "$V" type refused
 "$V" key enter
@@ -78,7 +91,7 @@ check canvas-detail-none "$V" expect-pane 'no detail — d to add'
 check canvas-detail-unmarked "$V" expect-pane --absent '…'
 "$V" type d
 check canvas-detail-box "$V" expect-pane 'detail of parse'
-check canvas-detail-hint "$V" expect-pane 'finish typing'
+check canvas-detail-hint "$V" expect-pane 'enter  save'
 "$V" type 'reads the source and hands back tokens, then the words go on to the check with every one of their positions kept for the errors'
 "$V" key enter
 check canvas-detail-closed "$V" expect-pane --absent 'detail of parse'
@@ -111,10 +124,10 @@ check canvas-connect-key "$V" expect-pane --absent 'to give up'
 # A new node, from the selection, named as it is made. With no name it is gone.
 clickOn ship
 "$V" type a
-check canvas-add-names "$V" expect-pane 'finish typing'
+check canvas-add-names "$V" expect-pane 'enter  save'
 "$V" key enter
 check canvas-add-unnamed "$V" expect-pane --absent '▌'
-check canvas-add-unnamed-hint "$V" expect-pane --absent 'finish typing'
+check canvas-add-unnamed-hint "$V" expect-pane --absent 'enter  save'
 check canvas-add-unnamed-selection "$V" expect-pane '●ship●'
 # `a` and a name starting with a command's letter, pressed together, which the
 # overlay posts as one.

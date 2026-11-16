@@ -100,9 +100,18 @@ function keyLine(k: ClientKeyEvent): string | undefined {
   // A paste arrives as one key holding the whole text. Sent as keys, its
   // letters would be commands outside a rename; as a paste, the canvas types
   // it into a title being renamed and ignores it otherwise.
+  //
+  // Keys typed fast arrive the same way, two or three to a piece, so the text
+  // goes as it is: trimmed, `o ` would lose the space after a word, and two
+  // spaces would be nothing at all. As a JSON string, since a control line is
+  // split into words and would give two spaces back as one. A line break
+  // becomes a space: a title is one line.
   if (KEYS[k.key] === undefined && [...k.key].length > 1 && !k.ctrl) {
-    const text = k.key.replace(/\s+/g, ' ').trim()
-    return text ? `paste ${text}` : undefined
+    // A key the host has no name for, a function key, arrives as the bytes the
+    // terminal sent for it: an escape and a code, which is nothing typed.
+    if (k.key.startsWith('\u001b')) return undefined
+    const text = k.key.replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    return text ? `paste ${JSON.stringify(text)}` : undefined
   }
   if (k.key === 'tab' && k.shift) return 'key backtab'
   const isTyped = KEYS[k.key] === undefined && [...k.key].length === 1

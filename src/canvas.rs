@@ -125,12 +125,20 @@ enum Command {
     /// Text pasted into the pane: typed into a title being renamed, and
     /// ignored otherwise, since outside a rename every letter is a command.
     Paste(String),
+    /// The host took the keys away mid-word: what is being typed is given up.
+    Cancel,
     /// The host is done with this canvas.
     Quit,
 }
 
 /// The key that starts and ends renaming the selected node.
 const EDIT_KEY: &str = "enter";
+
+/// The chord that gives up what is being typed, as [`line_key`] names it. `esc`
+/// does too where a host delivers it; Claude Code keeps Escape, and ctrl+c, for
+/// itself, and of the chords it does pass on this is the one free of a meaning
+/// in a shell's line: "revert".
+const GIVE_UP_KEY: &str = "ctrl+r";
 
 /// The keys that step back and forward through the edits, as rataflow's
 /// `undo_redo` example has them. Unbound in rataflow's keymap, and text while a
@@ -177,6 +185,7 @@ const KEYMAP: &[(&str, &str)] = &[
     ("handle", "drag from one to connect"),
     ("e", "connect from the selected node"),
     ("enter", "rename a node, label an edge"),
+    ("ctrl+r", "while typing: give it up"),
     ("d", "read or edit a node's detail"),
     ("del", "remove"),
     ("u / U", "undo / redo"),
@@ -191,6 +200,10 @@ const KEYMAP: &[(&str, &str)] = &[
     ("m", "select several"),
 ];
 
+/// A blank that is no space to a wrap: the empty braille cell. A no-break space
+/// will not do, being white space to Rust, and the wrap splits on that.
+const HELD_SPACE: char = '\u{2800}';
+
 /// Drawn after the text being typed, so a node says it is being edited.
 const CARET: char = '▌';
 
@@ -202,9 +215,108 @@ const CARET: char = '▌';
 struct Editing {
     target: Typing,
     text: String,
+    /// Where the caret is: how many characters of `text` are before it.
+    at: usize,
+    /// The text as it stood when typing began, to go back to if it is given up.
+    was: String,
     /// What was selected before a new node took the selection, to go back to if
     /// it is never named.
     selected_before: Vec<String>,
+}
+
+impl Editing {
+    /// Typing that opens on `text`, the caret after it, so pressing the key by
+    /// accident costs a keystroke and not a label.
+    fn on(target: Typing, text: String) -> Self {
+        Self {
+            target,
+            at: text.chars().count(),
+            was: text.clone(),
+            text,
+            selected_before: Vec::new(),
+        }
+    }
+
+    /// The byte of `text` the caret is before.
+    fn byte(&self, at: usize) -> usize {
+        self.text
+            .char_indices()
+            .nth(at)
+            .map_or(self.text.len(), |(byte, _)| byte)
+    }
+
+    /// Types `more` at the caret.
+    fn insert(&mut self, more: &str) {
+        let byte = self.byte(self.at);
+        self.text.insert_str(byte, more);
+        self.at += more.chars().count();
+    }
+
+    /// Takes away what is between two places, and leaves the caret at the first.
+    fn cut(&mut self, from: usize, to: usize) {
+        let (from, to) = (from.min(to), from.max(to));
+        let (start, end) = (self.byte(from), self.byte(to));
+        self.text.replace_range(start..end, "");
+        self.at = from;
+    }
+
+    /// Where the word before the caret starts: back over spaces, then over the
+    /// letters before them, as a shell's ctrl+w goes.
+    fn word_start(&self) -> usize {
+        let before: Vec<char> = self.text.chars().take(self.at).collect();
+        let letters = before.iter().rev().skip_while(|c| **c == ' ');
+        let spaces = before.len() - letters.clone().count();
+        before.len() - spaces - letters.take_while(|c| **c != ' ').count()
+    }
+
+    /// Acts on a key that edits a line of text, and says whether it was one.
+    fn key(&mut self, key: &str) -> bool {
+        let end = self.text.chars().count();
+        match key {
+            "left" => self.at = self.at.saturating_sub(1),
+            "right" => self.at = (self.at + 1).min(end),
+            "home" | "ctrl+a" => self.at = 0,
+            "end" | "ctrl+e" => self.at = end,
+            "backspace" if self.at > 0 => self.cut(self.at - 1, self.at),
+            "delete" if self.at < end => self.cut(self.at, self.at + 1),
+            "backspace" | "delete" => {}
+            "ctrl+u" => self.cut(0, self.at),
+            "ctrl+k" => self.cut(self.at, end),
+            "ctrl+w" => self.cut(self.word_start(), self.at),
+            "space" => self.insert(" "),
+            other if other.chars().count() == 1 => self.insert(other),
+            _ => return false,
+        }
+        true
+    }
+
+    /// The text as it is drawn while typed: the caret where it stands, and
+    /// every space where it was typed.
+    ///
+    /// A drawing wraps a title at its spaces, which drops one at the end of the
+    /// text or beside another, and then a press of the space bar moves nothing.
+    /// Those are drawn as [`HELD_SPACE`], so each press shows.
+    fn shown(&self) -> String {
+        let mut letters: Vec<char> = self.text.chars().collect();
+        letters.insert(self.at.min(letters.len()), CARET);
+        let lone = |c: Option<&char>| c.is_none_or(|c| *c == ' ' || *c == CARET);
+        (0..letters.len())
+            .map(|i| {
+                let before = i.checked_sub(1).and_then(|i| letters.get(i));
+                if letters[i] == ' ' && (lone(before) || lone(letters.get(i + 1))) {
+                    HELD_SPACE
+                } else {
+                    letters[i]
+                }
+            })
+            .collect()
+    }
+
+    /// The text as it is kept: no space at either end, and one where several
+    /// were typed, which is all a drawing shows of them.
+    fn kept(&self) -> String {
+        self.text.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
 }
 
 /// What the text being typed goes into.
@@ -794,6 +906,23 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                     columns = c.max(1);
                     rows = r.max(1);
                 }
+                Command::Cancel => {
+                    let renaming = editing.clone();
+                    if let Some(renamed) = &renaming
+                        && edit(
+                            &mut flow,
+                            &mut editing,
+                            &mut titles,
+                            &classes,
+                            "esc",
+                            &options.look,
+                        )
+                    {
+                        named(&mut history, renamed, &mut flow, &mut titles);
+                        is_dirty = true;
+                    }
+                    continue;
+                }
                 Command::Paste(text) => {
                     if paste(&mut flow, &mut editing, &classes, &text, &options.look) {
                         is_dirty = true;
@@ -862,8 +991,37 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                     }
                     // While renaming, keys are text and the graph does not see
                     // them; the pointer still belongs to the canvas.
+                    // A press elsewhere while a name or a label is open keeps
+                    // it, as a click away from a field does, and then is the
+                    // press it was: what was typed is never lost to a click.
+                    let is_press = matches!(
+                        &event,
+                        Event::Pointer {
+                            action: crate::input::PointerAction::Down,
+                            ..
+                        }
+                    );
+                    if is_press
+                        && let Some(open) = editing.clone()
+                        && edit(
+                            &mut flow,
+                            &mut editing,
+                            &mut titles,
+                            &classes,
+                            EDIT_KEY,
+                            &options.look,
+                        )
+                    {
+                        named(&mut history, &open, &mut flow, &mut titles);
+                        is_dirty = true;
+                    }
                     let renaming = editing.clone();
-                    if let Some(key) = typed(&event)
+                    let as_text = if editing.is_some() {
+                        line_key(&event)
+                    } else {
+                        typed(&event)
+                    };
+                    if let Some(key) = as_text
                         && edit(
                             &mut flow,
                             &mut editing,
@@ -1031,15 +1189,12 @@ fn paint(
             crate::graph::fade(&theme, along)
         });
     }
-    if let Some(Editing {
-        target: Typing::Detail(id),
-        text,
-        ..
-    }) = editing
+    if let Some(open) = editing
+        && let Typing::Detail(id) = &open.target
     {
         let name = titles.get(id).map_or(id.as_str(), String::as_str);
-        let title = format!(" detail of {name} · enter to finish ");
-        render::text_box(&mut drawing, flow, &title, &format!("{text}{CARET}"));
+        let title = format!(" detail of {name} · enter saves · ctrl+r cancels ");
+        render::text_box(&mut drawing, flow, &title, &open.shown());
     }
     if screen.shows_keymap {
         render::keymap(&mut drawing, flow, KEYMAP);
@@ -1237,14 +1392,33 @@ fn typed(event: &Event) -> Option<String> {
     }
 }
 
+/// The key an event is to a line of text being typed: what [`typed`] says, and
+/// the chords a shell edits a line with, which are no text and no command of
+/// the graph's.
+fn line_key(event: &Event) -> Option<String> {
+    match event {
+        Event::Key { key, mods } if mods.ctrl && !mods.alt => match key.as_str() {
+            "a" | "e" | "u" | "k" | "w" | "r" => Some(format!("ctrl+{key}")),
+            "b" => Some("left".to_string()),
+            "f" => Some("right".to_string()),
+            "backspace" => Some("ctrl+w".to_string()),
+            _ => None,
+        },
+        _ => typed(event),
+    }
+}
+
 /// Handles a key as text, and says whether it was taken.
 ///
-/// [`EDIT_KEY`] with exactly one node selected starts; it or Escape commits.
-/// In between, every printable key and Backspace is text, which is why the
-/// graph's own keymap is unreachable while a title is open — the alternative
-/// being that typing `o` in a name jumps the camera.
+/// [`EDIT_KEY`] with exactly one node selected starts, and keeps what was typed;
+/// `esc` gives it up for what was there before. In between every key is the
+/// line's (`Editing::key`), which is why the graph's own keymap is unreachable
+/// while a title is open: the alternative being that typing `o` in a name jumps
+/// the camera.
 ///
-/// A host that keeps Escape for itself never delivers it; Enter commits there.
+/// A host that keeps Escape for itself never delivers it: [`GIVE_UP_KEY`] is the
+/// chord there, and the host says `cancel` when it sees the person typing
+/// somewhere else, which is where Escape sent them.
 fn edit(
     flow: &mut Flow,
     editing: &mut Option<Editing>,
@@ -1288,17 +1462,19 @@ fn edit(
             ),
             _ => return false,
         };
-        show_typing(flow, &target, &text, classes, look);
-        *editing = Some(Editing {
-            target,
-            text,
-            selected_before: Vec::new(),
-        });
+        let open = Editing::on(target, text);
+        show_typing(flow, &open, classes, look);
+        *editing = Some(open);
         return true;
     };
     match key {
-        "esc" | EDIT_KEY => {
-            let typed = open.text.trim().to_string();
+        "esc" | GIVE_UP_KEY | EDIT_KEY => {
+            // Given up, it ends as it would kept, on the text it began with: a
+            // node added and never named still goes, in `named`.
+            if key != EDIT_KEY {
+                open.text = open.was.clone();
+            }
+            let typed = open.kept();
             match &open.target {
                 Typing::Title(id) => {
                     let prefix = prefix_for(classes, id);
@@ -1319,23 +1495,22 @@ fn edit(
             *editing = None;
             return true;
         }
-        "backspace" => {
-            open.text.pop();
+        // A key that means nothing to a line of text is swallowed all the same,
+        // so `up` does not move the selection out from under the title.
+        other => {
+            if !open.key(other) {
+                return true;
+            }
         }
-        "space" => open.text.push(' '),
-        other if other.chars().count() == 1 => open.text.push_str(other),
-        // A named key that means nothing here: swallowed, so an arrow does not
-        // pan the camera out from under the title.
-        _ => return true,
     }
-    show_typing(flow, &open.target, &open.text, classes, look);
+    show_typing(flow, open, classes, look);
     true
 }
 
-/// Draws the text being typed where it will end up, with the caret after it.
-fn show_typing(flow: &mut Flow, target: &Typing, text: &str, classes: &Classes, look: &Look) {
-    let shown = format!("{text}{CARET}");
-    match target {
+/// Draws the text being typed where it will end up, the caret where it stands.
+fn show_typing(flow: &mut Flow, open: &Editing, classes: &Classes, look: &Look) {
+    let shown = open.shown();
+    match &open.target {
         Typing::Title(id) => show(flow, id, &shown, &prefix_for(classes, id), look),
         Typing::Label(id) => flow.set_edge_label(id, Some(shown)),
         // Typed in a box over the frame, in `paint`: nothing in the flow holds it.
@@ -1356,8 +1531,9 @@ fn paste(
     let Some(open) = editing.as_mut() else {
         return false;
     };
-    open.text.extend(text.chars().filter(|c| !c.is_control()));
-    show_typing(flow, &open.target, &open.text, classes, look);
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    open.insert(&clean);
+    show_typing(flow, open, classes, look);
     true
 }
 
@@ -1568,6 +1744,18 @@ fn commands(text: &str) -> Vec<(u64, Command)> {
         let Some(seq) = words.next().and_then(|w| w.parse::<u64>().ok()) else {
             continue;
         };
+        // Text is sent as a JSON string, the one form that keeps its spaces:
+        // split into words, two typed together would come back as one.
+        let quoted = line
+            .split_once(char::is_whitespace)
+            .and_then(|(_, rest)| rest.trim_start().strip_prefix("paste "))
+            .and_then(|text| serde_json::from_str::<String>(text.trim()).ok());
+        if let Some(text) = quoted {
+            if !text.is_empty() {
+                out.push((seq, Command::Paste(text)));
+            }
+            continue;
+        }
         if let Some(command) = parse(words) {
             out.push((seq, command));
         }
@@ -1579,6 +1767,7 @@ fn commands(text: &str) -> Vec<(u64, Command)> {
 fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<Command> {
     match words.next()? {
         "quit" => Some(Command::Quit),
+        "cancel" => Some(Command::Cancel),
         // The rest of the line, its words joined by single spaces: the
         // control file is one command a line.
         "paste" => {
@@ -3010,10 +3199,162 @@ mod tests {
             Some("layoutXY"),
             "the buffer holds what was typed"
         );
-        assert!(press("esc", &mut editing), "should commit");
+        assert!(press(EDIT_KEY, &mut editing), "should commit");
         assert!(editing.is_none(), "the mode should close");
         assert!(!press("o", &mut editing), "keys belong to the graph again");
         assert_eq!(titles["b"], "layoutXY");
+    }
+
+    /// Escape, or the host saying the keys went elsewhere, gives up what was
+    /// typed: the title is the one it began with, drawn as it was.
+    #[test]
+    fn typing_given_up_leaves_the_title_as_it_was() {
+        let (graph, mut flow, mut titles, look) =
+            opened("flowchart TB\n a[parse] --> b[layout]\n", "b");
+        let classes = classes_of(&graph);
+        let drawn = |flow: &Flow| flow.node("b").unwrap().content.text.to_string();
+        let before = drawn(&flow);
+        let mut editing = None;
+        for key in [EDIT_KEY, "X", "space", "Y", "esc"] {
+            assert!(edit(
+                &mut flow,
+                &mut editing,
+                &mut titles,
+                &classes,
+                key,
+                &look
+            ));
+        }
+        assert!(editing.is_none());
+        assert_eq!(titles["b"], "layout");
+        // The chord a host that keeps Escape passes on does the same.
+        let chord = Event::Key {
+            key: "r".into(),
+            mods: crate::input::Mods {
+                ctrl: true,
+                ..Default::default()
+            },
+        };
+        assert_eq!(line_key(&chord).as_deref(), Some(GIVE_UP_KEY));
+        for key in [EDIT_KEY, "Z", GIVE_UP_KEY] {
+            assert!(edit(
+                &mut flow,
+                &mut editing,
+                &mut titles,
+                &classes,
+                key,
+                &look
+            ));
+        }
+        assert!(editing.is_none());
+        assert_eq!(titles["b"], "layout");
+        assert_eq!(drawn(&flow), before);
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(now.changes_since(&graph), UNCHANGED);
+    }
+
+    /// A line of text is edited as a shell's is: the caret moves, and what is
+    /// typed or taken away is at the caret.
+    #[test]
+    fn the_caret_moves_and_typing_happens_where_it_is() {
+        let mut open = Editing::on(Typing::Title("b".into()), "one two".into());
+        let keys = |open: &mut Editing, keys: &[&str]| {
+            for key in keys {
+                assert!(open.key(key), "{key}");
+            }
+            (open.text.clone(), open.at)
+        };
+        assert_eq!(
+            keys(&mut open, &["left", "left", "left", "X"]),
+            ("one Xtwo".into(), 5)
+        );
+        assert_eq!(keys(&mut open, &["home", "delete"]), ("ne Xtwo".into(), 0));
+        assert_eq!(keys(&mut open, &["end", "backspace"]), ("ne Xtw".into(), 6));
+        assert_eq!(keys(&mut open, &["ctrl+w"]), ("ne ".into(), 3));
+        assert_eq!(keys(&mut open, &["ctrl+w"]), ("".into(), 0));
+        assert_eq!(
+            keys(&mut open, &["a", "b", "c", "ctrl+a", "right", "ctrl+k"]),
+            ("a".into(), 1)
+        );
+        assert_eq!(keys(&mut open, &["z", "ctrl+u"]), ("".into(), 0));
+        assert_eq!(
+            keys(&mut open, &["backspace", "delete", "left", "right"]),
+            ("".into(), 0)
+        );
+        assert!(!open.key("up"), "no key of a line's");
+        assert_eq!(open.shown(), CARET.to_string());
+    }
+
+    /// Every press of the space bar shows, where a drawing's wrap would drop a
+    /// space at the end or beside another; what is kept has one where several
+    /// were typed and none at either end.
+    #[test]
+    fn every_space_typed_is_drawn_and_what_is_kept_is_tidy() {
+        let mut open = Editing::on(Typing::Title("b".into()), "a".into());
+        let shown = |open: &Editing| open.shown().replace(HELD_SPACE, "_");
+        for (key, drawn) in [
+            ("space", "a_▌"),
+            ("space", "a__▌"),
+            ("b", "a__b▌"),
+            ("space", "a__b_▌"),
+        ] {
+            assert!(open.key(key));
+            assert_eq!(shown(&open), drawn, "after {key}");
+        }
+        // A space between two words, alone, is one a line may break at.
+        let two = Editing::on(Typing::Title("b".into()), "a b".into());
+        assert_eq!(two.shown(), "a b▌");
+        assert_eq!(open.kept(), "a b");
+
+        // On a node, drawn through the wrap, both spaces are there.
+        let (graph, mut flow, mut titles, look) =
+            opened("flowchart TB\n a[parse] --> b[ab]\n", "b");
+        let classes = classes_of(&graph);
+        let mut editing = None;
+        for key in [EDIT_KEY, "space", "space"] {
+            assert!(edit(
+                &mut flow,
+                &mut editing,
+                &mut titles,
+                &classes,
+                key,
+                &look
+            ));
+        }
+        let drawn = flow.node("b").unwrap().content.text.to_string();
+        assert_eq!(drawn.replace(HELD_SPACE, "_"), "ab__▌");
+        for key in ["c", EDIT_KEY] {
+            assert!(edit(
+                &mut flow,
+                &mut editing,
+                &mut titles,
+                &classes,
+                key,
+                &look
+            ));
+        }
+        assert_eq!(titles["b"], "ab c");
+    }
+
+    /// Text arrives whole, as a JSON string: typed fast, two keys come as one
+    /// piece, and a space in it or two alone are what was typed.
+    #[test]
+    fn typed_text_keeps_its_spaces_on_the_way_in() {
+        let read = |line: &str| match commands(line).pop() {
+            Some((_, Command::Paste(text))) => Some(text),
+            _ => None,
+        };
+        assert_eq!(read("4 paste \"o \"\n").as_deref(), Some("o "));
+        assert_eq!(read("5 paste \"  \"\n").as_deref(), Some("  "));
+        assert_eq!(read("6 paste \" x\"\n").as_deref(), Some(" x"));
+        assert_eq!(read("7 paste \"a  b\"\n").as_deref(), Some("a  b"));
+        assert_eq!(
+            read("8 paste \"say \\\"hi\\\"\"\n").as_deref(),
+            Some("say \"hi\"")
+        );
+        // As an older host writes it, in words.
+        assert_eq!(read("9 paste a b\n").as_deref(), Some("a b"));
+        assert_eq!(commands("10 cancel\n")[0].1, Command::Cancel);
     }
 
     #[test]

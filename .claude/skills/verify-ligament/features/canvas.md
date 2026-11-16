@@ -14,6 +14,7 @@ which is stored with the next version number when sent.
 - `canvas-rename` `enter` on a selected node edits its name, `enter` again keeps the edit.
 - `canvas-delete` `delete` removes the selected node.
 - `canvas-connect-key` `e` starts a link from the selected node, and the strip says its ends and what to press; selecting another node aims it, by arrows, `tab` or a click; a click makes it, as does `enter`; `e` again gives it up.
+- `canvas-type` a name, a label or a detail is typed as a line is in a shell: the arrows, `home` and `end` move the caret, `ctrl+w` and `ctrl+u` take a word or the line away, and every space typed shows. `enter` or a click elsewhere keeps it; `ctrl+r` gives it up, as does typing in the prompt after Escape.
 - `canvas-pending` what has changed since the canvas opened and is not yet sent is counted on the bar, `2 changes · s sends`, and gone from it when undone.
 - `canvas-add` `a` adds a node connected from the selected one, with its name open; `enter` on no name takes it away again.
 - `canvas-edge-label` a click selects an edge and the strip says its ends and label; `enter` types over its label, and an empty one takes it away.

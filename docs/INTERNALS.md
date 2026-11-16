@@ -996,6 +996,24 @@ handling, then to rataflow:
   takes it away. The pointer does nothing while the box is open. Details live in
   `Titles` beside the names, so a change is a history step like a rename. A node
   with one has `…` on its bottom border (`mark_details`).
+- Text is typed into `Editing`, a line with a caret (`at`) and the text it began
+  with (`was`). `Editing::key` is a shell's line: `left`, `right`, `home`,
+  `end`, `backspace`, `delete`, and through `line_key` the chords `ctrl+a`,
+  `ctrl+e`, `ctrl+b`, `ctrl+f`, `ctrl+u`, `ctrl+k`, `ctrl+w` and
+  `ctrl+backspace`. `shown` draws it with the caret in place and every space
+  typed: one at the end or beside another, which a title's wrap would drop, is
+  drawn as `HELD_SPACE`, the empty braille cell, since a no-break space is white
+  space to the wrap. `kept` is what is stored: trimmed, with one space where
+  several were typed. `enter` keeps it, and so does a press of the pointer
+  elsewhere; `esc`, `GIVE_UP_KEY` (`ctrl+r`) and the control line `cancel` give
+  it up for `was`, through the same path, so a node added and never named
+  still goes. Claude Code delivers neither Escape nor ctrl+c to a pane, and
+  tells nobody the pane lost the keys (`$.ui.focus` on an `Input` is refused
+  while the overlay holds them, so the host's own field is no way round): the
+  mod's `prompt.edit` hook sends `cancel` when the person types in the prompt
+  with a name still open. Typed text reaches the engine as `paste "<json>"`:
+  keys typed fast arrive two or three to a piece, and in words `o ` lost its
+  space and two spaces were nothing.
 - What the person has changed and not yet sent is drawn in ligament's own
   colour, which is a fade from the host's accent into an orchid pink
   (`graph::fade`; `graph::brand` is its far end). `pending` compares the flow

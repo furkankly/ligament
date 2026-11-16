@@ -1859,7 +1859,10 @@ export const register: Register = (on, options) => {
             cells. The rest of the keys are the engine's, behind `?`. */}
         <Text wrap="truncate-end">
           {(frame.isEditing
-            ? [['enter', 'finish typing']]
+            ? [
+                ['enter', 'save'],
+                ['ctrl+r', 'cancel'],
+              ]
             : [
                 ['drag', 'move'],
                 ['e', 'connect'],
@@ -1957,6 +1960,15 @@ export const register: Register = (on, options) => {
 
   // The wheel over the graph zooms it at the pointer instead of scrolling the
   // pane; answering keeps the pane where it is.
+  // Escape hands the keys back to the prompt and never reaches the canvas, and
+  // nothing says the canvas lost them. A key typed into the prompt while a name
+  // is still open on the canvas is the first sign the person left it, so the
+  // engine is told to give the name up: what Escape means everywhere else.
+  on('prompt.edit', ($, e, next) => {
+    if (isRunning && frame?.isEditing) void send($, ['cancel'])
+    return next(e)
+  })
+
   on('ui.scroll', { requestId: PANE }, async ($, e, next) => {
     if (e.origin.kind !== 'person' || frame === undefined) return next(e)
     lastWheel = `wheel ${e.by} at ${e.pointer ? `${e.pointer.column},${e.pointer.row}` : 'no pointer'}`
