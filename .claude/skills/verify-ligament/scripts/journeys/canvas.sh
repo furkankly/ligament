@@ -30,7 +30,7 @@ check canvas-select "$V" expect-pane '●parse●'
 check canvas-keys-open-selected "$V" expect-pane 'undo / redo'
 "$V" type d
 check canvas-keys-any-key "$V" expect-pane --absent 'undo / redo'
-check canvas-keys-key-swallowed "$V" expect-pane --absent '✓ parse'
+check canvas-keys-key-swallowed "$V" expect-pane --absent 'detail of parse'
 
 # So does a click, which leaves the selection where it was. On the box's own
 # words: it covers the nodes, so a search for one finds the transcript's copy.
@@ -148,7 +148,9 @@ opened=$("$V" labels | grep -oE 'version=verify-one@[0-9]+' | sed 's/.*@//' | so
 sleep 4
 need 'the canvas opened while the agent is at work' "$V" expect-pane "verify-one@$opened · Verify one"
 clickOn reject
-"$V" type x
+"$V" key enter
+"$V" type 2
+"$V" key enter
 agentDrew() {
   local i
   for i in $(seq 1 24); do
