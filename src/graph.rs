@@ -135,26 +135,24 @@ impl Default for Look {
     }
 }
 
-/// The grey a line is drawn in when the graph asks for no colour: a node's
-/// border, an edge, a group's frame.
+/// The colour of what is selected and what can be pressed: a selected node's
+/// border, its handles, the name in the strip, a key in the list of keys.
 ///
-/// rataflow's own is nearly its background, 1.6 to 1 on the dark panel and 1.7
-/// on the light, which suits an editor: what is selected lights up against it.
-/// A drawing in a transcript has nothing selected, so the whole of it would be
-/// drawn that faint. This one is 4.7 to 1 on the dark panel, 3.8 on a pane's
-/// own background and 3.1 on the light panel, and still under the colour a
-/// selection takes, 7.9 and 5.6.
-const LINE: ratatui::style::Color = ratatui::style::Color::Indexed(244);
+/// rataflow's is a lighter grey, which says "selected" only by being brighter
+/// than the grey beside it. A hue says it at a glance, and this one is Claude
+/// Code's own for a thing to act on, so a pane reads as part of its host.
+const ACCENT_ON_DARK: ratatui::style::Color = ratatui::style::Color::Rgb(177, 185, 249);
+const ACCENT_ON_LIGHT: ratatui::style::Color = ratatui::style::Color::Rgb(87, 105, 247);
 
-/// rataflow's palette for a theme word, dark unless it says light, with lines
-/// in [`LINE`].
+/// rataflow's palette for a theme word, dark unless it says light, with the
+/// selection in a hue.
 fn theme_named(name: &str) -> Theme {
-    let mut palette = match name {
-        "light" => Theme::Light,
-        _ => Theme::Dark,
-    }
-    .palette();
-    palette.muted = LINE;
+    let (theme, accent) = match name {
+        "light" => (Theme::Light, ACCENT_ON_LIGHT),
+        _ => (Theme::Dark, ACCENT_ON_DARK),
+    };
+    let mut palette = theme.palette();
+    palette.accent = accent;
     Theme::Custom(palette)
 }
 
@@ -1529,13 +1527,14 @@ mod tests {
             .collect()
     }
 
-    /// A graph that asks for no colour is drawn in one grey a person can read,
-    /// handles included: none shows as a brighter notch in its border.
+    /// A graph that asks for no colour is drawn in the palette's one grey for
+    /// lines, handles included: none shows as a brighter notch in its border.
     #[test]
     fn a_plain_graph_is_drawn_in_the_line_grey_and_nothing_else() {
         let cells = lines_of("flowchart LR\n a[parse] --> b{valid?}\n b --> c[(store)]\n");
         assert!(cells.len() > 20, "{cells:?}");
-        let other: Vec<_> = cells.iter().filter(|(_, fg)| *fg != LINE).collect();
+        let line = Look::default().theme.palette().muted;
+        let other: Vec<_> = cells.iter().filter(|(_, fg)| *fg != line).collect();
         assert!(other.is_empty(), "{other:?}");
     }
 

@@ -16,7 +16,12 @@ pub mod text;
 use crate::graph::Flow;
 use crate::graph::Look;
 use rataflow::{FitViewOptions, Viewport};
-use ratatui::{buffer::Buffer, layout::Rect, style::Color, style::Style, widgets::Widget};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Color, Modifier, Style},
+    widgets::Widget,
+};
 
 /// Cells of slack between the ink and the edge of the drawing.
 const MARGIN: f64 = 1.0;
@@ -185,55 +190,114 @@ pub fn in_area_with_strip(
     crate::route::refresh(flow);
     (&mut *flow).render(Rect::new(0, 0, columns, graph_rows), &mut buffer);
     mark_details(&mut buffer, flow, marked, columns, graph_rows);
+    ground(&mut buffer, flow, columns, graph_rows);
 
     if rows > graph_rows {
-        let muted = Style::default().fg(palette.muted);
-        buffer.set_string(0, graph_rows, "─".repeat(columns as usize), muted);
+        // A bar under the canvas, a shade off it, so what it says reads as about
+        // the graph and not as part of it.
+        let bar = Style::default().bg(palette.surface);
+        for row in graph_rows..rows {
+            buffer.set_string(0, row, " ".repeat(columns as usize), bar);
+        }
         match strip {
-            // A pane two rows high has the rule and no row under it.
+            // A pane two rows high has the bar and no row for words under it.
             Some(_) if graph_rows + 1 >= rows => {}
             Some(Strip { title, detail, cut }) => {
+                // The name on the accent, as a selected node's border is: the
+                // same thing said twice, once on the graph and once here.
+                let chip = Style::default()
+                    .bg(palette.accent)
+                    .fg(palette.canvas_bg)
+                    .add_modifier(Modifier::BOLD);
                 buffer.set_stringn(
-                    0,
+                    1,
                     graph_rows + 1,
-                    title,
-                    columns as usize,
-                    Style::default().fg(palette.accent),
+                    format!(" {title} "),
+                    (columns as usize).saturating_sub(2),
+                    chip,
                 );
                 let body = detail.unwrap_or("no detail — d to add");
-                let text = Style::default().fg(if detail.is_some() {
+                let text = bar.fg(if detail.is_some() {
                     palette.text
                 } else {
                     palette.muted
                 });
-                let wrapped = crate::graph::wrap(body, columns.max(1) as usize);
+                let room_across = (columns as usize).saturating_sub(2).max(1);
+                let wrapped = crate::graph::wrap(body, room_across);
                 let lines: Vec<&str> = wrapped.lines().collect();
                 let room = (rows - graph_rows).saturating_sub(2) as usize;
                 for (i, line) in lines.iter().take(room).enumerate() {
                     let row = graph_rows + 2 + i as u16;
                     if i + 1 == room && lines.len() > room {
-                        let keep = (columns as usize).saturating_sub(cut.chars().count());
+                        let keep = room_across.saturating_sub(cut.chars().count());
                         let line: String = line.chars().take(keep).collect();
                         let line = format!("{}{cut}", line.trim_end());
-                        buffer.set_stringn(0, row, line, columns as usize, text);
+                        buffer.set_stringn(1, row, line, room_across, text);
                     } else {
-                        buffer.set_stringn(0, row, line, columns as usize, text);
+                        buffer.set_stringn(1, row, line, room_across, text);
                     }
                 }
             }
+            None if graph_rows + 1 >= rows => {}
             None => {
                 buffer.set_stringn(
-                    0,
+                    1,
                     graph_rows + 1,
                     "click a node for its detail",
-                    columns as usize,
-                    Style::default().fg(palette.muted),
+                    (columns as usize).saturating_sub(2),
+                    bar.fg(palette.muted),
                 );
             }
         }
     }
 
     Drawing { buffer, area }
+}
+
+/// Cells between the dots of a canvas's ground, across and down: a square to
+/// the eye, a cell being about twice as tall as it is wide.
+const GROUND_GAP: (i32, i32) = (4, 2);
+
+/// Gives a canvas a ground of its own: its background, and a grid of dots that
+/// moves with the graph.
+///
+/// The background makes a pane's canvas one surface, a shade under the nodes on
+/// it, where the host's own is a shade over them. The dots are what says a
+/// thing can be moved here: they stay with the nodes as the view pans, so a pan
+/// reads as movement and not as a redraw. Only where nothing is drawn, so no
+/// line or label is covered.
+fn ground(buffer: &mut Buffer, flow: &Flow, columns: u16, rows: u16) {
+    let palette = flow.theme.palette();
+    // Under the lines, or the ground reads before the graph on it. On the dark
+    // palette rataflow's `subtle` is brighter than the grey its lines are in,
+    // so the dots take a grey between that one and the background.
+    let is_dark = palette.subtle == rataflow::Theme::Dark.palette().subtle;
+    let faint = if is_dark {
+        Color::Indexed(235)
+    } else {
+        palette.subtle
+    };
+    let dot = Style::default().fg(faint).bg(palette.canvas_bg);
+    let (across, down) = GROUND_GAP;
+    let (pan_x, pan_y) = (
+        flow.viewport.x.floor() as i32,
+        flow.viewport.y.floor() as i32,
+    );
+    for y in 0..rows {
+        for x in 0..columns {
+            let Some(cell) = buffer.cell_mut((x, y)) else {
+                continue;
+            };
+            if cell.bg == Color::Reset {
+                cell.set_bg(palette.canvas_bg);
+            }
+            let on_grid = (i32::from(x) - pan_x).rem_euclid(across) == 0
+                && (i32::from(y) - pan_y).rem_euclid(down) == 0;
+            if on_grid && cell.symbol() == " " && cell.bg == palette.canvas_bg {
+                cell.set_symbol("·").set_style(dot);
+            }
+        }
+    }
 }
 
 /// Says on its border that a node has a detail behind it, so that a person can
@@ -263,7 +327,7 @@ fn panel(buffer: &mut Buffer, flow: &Flow, title: &str, width: u16, height: u16)
     let area = *buffer.area();
     let left = (area.width - width) / 2;
     let top = (area.height - height) / 2;
-    let line = Style::default().bg(palette.canvas_bg).fg(palette.muted);
+    let line = Style::default().bg(palette.surface).fg(palette.accent);
     for row in top..top + height {
         let (start, fill, end) = match row {
             _ if row == top => ('╭', '─', '╮'),
@@ -273,7 +337,11 @@ fn panel(buffer: &mut Buffer, flow: &Flow, title: &str, width: u16, height: u16)
         let middle: String = std::iter::repeat_n(fill, width.saturating_sub(2) as usize).collect();
         buffer.set_string(left, row, format!("{start}{middle}{end}"), line);
     }
-    buffer.set_stringn(left + 1, top, title, width.saturating_sub(2) as usize, line);
+    let chip = Style::default()
+        .bg(palette.accent)
+        .fg(palette.canvas_bg)
+        .add_modifier(Modifier::BOLD);
+    buffer.set_stringn(left + 2, top, title, width.saturating_sub(4) as usize, chip);
     (left, top)
 }
 
@@ -292,7 +360,7 @@ pub fn text_box(drawing: &mut Drawing, flow: &Flow, title: &str, text: &str) {
     let (left, top) = panel(&mut drawing.buffer, flow, title, width, height);
     let shown = height.saturating_sub(2) as usize;
     let style = Style::default()
-        .bg(flow.theme.palette().canvas_bg)
+        .bg(flow.theme.palette().surface)
         .fg(flow.theme.palette().text);
     let skipped = lines.len().saturating_sub(shown);
     for (i, line) in lines.iter().skip(skipped).enumerate() {
@@ -322,7 +390,7 @@ pub fn keymap(drawing: &mut Drawing, flow: &Flow, keys: &[(&str, &str)]) {
     let (left, top) = panel(buffer, flow, TITLE, width, height);
     let room = width.saturating_sub(4) as usize;
 
-    let ground = Style::default().bg(palette.canvas_bg);
+    let ground = Style::default().bg(palette.surface);
     for (i, (key, does)) in keys
         .iter()
         .take(height.saturating_sub(2) as usize)

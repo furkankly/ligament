@@ -1135,8 +1135,9 @@ for a redraw. The pane shows, stacked in one box: the picture (`Raster` for
 cells on the terminal, `Svg` on the desktop, nothing for runs because the overlay
 draws them), and over it, absolutely positioned, a `Client` running
 `canvas.tsx`; then the `left out:` line when there is one; then a
-hint on its own row (`drag to move · e to connect · s sends`, or `typing —
-enter to finish` in editing mode), then buttons `? keys` (which sends
+hint on its own row, each key drawn as a cap on the host's `subtle` colour
+(`drag` move, `e` connect, `s` send, or `enter` finish typing in editing
+mode), then buttons drawn the same way, `?` keys (which sends
 `key ?`), `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), on the desktop
 `v` to switch between runs and SVG (restarting the child), and `q` to close. A
 pane that moved to another surface than the child draws for says so rather than

@@ -1781,8 +1781,11 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column" width={fills ? '100%' : undefined}>
         {/* In the body as well as the title, which a host may cut short. */}
         {openedLine ? (
-          <Text dimColor wrap="truncate-end">
-            {openedLine}
+          <Text wrap="truncate-end">
+            <Text bold color="suggestion">
+              {openedLine.split(' · ')[0]}
+            </Text>
+            <Text dimColor>{openedLine.slice(openedLine.split(' · ')[0].length)}</Text>
           </Text>
         ) : null}
         {fills ? (
@@ -1812,20 +1815,41 @@ export const register: Register = (on, options) => {
         ) : null}
         {/* A row of its own: beside the buttons a docked pane leaves it a dozen
             cells. The rest of the keys are the engine's, behind `?`. */}
-        <Text dimColor wrap="truncate-end">
-          {frame.isEditing
-            ? 'typing — enter to finish'
-            : 'drag to move · e to connect · s sends'}
+        <Text wrap="truncate-end">
+          {(frame.isEditing
+            ? [['enter', 'finish typing']]
+            : [
+                ['drag', 'move'],
+                ['e', 'connect'],
+                ['s', 'send'],
+              ]
+          ).map(([key, does]) => (
+            <Text key={key}>
+              <Text backgroundColor="subtle" color="text">{` ${key} `}</Text>
+              <Text dimColor>{` ${does}   `}</Text>
+            </Text>
+          ))}
         </Text>
         <Box flexDirection="row" columnGap={2}>
           {/* No hotkey: a hotkey is a digit or a lowercase letter, and every
-              letter worth having is already the graph's. */}
-          <Button key="keys" label="? keys" plain dimColor onPress={() => void send($, ['key ?'])} />
+              letter worth having is already the graph's. A key is drawn as a
+              cap, the way the row above draws the ones that are only pressed. */}
+          <Button key="keys" plain onPress={() => void send($, ['key ?'])}>
+            <Text backgroundColor="subtle" color="text">{' ? '}</Text>
+            <Text dimColor>{' keys'}</Text>
+          </Button>
           {/* For a pointer with no wheel the pane hears, and for anyone who
               has not clicked the graph to give it the keys. */}
-          <Button key="zoom-in" label="+" plain dimColor onPress={() => void send($, ['key +'])} />
-          <Button key="zoom-out" label="−" plain dimColor onPress={() => void send($, ['key -'])} />
-          <Button key="fit" label="fit" plain dimColor onPress={() => void send($, ['key f'])} />
+          <Button key="zoom-in" plain onPress={() => void send($, ['key +'])}>
+            <Text backgroundColor="subtle" color="text">{' + '}</Text>
+          </Button>
+          <Button key="zoom-out" plain onPress={() => void send($, ['key -'])}>
+            <Text backgroundColor="subtle" color="text">{' − '}</Text>
+          </Button>
+          <Button key="fit" plain onPress={() => void send($, ['key f'])}>
+            <Text backgroundColor="subtle" color="text">{' f '}</Text>
+            <Text dimColor>{' fit'}</Text>
+          </Button>
           {e.surface === 'desktop' ? (
             <Button
               key="picture"
@@ -1836,6 +1860,8 @@ export const register: Register = (on, options) => {
               onPress={() => void switchPicture($)}
             />
           ) : null}
+          {/* As the host draws a Button with a hotkey, `q: close`: the letter is
+              the pane's own to press, before a click has given the graph the keys. */}
           <Button
             key="close"
             hotkey="q"

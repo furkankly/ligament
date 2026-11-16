@@ -16,7 +16,7 @@ check canvas-open "$V" expect-pane 'verify-one@1 · Verify one'
 
 # The button works before a click has given the graph the keys, when `?` is
 # still Claude Code's own.
-pressKeys() { local r c; read -r r c < <(at '? keys'); "$V" click "$((c + 1))" "$r"; }
+pressKeys() { local r c; read -r r c < <(at '?  keys'); "$V" click "$((c + 1))" "$r"; }
 pressKeys
 check canvas-keys-open "$V" expect-pane 'undo / redo'
 pressKeys
@@ -51,7 +51,7 @@ read -r srow scol < <(at ship)
 
 clickOn fail
 "$V" key enter
-check canvas-rename-hint "$V" expect-pane 'typing — enter'
+check canvas-rename-hint "$V" expect-pane 'finish typing'
 "$V" key backspace backspace backspace backspace
 "$V" type reject
 "$V" key enter
@@ -62,7 +62,7 @@ check canvas-rename "$V" expect-pane 'reject'
 clickOn '─no─'
 check canvas-edge-select "$V" expect-pane 'valid\? → reject'
 "$V" key enter
-check canvas-edge-hint "$V" expect-pane 'typing — enter'
+check canvas-edge-hint "$V" expect-pane 'finish typing'
 "$V" key backspace backspace
 "$V" type refused
 "$V" key enter
@@ -75,7 +75,7 @@ check canvas-detail-none "$V" expect-pane 'no detail — d to add'
 check canvas-detail-unmarked "$V" expect-pane --absent '…'
 "$V" type d
 check canvas-detail-box "$V" expect-pane 'detail of parse'
-check canvas-detail-hint "$V" expect-pane 'typing — enter'
+check canvas-detail-hint "$V" expect-pane 'finish typing'
 "$V" type 'reads the source and hands back tokens, then the words go on to the check with every one of their positions kept for the errors'
 "$V" key enter
 check canvas-detail-closed "$V" expect-pane --absent 'detail of parse'
@@ -108,10 +108,10 @@ check canvas-connect-key "$V" expect-pane --absent 'to give up'
 # A new node, from the selection, named as it is made. With no name it is gone.
 clickOn ship
 "$V" type a
-check canvas-add-names "$V" expect-pane 'typing — enter'
+check canvas-add-names "$V" expect-pane 'finish typing'
 "$V" key enter
 check canvas-add-unnamed "$V" expect-pane --absent '▌'
-check canvas-add-unnamed-hint "$V" expect-pane --absent 'typing — enter'
+check canvas-add-unnamed-hint "$V" expect-pane --absent 'finish typing'
 check canvas-add-unnamed-selection "$V" expect-pane '●ship●'
 # `a` and a name starting with a command's letter, pressed together, which the
 # overlay posts as one.
