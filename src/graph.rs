@@ -125,7 +125,7 @@ pub struct Look {
 impl Default for Look {
     fn default() -> Self {
         Self {
-            theme: Theme::Dark,
+            theme: theme_named("dark"),
             // Eighteen because a box is the label plus two border cells, and
             // three of those side by side still fit the half-width pane a
             // canvas opens at.
@@ -135,13 +135,33 @@ impl Default for Look {
     }
 }
 
+/// The grey a line is drawn in when the graph asks for no colour: a node's
+/// border, an edge, a group's frame.
+///
+/// rataflow's own is nearly its background, 1.6 to 1 on the dark panel and 1.7
+/// on the light, which suits an editor: what is selected lights up against it.
+/// A drawing in a transcript has nothing selected, so the whole of it would be
+/// drawn that faint. This one is 4.7 to 1 on the dark panel, 3.8 on a pane's
+/// own background and 3.1 on the light panel, and still under the colour a
+/// selection takes, 7.9 and 5.6.
+const LINE: ratatui::style::Color = ratatui::style::Color::Indexed(244);
+
+/// rataflow's palette for a theme word, dark unless it says light, with lines
+/// in [`LINE`].
+fn theme_named(name: &str) -> Theme {
+    let mut palette = match name {
+        "light" => Theme::Light,
+        _ => Theme::Dark,
+    }
+    .palette();
+    palette.muted = LINE;
+    Theme::Custom(palette)
+}
+
 impl Look {
     /// The look named by a theme word, or the default theme when it is unknown.
     pub fn with_theme_named(mut self, name: &str) -> Self {
-        self.theme = match name {
-            "light" => Theme::Light,
-            _ => Theme::Dark,
-        };
+        self.theme = theme_named(name);
         self
     }
 }
@@ -829,7 +849,7 @@ impl Graph {
             });
         }
 
-        Ok(dress(flow).with_theme(look.theme))
+        Ok(dress(flow.with_theme(look.theme)))
     }
 }
 
@@ -911,19 +931,33 @@ pub fn dress(mut flow: Flow) -> Flow {
     // the border's own line or it punches a hole in it. The border type is read
     // back off the node rather than taken from the shape: it survives a
     // snapshot, and it is what is actually on screen.
-    let shapes: Vec<(String, BorderType)> = flow
-        .nodes()
-        .map(|n| (n.id.clone(), n.content.border_type))
-        .collect();
-    for (id, border_type) in shapes {
-        let (top, right, bottom, left) = handle_chars(border_type);
-        let style = HandleStyle::default().with_directional_chars(top, right, bottom, left);
-        flow.set_handle_styles(&id, Some(style));
+    let ids: Vec<String> = flow.nodes().map(|n| n.id.clone()).collect();
+    for id in ids {
+        let style = hidden_handle(&flow, &id);
+        flow.set_handle_styles(&id, style);
     }
     // An edge end can only be picked up if the edge allows it, and the default
     // is off. A canvas whose edges cannot be rewired is a picture.
     flow.with_handle_hit_radius(HANDLE_HIT_RADIUS)
         .with_edges_reconnectable(true)
+}
+
+/// A handle drawn as the stretch of border it sits on: the border's own line,
+/// thick or double as it is, in the border's own colour. In rataflow's colour
+/// for a handle it is a brighter notch in every border, and a grey one in a
+/// border the graph coloured.
+pub(crate) fn hidden_handle(flow: &Flow, id: &str) -> Option<HandleStyle> {
+    let content = &flow.node(id)?.content;
+    let (top, right, bottom, left) = handle_chars(content.border_type);
+    let colour = content
+        .border_style
+        .and_then(|style| style.fg)
+        .unwrap_or(flow.theme.palette().muted);
+    Some(
+        HandleStyle::default()
+            .with_directional_chars(top, right, bottom, left)
+            .with_char_style(Style::default().fg(colour)),
+    )
 }
 
 /// A label broken onto lines no longer than `max`, at spaces where it can be.
@@ -1479,6 +1513,43 @@ impl Graph {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every cell of a drawing that is not text: its colour, by its symbol.
+    fn lines_of(source: &str) -> Vec<(String, ratatui::style::Color)> {
+        let graph = crate::read(source).unwrap().graph;
+        let mut flow = graph.to_flow(&Look::default()).unwrap();
+        let drawing = crate::render::in_area(&mut flow, 60, 14);
+        let text = flow.theme.palette().text;
+        drawing
+            .buffer
+            .content()
+            .iter()
+            .filter(|cell| cell.symbol().trim() != "" && cell.fg != text)
+            .map(|cell| (cell.symbol().to_string(), cell.fg))
+            .collect()
+    }
+
+    /// A graph that asks for no colour is drawn in one grey a person can read,
+    /// handles included: none shows as a brighter notch in its border.
+    #[test]
+    fn a_plain_graph_is_drawn_in_the_line_grey_and_nothing_else() {
+        let cells = lines_of("flowchart LR\n a[parse] --> b{valid?}\n b --> c[(store)]\n");
+        assert!(cells.len() > 20, "{cells:?}");
+        let other: Vec<_> = cells.iter().filter(|(_, fg)| *fg != LINE).collect();
+        assert!(other.is_empty(), "{other:?}");
+    }
+
+    /// A node the graph coloured has its whole border in that colour, the
+    /// stretches its handles sit on too.
+    #[test]
+    fn a_coloured_node_has_no_grey_in_its_border() {
+        let source = "flowchart LR\n a[parse]:::ours\n classDef ours stroke:#58a6ff\n";
+        let cells = lines_of(source);
+        let blue = ratatui::style::Color::Rgb(0x58, 0xa6, 0xff);
+        assert!(cells.len() >= 14, "{cells:?}");
+        let other: Vec<_> = cells.iter().filter(|(_, fg)| *fg != blue).collect();
+        assert!(other.is_empty(), "{other:?}");
+    }
 
     #[test]
     fn a_label_wraps_at_spaces() {

@@ -61,8 +61,7 @@ const IDLE_AFTER: Duration = Duration::from_secs(1);
 const IDLE_POLL: Duration = Duration::from_millis(48);
 
 use crate::graph::Flow;
-use rataflow::{HandleStyle, TextContent};
-use ratatui::widgets::BorderType;
+use rataflow::TextContent;
 
 use crate::graph::{Direction, Edge, Error, Graph, Look, Node, UNCHANGED, prefix_of, quoted};
 use crate::input::Event;
@@ -1280,16 +1279,10 @@ fn prefix_for(classes: &Classes, node_id: &str) -> String {
 /// when it is relevant and costs nothing the rest of the time. `None` restores
 /// the theme's own handle glyph.
 fn reveal_selection(flow: &mut Flow) {
-    let nodes: Vec<(String, bool, BorderType)> = flow
-        .nodes()
-        .map(|n| (n.id.clone(), n.selected, n.content.border_type))
-        .collect();
-    for (id, is_selected, border_type) in nodes {
-        // Hidden as the node's own border, thick or double as it is drawn: a
-        // thin line there cuts into it.
-        let (top, right, bottom, left) = crate::graph::handle_chars(border_type);
-        let border = HandleStyle::default().with_directional_chars(top, right, bottom, left);
-        flow.set_handle_styles(&id, if is_selected { None } else { Some(border) });
+    let nodes: Vec<(String, bool)> = flow.nodes().map(|n| (n.id.clone(), n.selected)).collect();
+    for (id, is_selected) in nodes {
+        let hidden = crate::graph::hidden_handle(flow, &id);
+        flow.set_handle_styles(&id, if is_selected { None } else { hidden });
     }
 }
 
