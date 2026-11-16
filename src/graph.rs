@@ -1238,8 +1238,8 @@ impl Graph {
             })
             .collect();
 
-        // A state is what a class means to the person marking it, so the
-        // receipt names the class rather than a glyph.
+        // A state is what a class means to whoever wrote it, so the line
+        // names the class rather than a glyph.
         let marked: Vec<String> = self
             .nodes
             .iter()

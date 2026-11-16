@@ -91,7 +91,7 @@ one the same way: drive with the subcommands below, then assert with an
 | Do | Run | Then |
 |---|---|---|
 | send a prompt or a slash command, wait for the turn to end | `$V ask '<text>' [name]` | prints the screen file it saved |
-| type without pressing enter (canvas keys `x`, `s`, `q`, a new name) | `$V type '<text>'` | |
+| type without pressing enter (canvas keys `s`, `q`, a new name) | `$V type '<text>'` | |
 | press keys | `$V key enter`, `$V key delete`, `$V key backspace` | Rex key names |
 | wait for a turn started by a key, such as enter on a canvas send | `$V wait [name]` | prints the screen file it saved |
 | save and print the screen | `$V screen [name]` | |

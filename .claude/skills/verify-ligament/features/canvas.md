@@ -87,7 +87,7 @@ is the one in the pane. The coordinates in the results are from the
   reports select nothing, and the pane gives no sign it ignored them.
 - At 80x24, the size of a tab no app shows, the pane has no rows for the
   picture and draws only its title and legend. `launch` resizes to 120x48.
-- Keys reach the canvas only after a click on the graph. Before that, `x` or
+- Keys reach the canvas only after a click on the graph. Before that, `d` or
   `s` are typed into the prompt.
 - A connection ends only within 2 cells of the target's handle, strictly. A
   release in the middle of a five-letter node is 2 away and adds nothing,
