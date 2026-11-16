@@ -996,6 +996,23 @@ handling, then to rataflow:
   takes it away. The pointer does nothing while the box is open. Details live in
   `Titles` beside the names, so a change is a history step like a rename. A node
   with one has `…` on its bottom border (`mark_details`).
+- What the person has changed and not yet sent is drawn in ligament's own
+  colour, which is a fade from the host's accent into an orchid pink
+  (`graph::fade`; `graph::brand` is its far end). `pending` compares the flow
+  with the graph the canvas opened with, by node (added, renamed, another
+  detail) and by edge (added, moved to another node, another label;
+  `edges_as_opened` keeps each edge's ends, label and style from the start),
+  and counts what was taken away. `show_pending` sets every node's border and
+  every edge's style on each paint, so a change undone loses the colour. A
+  changed node's border is the far end, flat. A changed link is drawn in a
+  marker colour, one to a link, and `fade_links` then colours each of its cells
+  on the drawing by how far it is from the node it leaves to the node it lands
+  on; a link being pulled is marked `PULLED` (rataflow's preview style) and
+  fades out from where it started, and one that cannot land keeps rataflow's
+  red. The bar says the count, `2 changes · s sends` (`render::bar_note`),
+  faded across its letters. A drag is no change. `ligament look` hands the mod
+  the fade in twelve steps, which it draws a version's label in, a step to a
+  letter.
 - `e` (`CONNECT_KEY`) starts a link from the one selected node without a
   press on its handle, a one-cell target: `begin_connecting` calls rataflow's
   `start_edge_preview`, and the loop keeps the start in `connecting`. The

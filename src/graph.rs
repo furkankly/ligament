@@ -144,6 +144,50 @@ impl Default for Look {
 const ACCENT_ON_DARK: ratatui::style::Color = ratatui::style::Color::Rgb(177, 185, 249);
 const ACCENT_ON_LIGHT: ratatui::style::Color = ratatui::style::Color::Rgb(87, 105, 247);
 
+/// ligament's own colour, for the two things that are its own: a version's
+/// label, and a link or a node as the person has just made or changed it.
+///
+/// Not one colour but a fade, from the host's accent into an orchid pink: a
+/// ligament is what runs between two ends, and so is this. One end is the
+/// host's, so a pane still reads as part of it; the other is ligament's alone.
+/// A changed link fades along its length from where it leaves to where it
+/// lands, and a label across its letters. Flat colours were tried first, a
+/// rose, an acid lime, a pistachio and a magenta, and each read as some other
+/// tool's accent. On a light ground both ends are taken deeper.
+const BRAND_ON_DARK: ratatui::style::Color = ratatui::style::Color::Rgb(246, 168, 216);
+const BRAND_ON_LIGHT: ratatui::style::Color = ratatui::style::Color::Rgb(190, 60, 150);
+
+/// The far end of the fade, [`BRAND_ON_DARK`] or [`BRAND_ON_LIGHT`], by which
+/// palette a theme is. A thing too small to fade, a node's border, takes this.
+pub fn brand(theme: &Theme) -> ratatui::style::Color {
+    if theme.palette().accent == ACCENT_ON_LIGHT {
+        BRAND_ON_LIGHT
+    } else {
+        BRAND_ON_DARK
+    }
+}
+
+/// The fade at `along`, from 0 at the host's accent to 1 at [`brand`].
+pub fn fade(theme: &Theme, along: f64) -> ratatui::style::Color {
+    use ratatui::style::Color::Rgb;
+    let (Rgb(r0, g0, b0), Rgb(r1, g1, b1)) = (theme.palette().accent, brand(theme)) else {
+        return brand(theme);
+    };
+    let along = along.clamp(0.0, 1.0);
+    let mix = |from: u8, to: u8| {
+        (f64::from(from) + (f64::from(to) - f64::from(from)) * along).round() as u8
+    };
+    Rgb(mix(r0, r1), mix(g0, g1), mix(b0, b1))
+}
+
+/// A colour as CSS writes it, for a host that draws ligament's words itself.
+pub fn css(colour: ratatui::style::Color) -> Option<String> {
+    match colour {
+        ratatui::style::Color::Rgb(r, g, b) => Some(format!("#{r:02x}{g:02x}{b:02x}")),
+        _ => None,
+    }
+}
+
 /// rataflow's palette for a theme word, dark unless it says light, with the
 /// selection in a hue.
 fn theme_named(name: &str) -> Theme {

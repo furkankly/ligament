@@ -49,6 +49,9 @@ read -r hrow hcol < <(at '●parse●')
 read -r srow scol < <(at ship)
 "$V" drag "$((hcol + 6))" "$hrow" "$((scol - 1))" "$srow"
 
+# What is changed and not yet sent is counted on the bar: the link just made.
+check canvas-pending "$V" expect-pane '1 change · s sends'
+
 clickOn fail
 "$V" key enter
 check canvas-rename-hint "$V" expect-pane 'finish typing'

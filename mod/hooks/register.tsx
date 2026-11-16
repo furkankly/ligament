@@ -390,11 +390,54 @@ const GONE_HERE = 'after a /compact, only the versions it carried can be opened'
  * The API exposes the host theme's *name* and nothing in a mod can see a
  * terminal's background, so one bit, light or dark, is all there is to pass.
  */
-let look = { theme: 'dark', maxLabel: 18 }
+let look: { theme: string; maxLabel: number; fade?: string[] } = { theme: 'dark', maxLabel: 18 }
 
 /** The engine's look flags, for any invocation. */
 function lookArgs(): string[] {
   return ['--theme', look.theme, '--max-label', String(look.maxLabel)]
+}
+
+/**
+ * ligament's own colours for the theme, as the engine names them: a version's
+ * label is drawn here, in words, and the colours are the engine's to choose.
+ * They are a fade, in steps, from the host's accent to ligament's own.
+ */
+async function resolveBrand($: EngineInterface) {
+  try {
+    const { exitCode, stdout } = await $.process.run([binary, 'look', '--theme', look.theme], {
+      timeoutMs: 5000,
+    })
+    const steps = exitCode === 0 ? /^fade ((?:#[0-9a-f]{6} ?)+)$/m.exec(stdout)?.[1] : undefined
+    look.fade = steps?.trim().split(' ')
+  } catch {
+    // An engine that will not say leaves the label as the host draws dim text.
+    look.fade = undefined
+  }
+}
+
+/**
+ * A version's label across the engine's fade, a step to a letter in order, and
+ * the rest of its line dim.
+ */
+function labelled(Text: any, line: string, key?: string): RenderElement {
+  const label = line.split(' · ')[0] ?? ''
+  const steps = look.fade
+  return (
+    <Text key={key} wrap="truncate-end">
+      {steps === undefined || steps.length === 0 ? (
+        <Text bold dimColor>
+          {label}
+        </Text>
+      ) : (
+        [...label].map((letter, i) => (
+          <Text key={`l${i}`} bold color={steps[Math.floor((i * steps.length) / label.length)]}>
+            {letter}
+          </Text>
+        ))
+      )}
+      <Text dimColor>{line.slice(label.length)}</Text>
+    </Text>
+  )
 }
 
 /** Reads the host's theme, unless the plugin's option names one outright. */
@@ -1094,10 +1137,15 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
           ? ''
           : versionLine(said, part, about?.version === part.version ? about?.said : undefined)
       if (line) {
+        // Only a line that starts with a version has a label to colour.
         children.push(
-          <Text key={`r${i}`} dimColor>
-            {line}
-          </Text>,
+          part.version === undefined ? (
+            <Text key={`r${i}`} dimColor>
+              {line}
+            </Text>
+          ) : (
+            labelled(Text, line, `r${i}`)
+          ),
         )
       }
       children.push(elementFor($, e, frame, `g${i}`))
@@ -1619,6 +1667,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     numbered = undefined
     await resolveLook($, options)
+    await resolveBrand($)
 
     // The other half of a reference: a graph travels in the message that
     // carries it, and this points back at one.
@@ -1780,14 +1829,7 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column" width={fills ? '100%' : undefined}>
         {/* In the body as well as the title, which a host may cut short. */}
-        {openedLine ? (
-          <Text wrap="truncate-end">
-            <Text bold color="suggestion">
-              {openedLine.split(' · ')[0]}
-            </Text>
-            <Text dimColor>{openedLine.slice(openedLine.split(' · ')[0].length)}</Text>
-          </Text>
-        ) : null}
+        {openedLine ? labelled(Text, openedLine) : null}
         {fills ? (
           <Text dimColor>{`${lastPointer || 'no pointer yet'} · body ${e.props.bodyColumns}x${e.props.scroll.bodyRows} · measured ${measured ? `${measured.columns}x${measured.rows}` : '?'} · drawn ${shown.columns}x${shown.rows} as ${shown.kind === 'runs' ? 'text' : shown.kind} · ${lastWheel || 'no wheel yet'}`}</Text>
         ) : null}

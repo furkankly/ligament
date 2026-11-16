@@ -59,8 +59,15 @@ reads stdin when no file is given.
           row per version, each once, and each version nothing was built on
           drawn with its parent and its graph's @1; and those versions that
           went in and that did not fit, oldest first
+  look    takes no source; answers `brand #rrggbb`, ligament's own colour in
+          the --theme, and `fade` with the steps from the host's accent to
+          it, for a host that draws a version's label in words
   canvas  takes the same source as render, and --columns/--rows for its size;
           --fit N lays it out the way round render --columns N drew it";
+
+/// Steps of the fade `look` hands a host: a label is a dozen letters or two,
+/// and past this many a step is not seen.
+const FADE_STEPS: u32 = 12;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -87,6 +94,24 @@ fn main() {
     look.max_label = number(rest, "--max-label", look.max_label as u16) as usize;
     look.panel = !rest.iter().any(|a| a == "--no-panel")
         && (command == "render" || rest.iter().any(|a| a == "--panel"));
+
+    // What a host needs to draw ligament's own words in ligament's colour: no
+    // source to read, so it answers before any is asked for.
+    if command == "look" {
+        let css = |colour| ligament::graph::css(colour).unwrap_or_default();
+        println!("brand {}", css(ligament::graph::brand(&look.theme)));
+        // The fade in steps, for a label drawn a letter at a time.
+        let steps: Vec<String> = (0..FADE_STEPS)
+            .map(|i| {
+                css(ligament::graph::fade(
+                    &look.theme,
+                    f64::from(i) / f64::from(FADE_STEPS - 1),
+                ))
+            })
+            .collect();
+        println!("fade {}", steps.join(" "));
+        return;
+    }
 
     let source = match slurp(path.map(String::as_str)) {
         Ok(source) => source,

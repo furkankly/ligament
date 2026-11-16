@@ -111,7 +111,17 @@ async function shown($: Parameters<TestBody>[0], component: 'AssistantMessage' |
     viewport: { columns: 80, rows: 40 },
     props: { text, isFirstOfReply: true },
   } as never)
-  return JSON.stringify(tree)
+  // The words as a person reads them, a line to each row: a label and the rest
+  // of its line are two runs of one Text. The whole tree after them, for what
+  // is not words.
+  const words = (node: unknown): string => {
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(words).join('')
+    const children = (node as { children?: unknown } | null)?.children
+    return children === undefined ? '' : words(children)
+  }
+  const rows = (tree as { children?: unknown[] } | null)?.children ?? []
+  return `${rows.map(words).join('\n')}\n${JSON.stringify(tree)}`
 }
 
 test('a reply stored as written is labelled as the engine numbers it, not by its own words', async ($, on) => {

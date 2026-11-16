@@ -62,6 +62,7 @@ const IDLE_POLL: Duration = Duration::from_millis(48);
 
 use crate::graph::Flow;
 use rataflow::TextContent;
+use ratatui::style::{Color, Style};
 
 use crate::graph::{Direction, Edge, Error, Graph, Look, Node, UNCHANGED, prefix_of, quoted};
 use crate::input::Event;
@@ -367,6 +368,230 @@ fn named(history: &mut History, renamed: &Editing, flow: &mut Flow, titles: &mut
     }
 }
 
+/// An edge as the canvas opened with it: its ends, its label and how it was
+/// drawn, to tell one the person changed and to draw it as it was again.
+struct Was {
+    source: String,
+    target: String,
+    label: Option<String>,
+    style: Option<rataflow::EdgeStyle>,
+}
+
+/// Every edge of a flow as it stands, by id.
+fn edges_as_opened(flow: &Flow) -> HashMap<String, Was> {
+    flow.edges()
+        .iter()
+        .map(|e| {
+            let was = Was {
+                source: e.source.clone(),
+                target: e.target.clone(),
+                label: e.label.clone(),
+                style: e.content.floating.style,
+            };
+            (e.id.clone(), was)
+        })
+        .collect()
+}
+
+/// What the person has changed since the canvas opened and not yet sent.
+#[derive(Debug, Default, PartialEq)]
+struct Pending {
+    /// Nodes added, renamed, or given another detail.
+    nodes: HashSet<String>,
+    /// Edges added, moved to another node, or given another label.
+    edges: HashSet<String>,
+    /// Nodes and edges taken away, an edge that went with its node not counted.
+    gone: usize,
+}
+
+impl Pending {
+    fn count(&self) -> usize {
+        self.nodes.len() + self.edges.len() + self.gone
+    }
+}
+
+/// Finds what differs from the graph the canvas opened with. Where a node sits
+/// is no part of a graph, so a drag is not among them.
+fn pending(flow: &Flow, opened: &Graph, titles: &Titles, was: &HashMap<String, Was>) -> Pending {
+    let before: HashMap<&str, &Node> = opened.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    let nodes: HashSet<String> = flow
+        .nodes()
+        .filter(|n| match before.get(n.id.as_str()) {
+            None => true,
+            Some(o) => {
+                titles.get(&n.id).is_some_and(|title| *title != o.title)
+                    || titles.details.get(&n.id) != o.detail.as_ref()
+            }
+        })
+        .map(|n| n.id.clone())
+        .collect();
+    let edges: HashSet<String> = flow
+        .edges()
+        .iter()
+        .filter(|e| match was.get(&e.id) {
+            None => true,
+            Some(o) => o.source != e.source || o.target != e.target || o.label != e.label,
+        })
+        .map(|e| e.id.clone())
+        .collect();
+    let stands = |id: &str| flow.node(id).is_some();
+    let nodes_gone = opened.nodes.iter().filter(|n| !stands(&n.id)).count();
+    let edges_gone = was
+        .iter()
+        .filter(|(id, o)| flow.edge(id).is_none() && stands(&o.source) && stands(&o.target))
+        .count();
+    Pending {
+        nodes,
+        edges,
+        gone: nodes_gone + edges_gone,
+    }
+}
+
+/// A colour that stands for a link until its cells are known: the flow draws a
+/// link in one colour, and which cells that took is only on the drawing. No
+/// graph asks for these, a hair off black, and none reaches a host: `fade_links`
+/// replaces every one.
+fn marker(of: u8) -> Color {
+    Color::Rgb(1, 2, of)
+}
+
+/// The marker a link being pulled is drawn in.
+const PULLED: Color = Color::Rgb(1, 3, 0);
+
+/// A changed link as drawn: its marker, and the nodes it runs between.
+struct Marked {
+    marker: Color,
+    source: String,
+    target: String,
+}
+
+/// Draws what is pending in ligament's colour and everything else as the graph
+/// asks, so a change taken back loses the colour with it. A changed link is
+/// drawn in a marker, which `fade_links` turns into the fade once it is on the
+/// drawing; a changed node's border is too small to fade and takes the far end.
+///
+/// Every node and edge is set each time, not only those that changed: a flow
+/// brought back by an undo carries the colours of the moment it was kept.
+fn show_pending(
+    flow: &mut Flow,
+    opened: &Graph,
+    was: &HashMap<String, Was>,
+    pending: &Pending,
+) -> Vec<Marked> {
+    let brand = Style::default().fg(crate::graph::brand(&flow.theme));
+    let ids: Vec<String> = flow.nodes().map(|n| n.id.clone()).collect();
+    for id in ids {
+        let paint = opened
+            .nodes
+            .iter()
+            .find(|n| n.id == id)
+            .map(|n| opened.paint_of(n))
+            .unwrap_or_default();
+        if let Some(content) = flow.node_content_mut(&id) {
+            crate::graph::paint_node(content, &paint);
+            if pending.nodes.contains(&id) {
+                content.border_style = Some(brand);
+            }
+        }
+    }
+    // In one order every time, so a link keeps its marker from frame to frame.
+    let mut changed: Vec<&String> = pending.edges.iter().collect();
+    changed.sort();
+    let marked: Vec<Marked> = changed
+        .iter()
+        .zip(0..=u8::MAX)
+        .filter_map(|(id, of)| {
+            let edge = flow.edge(id)?;
+            Some(Marked {
+                marker: marker(of),
+                source: edge.source.clone(),
+                target: edge.target.clone(),
+            })
+        })
+        .collect();
+    for (id, content) in flow.edges_content_mut() {
+        let asked = was.get(id).and_then(|o| o.style);
+        let at = changed.iter().position(|c| *c == id);
+        content.floating.style = match at.and_then(|at| marked.get(at)) {
+            Some(link) => {
+                let style = Style::default().fg(link.marker);
+                Some(
+                    asked
+                        .unwrap_or_default()
+                        .with_stroke_style(style)
+                        .with_label_style(style),
+                )
+            }
+            // Past the markers there are, a changed link is the far end's colour.
+            None if at.is_some() => Some(
+                asked
+                    .unwrap_or_default()
+                    .with_stroke_style(brand)
+                    .with_label_style(brand),
+            ),
+            None => asked,
+        };
+    }
+    marked
+}
+
+/// Turns each marker on a drawing into the fade: a changed link from the host's
+/// accent where it leaves its node to ligament's colour where it lands, and a
+/// link being pulled the same way out from where it started.
+fn fade_links(drawing: &mut render::Drawing, flow: &Flow, marked: &[Marked]) {
+    let middle = |id: &str| {
+        let b = flow.node_bounds(id)?;
+        let at = flow.viewport.world_to_canvas(rataflow::Position::new(
+            b.x() + b.width() / 2.0,
+            b.y() + b.height() / 2.0,
+        ));
+        Some((at.x, at.y))
+    };
+    // A cell is about twice as tall as wide, so a row counts double: the fade
+    // then runs as evenly down a link as along one.
+    let apart = |(x0, y0): (f64, f64), (x1, y1): (f64, f64)| (x1 - x0, (y1 - y0) * 2.0);
+    let area = drawing.area;
+    let pulled_from = flow.edge_preview().and_then(|p| middle(&p.from_node_id));
+    let mut pulled: Vec<((u16, u16), f64)> = Vec::new();
+    for y in area.y..area.y + area.height {
+        for x in area.x..area.x + area.width {
+            let Some(cell) = drawing.buffer.cell_mut((x, y)) else {
+                continue;
+            };
+            let here = (f64::from(x), f64::from(y));
+            if cell.fg == PULLED {
+                let (dx, dy) = pulled_from.map_or((0.0, 0.0), |from| apart(from, here));
+                pulled.push(((x, y), dx.hypot(dy)));
+                continue;
+            }
+            let Some(link) = marked.iter().find(|m| m.marker == cell.fg) else {
+                continue;
+            };
+            let along = match (middle(&link.source), middle(&link.target)) {
+                (Some(from), Some(to)) => {
+                    let (ax, ay) = apart(from, to);
+                    let (bx, by) = apart(from, here);
+                    let length = ax * ax + ay * ay;
+                    if length > 0.0 {
+                        (ax * bx + ay * by) / length
+                    } else {
+                        1.0
+                    }
+                }
+                _ => 1.0,
+            };
+            cell.set_fg(crate::graph::fade(&flow.theme, along));
+        }
+    }
+    let furthest = pulled.iter().map(|(_, far)| *far).fold(0.0, f64::max);
+    for ((x, y), far) in pulled {
+        let along = if furthest > 0.0 { far / furthest } else { 1.0 };
+        if let Some(cell) = drawing.buffer.cell_mut((x, y)) {
+            cell.set_fg(crate::graph::fade(&flow.theme, along));
+        }
+    }
+}
+
 /// What to tell the host for `key`, if it is one of the host's: never while text
 /// is being typed, when it is a letter.
 fn for_the_host(
@@ -514,6 +739,14 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
     // The graph stays as written, `graph` below; only its layout is turned.
     let (mut flow, _, runs) = render::natural_with_direction(graph, &options.look, options.fit)?;
     let mut titles = Titles::of(graph);
+    let as_opened = edges_as_opened(&flow);
+    // A link being pulled is ligament's own thing and fades like one made; one
+    // that cannot land keeps rataflow's colour for a mistake.
+    flow.set_preview_style(Some(
+        rataflow::EdgePreviewStyle::default()
+            .with_valid_color(PULLED)
+            .with_no_target_color(PULLED),
+    ));
     let classes = classes_of(graph);
     let mut editing: Option<Editing> = None;
     // Where a link being made by key starts, while one is.
@@ -530,7 +763,17 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
         cell_aspect: options.cell_aspect,
         shows_keymap: false,
     };
-    paint(&mut flow, &titles, columns, rows, None, None, &mut screen);
+    paint(
+        &mut flow,
+        &titles,
+        graph,
+        &as_opened,
+        columns,
+        rows,
+        None,
+        None,
+        &mut screen,
+    );
 
     let mut last_input = Instant::now();
     loop {
@@ -695,6 +938,8 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
             paint(
                 &mut flow,
                 &titles,
+                graph,
+                &as_opened,
                 columns,
                 rows,
                 editing.as_ref(),
@@ -725,15 +970,21 @@ struct Screen {
     shows_keymap: bool,
 }
 
+#[expect(clippy::too_many_arguments, reason = "the loop's whole state, drawn")]
 fn paint(
     flow: &mut Flow,
     titles: &Titles,
+    opened: &Graph,
+    was: &HashMap<String, Was>,
     columns: u16,
     rows: u16,
     editing: Option<&Editing>,
     connecting: Option<&str>,
     screen: &mut Screen,
 ) {
+    // Before the handles, which take their node's border colour.
+    let changed = pending(flow, opened, titles, was);
+    let marked = show_pending(flow, opened, was, &changed);
     reveal_selection(flow);
     let selected = flow.nodes().find(|n| n.selected).map(|n| n.id.clone());
     let title = selected.as_deref().and_then(|id| titles.get(id));
@@ -761,12 +1012,25 @@ fn paint(
         }),
         (None, None) => None,
     };
-    let marked: Vec<String> = flow
+    let with_detail: Vec<String> = flow
         .nodes()
         .filter(|n| titles.details.contains_key(&n.id))
         .map(|n| n.id.clone())
         .collect();
-    let mut drawing = render::in_area_with_strip(flow, columns, rows, strip, &marked);
+    let mut drawing = render::in_area_with_strip(flow, columns, rows, strip, &with_detail);
+    fade_links(&mut drawing, flow, &marked);
+    // What `s` would send, counted, in the colour the changes are drawn in.
+    let note = match changed.count() {
+        0 => None,
+        1 => Some("1 change · s sends".to_string()),
+        n => Some(format!("{n} changes · s sends")),
+    };
+    if let Some(note) = note {
+        let theme = flow.theme;
+        render::bar_note(&mut drawing, flow, &note, |along| {
+            crate::graph::fade(&theme, along)
+        });
+    }
     if let Some(Editing {
         target: Typing::Detail(id),
         text,
@@ -1790,6 +2054,103 @@ mod tests {
         assert!(finish_connecting(&mut flow, &from));
         let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
         assert_eq!(now.changes_since(&graph), "connected `CI` to `start`");
+    }
+
+    /// What is pending is what a send would say changed, drawn in ligament's
+    /// colour, and a change taken back is neither.
+    #[test]
+    fn a_change_is_pending_and_in_ligaments_colour_until_it_is_undone() {
+        let (graph, mut flow, mut titles, look) = opened(CHAIN, "a");
+        let as_opened = edges_as_opened(&flow);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
+        assert_eq!(pending(&flow, &graph, &titles, &as_opened).count(), 0);
+
+        // A link by key, and a rename.
+        let from = begin_connecting(&mut flow).unwrap();
+        aim_with(&mut flow, &from, "tab");
+        aim_with(&mut flow, &from, "tab");
+        assert!(finish_connecting(&mut flow, &from));
+        history.record(&flow, &titles);
+        rename(&mut flow, &mut titles, &classes, &look, "x");
+        history.record(&flow, &titles);
+
+        let changed = pending(&flow, &graph, &titles, &as_opened);
+        assert_eq!(changed.nodes, HashSet::from(["a".to_string()]));
+        assert_eq!((changed.edges.len(), changed.gone), (1, 0));
+        show_pending(&mut flow, &graph, &as_opened, &changed);
+        let brand = Some(crate::graph::brand(&flow.theme));
+        let border = |flow: &Flow, id: &str| {
+            flow.node(id)
+                .unwrap()
+                .content
+                .border_style
+                .and_then(|s| s.fg)
+        };
+        assert_eq!(border(&flow, "a"), brand);
+        assert_eq!(border(&flow, "b"), None);
+
+        assert!(history.undo(&mut flow, &mut titles));
+        assert!(history.undo(&mut flow, &mut titles));
+        let changed = pending(&flow, &graph, &titles, &as_opened);
+        assert_eq!(changed, Pending::default());
+        show_pending(&mut flow, &graph, &as_opened, &changed);
+        assert_eq!(border(&flow, "a"), None);
+    }
+
+    /// A changed link is drawn as a fade from where it leaves to where it lands,
+    /// and no marker is left on the drawing for a host to see.
+    #[test]
+    fn a_changed_link_fades_along_its_length_and_leaves_no_marker() {
+        let (graph, mut flow, titles, _) = opened(CHAIN, "a");
+        render::center(&mut flow);
+        render::in_area(&mut flow, 60, 12);
+        let as_opened = edges_as_opened(&flow);
+        let from = begin_connecting(&mut flow).unwrap();
+        aim_with(&mut flow, &from, "tab");
+        aim_with(&mut flow, &from, "tab");
+        assert!(finish_connecting(&mut flow, &from));
+
+        let changed = pending(&flow, &graph, &titles, &as_opened);
+        let marked = show_pending(&mut flow, &graph, &as_opened, &changed);
+        assert_eq!(marked.len(), 1);
+        let mut drawing = render::in_area_with_strip(&mut flow, 60, 12, None, &[]);
+        let is_marker = |fg: Color| fg == marked[0].marker;
+        let drawn = drawing
+            .buffer
+            .content()
+            .iter()
+            .filter(|c| is_marker(c.fg))
+            .count();
+        assert!(drawn > 3, "the link is on the drawing, {drawn} cells of it");
+
+        fade_links(&mut drawing, &flow, &marked);
+        let cells = drawing.buffer.content();
+        assert!(!cells.iter().any(|c| is_marker(c.fg)), "a marker is left");
+        let (start, end) = (
+            crate::graph::fade(&flow.theme, 0.0),
+            crate::graph::fade(&flow.theme, 1.0),
+        );
+        assert_ne!(start, end);
+        let shades: HashSet<String> = cells
+            .iter()
+            .map(|c| format!("{:?}", c.fg))
+            .filter(|fg| fg.starts_with("Rgb"))
+            .collect();
+        assert!(shades.len() > 3, "one colour is no fade: {shades:?}");
+    }
+
+    /// A node taken away is one change, its edges with it; a drag is none.
+    #[test]
+    fn a_removal_counts_once_and_a_drag_not_at_all() {
+        let (graph, mut flow, titles, _) = opened(CHAIN, "b");
+        let as_opened = edges_as_opened(&flow);
+        let at = flow.nodes().find(|n| n.id == "c").unwrap().position;
+        flow.set_node_position("c", (at.x + 4.0, at.y + 2.0));
+        assert_eq!(pending(&flow, &graph, &titles, &as_opened).count(), 0);
+        press(&mut flow, "delete");
+        let changed = pending(&flow, &graph, &titles, &as_opened);
+        assert_eq!((changed.count(), changed.gone), (1, 1));
     }
 
     #[test]

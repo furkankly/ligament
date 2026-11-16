@@ -46,6 +46,11 @@ const GUTTER: u16 = 1;
 /// shrank with the selection would force a redraw on every click.
 pub const STRIP_ROWS: u16 = 4;
 
+/// The grey of a hint in the bar: what to press where nothing is yet. rataflow's
+/// own grey for a line all but vanishes on the bar, 1.5 to 1 on the dark and 2.1
+/// on the light; this is 4.3 and 3.9.
+const HINT: Color = Color::Indexed(244);
+
 /// What a strip says: the selected node, and the long form behind its label.
 pub struct Strip<'a> {
     pub title: &'a str,
@@ -217,11 +222,7 @@ pub fn in_area_with_strip(
                     chip,
                 );
                 let body = detail.unwrap_or("no detail — d to add");
-                let text = bar.fg(if detail.is_some() {
-                    palette.text
-                } else {
-                    palette.muted
-                });
+                let text = bar.fg(if detail.is_some() { palette.text } else { HINT });
                 let room_across = (columns as usize).saturating_sub(2).max(1);
                 let wrapped = crate::graph::wrap(body, room_across);
                 let lines: Vec<&str> = wrapped.lines().collect();
@@ -245,7 +246,7 @@ pub fn in_area_with_strip(
                     graph_rows + 1,
                     "click a node for its detail",
                     (columns as usize).saturating_sub(2),
-                    bar.fg(palette.muted),
+                    bar.fg(HINT),
                 );
             }
         }
@@ -297,6 +298,27 @@ fn ground(buffer: &mut Buffer, flow: &Flow, columns: u16, rows: u16) {
                 cell.set_symbol("·").set_style(dot);
             }
         }
+    }
+}
+
+/// Writes a few words at the right of the bar's first row, above the name: what
+/// is true of the whole canvas and not of the selection.
+pub fn bar_note(drawing: &mut Drawing, flow: &Flow, words: &str, colour: impl Fn(f64) -> Color) {
+    let area = drawing.area;
+    let Some(row) = area.height.checked_sub(STRIP_ROWS).filter(|row| *row > 0) else {
+        return;
+    };
+    let width = words.chars().count() as u16;
+    let Some(left) = area.width.checked_sub(width + 1) else {
+        return;
+    };
+    let ground = Style::default().bg(flow.theme.palette().surface);
+    let last = f64::from(width.saturating_sub(1).max(1));
+    for (i, letter) in words.chars().enumerate() {
+        let style = ground.fg(colour(i as f64 / last));
+        drawing
+            .buffer
+            .set_string(left + i as u16, row, letter.to_string(), style);
     }
 }
 
