@@ -21,9 +21,10 @@ usage:
   ligament lineage --mend [file]            number a canvas send as it is sent
   ligament lineage --carry [file]           what a compaction keeps of every graph
   ligament lineage --list [file]            every version in a conversation
-  ligament canvas --control PATH [--svg [--cell-aspect A] | --runs] [--fit N] [f]
-                                            a canvas that stays alive:
-                                            input from PATH, frames to stdout
+  ligament canvas --listen PATH [--svg [--cell-aspect A] | --runs] [--fit N] [f]
+                                            a canvas that stays alive: input
+                                            posted to a socket at PATH, frames
+                                            to stdout
 
 reads stdin when no file is given.
   render     takes the native JSON graph, or mermaid flowchart source
@@ -136,7 +137,7 @@ fn main() {
         "lineage" => lineage_command(&source, rest.iter().any(|a| a == "--freeze")),
         "canvas" => canvas_command(
             &source,
-            text(rest, "--control"),
+            text(rest, "--listen"),
             canvas::Options {
                 columns: number(rest, "--columns", 80),
                 rows: number(rest, "--rows", 24),
@@ -148,7 +149,6 @@ fn main() {
                 cell_aspect: number(rest, "--cell-aspect", 2.0),
                 fit: text(rest, "--fit").and_then(|c| c.parse().ok()),
                 look: look.clone(),
-                ..canvas::Options::default()
             },
         ),
         other => fail(&format!("unknown command `{other}`\n\n{USAGE}"), 2),
@@ -288,7 +288,7 @@ fn positional(args: &[String]) -> Option<&String> {
     const TAKES_VALUE: [&str; 7] = [
         "--columns",
         "--rows",
-        "--control",
+        "--listen",
         "--theme",
         "--max-label",
         "--cell-aspect",
@@ -327,23 +327,18 @@ fn number<T: std::str::FromStr>(args: &[String], flag: &str, fallback: T) -> T {
         .unwrap_or(fallback)
 }
 
-/// Runs a canvas until its control file says to stop. Writes frames, not text,
-/// so it answers with nothing for the caller to print.
+/// Runs a canvas until a line posted to its socket says to stop. Writes
+/// frames, not text, so it answers with nothing for the caller to print.
 fn canvas_command(
     source: &str,
-    control: Option<&String>,
+    listen: Option<&String>,
     options: canvas::Options,
 ) -> Result<String, String> {
-    let control = control.ok_or("canvas needs --control PATH")?;
+    let path = listen.ok_or("canvas needs --listen PATH")?;
     let graph = read(source).map_err(|e| e.to_string())?.graph;
-    canvas::run(
-        &graph,
-        canvas::Options {
-            control: control.into(),
-            ..options
-        },
-    )
-    .map_err(|e| e.to_string())?;
+    let lines = canvas::listen(std::path::Path::new(path))
+        .map_err(|e| format!("cannot listen at {path}: {e}"))?;
+    canvas::run(&graph, options, &lines).map_err(|e| e.to_string())?;
     Ok(String::new())
 }
 

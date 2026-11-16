@@ -438,7 +438,7 @@ never answered from here. Each cache forgets its oldest entry past
 emptied by a reload.
 
 **What is mutable and cannot be derived** is short: the running child process
-and its private directory, the control file's sequence number, the pane's last
+and its private directory, the number of the last line sent it, the pane's last
 known size, and the last error. Everything else the mod needs, it computes.
 
 ## The canvas is a process
@@ -449,19 +449,20 @@ being pulled, or a box selection in progress, so a call per gesture cannot
 express a drag.
 
 So `ligament canvas` holds a live `Flow` for as long as the pane is open. Two
-pipes, because a child's stdin is written once and closed:
+channels, because a child's stdin is written once and closed:
 
-- **In: a control file**, in a directory `mktemp -d` makes private to the
-  user and the host removes when the child exits. The host rewrites a log of
-  every line the child has not reported applied, each write waiting for the
-  one before; the child polls it every 16 ms while input arrives, every 48 ms
-  after a second without, applies each line once, by sequence number, and
-  reports the highest it applied (`applied <seq>` on stdout). Lines are
-  `<seq> <verb> [args]`. A trailing line with no newline is ignored, because a
-  write is not atomic and a half-written line must not be read as a command.
-  That non-atomicity is also why this is the one boundary carrying lines rather
-  than JSON — **format per boundary**, decided here by what a partial write
-  leaves behind: an unparseable object, or a line to skip.
+- **In: a Unix socket**, in a directory `mktemp -d` makes private to the
+  user and the host removes when the child exits. The child listens there and
+  the host posts to it with `$.http.fetch` and a `socketPath`, the one way a
+  mod has to reach a running child and be told the message arrived. A post's
+  body is lines, `<seq> <verb> [args]`, and its answer says the child's loop
+  holds them. The host keeps every line no post has been answered for and
+  posts them all, one post at a time; a post that is not answered is tried
+  again, and the child applies each line once, by sequence number, since an
+  answer can be lost after the lines were taken. The line wakes the loop, so
+  nothing polls: a key reaches the child in about 1 ms, where the file this
+  replaced was read every 16 ms. It is lines rather than JSON because a line
+  is what the loop already applies one at a time.
 - **Out: frames on stdout.** `<cols> <rows> <mode> <base64 cells>`, emitted only
   when the drawing changed — the host repaints in place, so an unchanged frame
   is a wasted write and a wasted blit. `mode` is `graph` or `editing`, for the

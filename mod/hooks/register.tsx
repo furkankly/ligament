@@ -557,24 +557,39 @@ let lastWheel = ''
 /** Whether a canvas child is running; the loop ends with it. */
 let isRunning = false
 
-/** Where the child reads input, and the rolling log written there. */
-let controlPath = ''
+/** The socket the child takes input on, and the number of the last line sent. */
+let socketPath = ''
 let controlSeq = 0
 
 /**
- * Every line sent the child has not said it applied: the control file holds
- * them all, so no line leaves it unread, however long the child is away.
+ * Every line sent that no post has been answered for. An answer says the child
+ * holds the lines it carried, so a line leaves here only then.
  */
-let controlLog: string[] = []
+let unsent: string[] = []
 
-/** The highest line the child has said it applied (`applied <seq>`). */
-let acked = 0
+/** Settles once the child says its socket is there, or has gone without. */
+let listening: Promise<void> = Promise.resolve()
+let heardListening: () => void = () => undefined
 
 /**
- * The write in flight, which the next waits for: writes left to land in any
- * order can leave an older log in the file last, and the newest lines with it.
+ * The post in flight, which the next waits for: two together could arrive in
+ * either order.
  */
-let writing: Promise<void> = Promise.resolve()
+let posting: Promise<void> = Promise.resolve()
+
+/**
+ * A post names no machine: the socket is where it goes, and this only fills
+ * the request's `Host`.
+ */
+const SOCKET_URL = 'http://ligament/'
+
+/**
+ * How often a post is tried, and the wait between. An answer lost after the
+ * child took the lines is the case there is, and the child applies a line it
+ * has seen once; a child that is gone ends the canvas by itself.
+ */
+const POST_TRIES = 3
+const POST_RETRY_MS = 50
 
 /** The newest line passed on, by the overlay's own count. */
 let overlaySeq = 0
@@ -745,27 +760,32 @@ async function frameFor(
   return { frame }
 }
 
-/** The child applied every line up to `seq`: they leave the log, read. */
-function heard(seq: number) {
-  if (!Number.isInteger(seq) || seq <= acked) return
-  acked = seq
-  controlLog = controlLog.filter(line => Number(line.slice(0, line.indexOf(' '))) > acked)
-}
-
-/** Appends lines to the control log the child polls, written after the write before. */
+/** Numbers lines and posts them to the child, after the post before. */
 async function send($: EngineInterface, lines: readonly string[]) {
-  if (!isRunning || !controlPath || lines.length === 0) return
+  if (!isRunning || lines.length === 0) return
   for (const line of lines) {
     controlSeq += 1
-    controlLog.push(`${controlSeq} ${line}`)
+    unsent.push(`${controlSeq} ${line}`)
   }
-  // Each write takes the log as it stands when its turn comes, so the last to
-  // land holds the newest line.
-  const path = controlPath
-  writing = writing
-    .then(() => $.fs.write(path, controlLog.join('\n') + '\n'))
-    .catch(() => undefined)
-  await writing
+  posting = posting.then(() => post($)).catch(() => undefined)
+  await posting
+}
+
+/** Posts every line not yet answered for, and keeps the ones a failed post carried. */
+async function post($: EngineInterface) {
+  await listening
+  for (let tries = 0; tries < POST_TRIES && isRunning && unsent.length > 0; tries += 1) {
+    // Lines sent while this post is away stay for the next.
+    const carried = unsent.length
+    const answer = await $.http
+      .fetch(SOCKET_URL, { method: 'POST', body: unsent.join('\n') + '\n', socketPath })
+      .catch(() => undefined)
+    if (answer?.ok) {
+      unsent = unsent.slice(carried)
+      return
+    }
+    await $.clock.sleep(POST_RETRY_MS)
+  }
 }
 
 /** What the overlay is handed for a frame: its grid, and the frame itself when it draws one. */
@@ -896,7 +916,7 @@ async function closePane($: EngineInterface) {
  * Runs a canvas on `source` until it exits, painting every frame it writes.
  *
  * The loop is the child's life: leaving it kills the canvas, so it runs on
- * after the command that started it returns. The control file lives in a
+ * after the command that started it returns. Its socket lives in a
  * directory `mktemp` makes private to this user, removed when the child exits.
  */
 async function start($: EngineInterface, source: string, columns: number, rows: number) {
@@ -905,9 +925,9 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
   frame = undefined
   canvasError = ''
   controlSeq = 0
-  controlLog = []
-  acked = 0
-  writing = Promise.resolve()
+  unsent = []
+  posting = Promise.resolve()
+  listening = new Promise(resolve => (heardListening = resolve))
   overlaySeq = 0
   sent = { columns, rows }
 
@@ -916,13 +936,14 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
     .catch(() => undefined)
   const dir = made?.exitCode === 0 ? made.stdout.trim() : ''
   if (!dir.startsWith('/')) {
-    canvasError = 'canvas failed to start: no private directory for its control file'
+    canvasError = 'canvas failed to start: no private directory for its socket'
     isRunning = false
+    heardListening()
     $.ui.invalidate('ui.render')
     return
   }
-  controlPath = `${dir}/control`
-  await $.fs.write(controlPath, '')
+  // A short name: a socket's whole path has about a hundred bytes.
+  socketPath = `${dir}/s`
 
   let buffered = ''
   try {
@@ -934,8 +955,8 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
         String(columns),
         '--rows',
         String(rows),
-        '--control',
-        controlPath,
+        '--listen',
+        socketPath,
         ...(drawnIn.has(source) ? ['--fit', String(drawnIn.get(source))] : []),
         ...(canvasSurface === 'terminal'
           ? []
@@ -960,7 +981,7 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
       // newest is painted: the others are already behind the pointer.
       let newest: string | undefined
       for (const line of lines) {
-        if (line.startsWith('applied ')) heard(Number(line.slice('applied '.length)))
+        if (line === 'listening') heardListening()
         else if (line.startsWith('emitted ')) await fillPrompt($, line.slice('emitted '.length))
         else if (line === 'close') await closePane($)
         else if (line) newest = line
@@ -988,7 +1009,8 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
   }
   isRunning = false
   frame = undefined
-  controlPath = ''
+  socketPath = ''
+  heardListening()
   await $.process.run(['rm', '-rf', dir], { timeoutMs: 5000 }).catch(() => undefined)
   $.ui.invalidate('ui.render')
 }

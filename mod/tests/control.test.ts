@@ -5,12 +5,12 @@ type On = Parameters<TestBody>[1]
 type Engine = Parameters<TestBody>[0]
 
 // Nothing sits beneath the plugin: each hook here stands for the engine, the
-// file system or the canvas child. The canvas's control file is the channel
-// under test: what the host writes into it, in what order, and what it keeps.
+// file system or the canvas child. The canvas's socket is the channel under
+// test: what the host posts to it, in what order, and what it sends again.
 
 const BODY = '---\ntitle: Flow\n---\nflowchart LR\n  a --> b\n'
 const DIR = '/tmp/ligament-test'
-const CONTROL = `${DIR}/control`
+const SOCKET = `${DIR}/s`
 
 /** Ten by three blank cells, as `render --cells` packs them. */
 const BLANK = btoa(String.fromCharCode(0x20, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1).repeat(30))
@@ -31,8 +31,9 @@ const PANE = {
 
 /**
  * The world the canvas runs in: a conversation holding `flow@1`, an engine
- * that lists and draws it, a control file whose writes the test can hold, and
- * a canvas child that prints a frame and then whatever the test tells it to.
+ * that lists and draws it, a socket whose posts the test can hold or fail, and
+ * a canvas child that says it listens, prints a frame, and then whatever the
+ * test tells it to.
  */
 function world(on: On) {
   const request: ApiMessage[] = [
@@ -59,27 +60,30 @@ function world(on: On) {
   on('ui.status', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
 
-  // The control file: every write recorded, and held while the test holds it.
-  const writes: string[] = []
+  // The socket: every post recorded, held while the test holds it, and
+  // answered as the child would unless the test has it fail.
+  const posts: string[] = []
   let gate: Promise<void> | undefined
   let open = 0
   let most = 0
-  on('fs.write', async (_, e) => {
-    if (e.path === CONTROL && e.text !== '') {
-      open += 1
-      most = Math.max(most, open)
-      if (gate !== undefined) await gate
-      writes.push(e.text)
-      open -= 1
-    }
-    return { value: undefined }
+  let failing = 0
+  on('http.fetch', async (_, e) => {
+    if (e.init?.socketPath !== SOCKET) throw new Error(`a fetch to ${e.url}, not the socket`)
+    open += 1
+    most = Math.max(most, open)
+    if (gate !== undefined) await gate
+    posts.push(typeof e.init.body === 'string' ? e.init.body : '')
+    open -= 1
+    const status = failing > 0 ? 503 : 200
+    failing = Math.max(0, failing - 1)
+    return { value: { status, ok: status === 200, headers: {}, text: '' } }
   })
 
   // The child: a frame first, then each line the test hands it.
   const said: string[] = []
   let wake: (() => void) | undefined
   on('process.spawn', async function* () {
-    yield { stream: 'stdout' as const, text: `10 3 normal ${BLANK}\n` }
+    yield { stream: 'stdout' as const, text: `listening\n10 3 normal ${BLANK}\n` }
     for (;;) {
       while (said.length === 0) await new Promise<void>(resolve => (wake = resolve))
       const line = said.shift() ?? ''
@@ -89,11 +93,15 @@ function world(on: On) {
   })
 
   return {
-    writes,
+    posts,
     blits,
-    /** The most control-file writes ever in flight together. */
+    /** The most posts ever in flight together. */
     mostAtOnce: () => most,
-    /** Holds every control-file write until the returned call lets them go. */
+    /** Has the next `count` posts answered as a child that did not take them. */
+    fail(count: number) {
+      failing = count
+    },
+    /** Holds every post until the returned call lets them go. */
     hold() {
       let release = () => {}
       gate = new Promise<void>(resolve => (release = resolve))
@@ -110,12 +118,18 @@ function world(on: On) {
   }
 }
 
-/** The numbered lines the last write left in the control file. */
+/** The numbered lines of one post. */
 const linesOf = (text: string | undefined) =>
   (text ?? '')
     .split('\n')
     .filter(Boolean)
     .map(line => ({ seq: Number(line.split(' ')[0]), line: line.slice(line.indexOf(' ') + 1) }))
+
+/** What the child applies of every post: each line once, by its number, in order. */
+const applied = (posts: string[]) => {
+  let highest = 0
+  return posts.flatMap(linesOf).filter(l => l.seq > highest && ((highest = l.seq), true))
+}
 
 /** Lets pending work run: the canvas starts, a frame arrives, a write lands. */
 async function settle() {
@@ -137,7 +151,7 @@ async function opened($: Engine, on: On) {
   await settle()
   await clock.advance(200)
   await settle()
-  return { ui, files }
+  return { ui, files, clock }
 }
 
 /** What the canvas overlay posts: input lines numbered from `from`. */
@@ -146,8 +160,9 @@ const post = (from: number, lines: string[]) => ({
   have: 0,
 })
 
-test('a write waits for the one before it, so the last to land holds every line', async ($, on) => {
+test('a post waits for the one before it, and every line is carried once', async ($, on) => {
   const { ui, files } = await opened($, on)
+  const before = files.posts.length
   const release = files.hold()
 
   await ui.post(post(1, ['key a']), { in: 'input' })
@@ -156,30 +171,37 @@ test('a write waits for the one before it, so the last to land holds every line'
   release()
   await settle()
 
-  expect(files.mostAtOnce(), 'two writes were in flight together').toBe(1)
-  const last = linesOf(files.writes.at(-1)).map(l => l.line)
-  expect(last).toContain('key a')
-  expect(last).toContain('key b')
+  expect(files.mostAtOnce(), 'two posts were in flight together').toBe(1)
+  const carried = files.posts.slice(before).flatMap(linesOf)
+  expect(carried.map(l => l.line)).toEqual(['key a', 'key b'])
   files.say('exit')
 })
 
-test('no line leaves the file before the child has said it applied it', async ($, on) => {
-  const { ui, files } = await opened($, on)
-  // Not q, s or x, which close the pane, send it and mark a node.
-  const plain = 'abcdefghijklmnoprtuvwyz'
-  const keys = Array.from({ length: 70 }, (_, i) => `key ${plain[i % plain.length]}`)
+test('a line whose post was not answered goes again, under the number it had', async ($, on) => {
+  const { ui, files, clock } = await opened($, on)
+  const before = files.posts.length
+  files.fail(1)
 
-  await ui.post(post(1, keys), { in: 'input' })
+  await ui.post(post(1, ['key a']), { in: 'input' })
+  await settle()
+  await clock.advance(100)
   await settle()
 
-  const last = linesOf(files.writes.at(-1))
-  expect(last.filter(l => l.line.startsWith('key ')).length).toBe(70)
+  const tries = files.posts.slice(before).map(linesOf)
+  expect(tries.length, 'the post was tried again').toBe(2)
+  expect(tries[1]).toEqual(tries[0])
+
+  // And answered, it is not sent a third time with the line after it.
+  await ui.post(post(2, ['key b']), { in: 'input' })
+  await settle()
+  expect(linesOf(files.posts.at(-1)).map(l => l.line)).toEqual(['key b'])
+  expect(applied(files.posts.slice(before)).map(l => l.line)).toEqual(['key a', 'key b'])
   files.say('exit')
 })
 
-/** What the control file has held, in order, without the pane's own resizes. */
-const toChild = (writes: string[]) =>
-  linesOf(writes.at(-1))
+/** What the child has applied, in order, without the pane's own resizes. */
+const toChild = (posts: string[]) =>
+  applied(posts)
     .map(l => l.line)
     .filter(line => !line.startsWith('resize '))
 
@@ -189,7 +211,7 @@ test('`s` and `q` go to the child with the lines around them, in order', async (
   await ui.post(post(1, ['key u', 'key s', 'key a', 'key q']), { in: 'input' })
   await settle()
 
-  expect(toChild(files.writes)).toEqual(['key u', 'key s', 'key a', 'key q'])
+  expect(toChild(files.posts)).toEqual(['key u', 'key s', 'key a', 'key q'])
   files.say('exit')
 })
 
@@ -197,11 +219,11 @@ test('the pane closes when the child says so, and not on a `q` alone', async ($,
   const { ui, files } = await opened($, on)
   await ui.post(post(1, ['key q']), { in: 'input' })
   await settle()
-  expect(toChild(files.writes)).toEqual(['key q'])
+  expect(toChild(files.posts)).toEqual(['key q'])
 
   files.say('close')
   await settle()
-  expect(toChild(files.writes)).toEqual(['key q', 'quit'])
+  expect(toChild(files.posts)).toEqual(['key q', 'quit'])
   files.say('exit')
 })
 
@@ -212,7 +234,7 @@ test('a send closes the pane and the child goes with it', async ($, on) => {
 
   files.say(`emitted ${JSON.stringify({ changes: 'marked', graph: BODY })}`)
   await settle()
-  expect(toChild(files.writes)).toEqual(['key s', 'quit'])
+  expect(toChild(files.posts)).toEqual(['key s', 'quit'])
   files.say('exit')
 })
 
@@ -231,23 +253,5 @@ test('a same-sized frame paints in place, unless the mode the hint reads has cha
   files.say(`10 3 editing ${BLANK}`)
   await settle()
   expect(files.blits.length, 'and it paints in place again').toBe(before + 2)
-  files.say('exit')
-})
-
-test('a line the child said it applied is left out of the next write', async ($, on) => {
-  const { ui, files } = await opened($, on)
-  await ui.post(post(1, ['key a', 'key b', 'key c']), { in: 'input' })
-  await settle()
-  const before = linesOf(files.writes.at(-1))
-  const confirmed = before[before.length - 1]?.seq ?? 0
-
-  files.say(`applied ${confirmed}`)
-  await settle()
-  await ui.post(post(4, ['key d']), { in: 'input' })
-  await settle()
-
-  const after = linesOf(files.writes.at(-1))
-  expect(after.map(l => l.line)).toEqual(['key d'])
-  expect(after.every(l => l.seq > confirmed)).toBe(true)
   files.say('exit')
 })

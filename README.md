@@ -82,7 +82,7 @@ option.
 ligament render [--text|--cells|--svg] [f]  # draw a graph
 ligament hash [file]                       # its content hash and one line about it
 ligament normalize [file]                 # its one canonical mermaid spelling
-ligament canvas --control PATH [--svg] [f]  # a live, editable canvas
+ligament canvas --listen PATH [--svg] [f]   # a live, editable canvas
 ligament fences [file]                    # which parts of messages are graphs
 ligament lineage --freeze [file]          # write each version's label and parent
 ligament lineage --list [file]            # every version in a conversation

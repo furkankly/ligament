@@ -18,7 +18,7 @@
 //!   a transcript shows. Each is a process per call, affordable because the
 //!   round trip is about 3ms in release.
 //! - **A canvas that stays alive.** [`canvas::run`] keeps a `Flow` for as long
-//!   as a pane is open, input through a control file and frames out on stdout,
+//!   as a pane is open, input posted to a socket and frames out on stdout,
 //!   because a drag in flight and an edge preview live in rataflow and do not
 //!   survive a snapshot. This is what the Claude Code mod runs.
 //!

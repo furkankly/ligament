@@ -6,19 +6,21 @@
 //! process with a `Flow` in it, and the host does nothing but forward input and
 //! paint frames.
 //!
-//! # Input arrives in a file
+//! # Input arrives on a socket
 //!
-//! A host can write a child's stdin once and it closes, so input comes through
-//! a control file the host rewrites and this loop polls. Each line is
+//! A host can write a child's stdin once and it closes, so input comes as HTTP
+//! requests on a Unix socket in a directory private to the user: the one
+//! channel a host has to a running child that says whether a message arrived.
+//! A request's body is lines, each
 //!
 //! ```text
 //! <seq> <verb> [args]
 //! ```
 //!
-//! and applies once, when its `seq` is higher than any seen — so the host may
-//! rewrite the file whole, holding every line it has not heard applied. A
-//! final line with no newline is still being written and waits for the next
-//! read, since the host's write is not atomic.
+//! and its answer says they are held, so the host keeps a line only until it
+//! is answered. A line applies once, when its `seq` is higher than any seen:
+//! an answer can be lost after its lines were taken, and the host then sends
+//! them again.
 //!
 //! # Output is lines on stdout
 //!
@@ -39,26 +41,16 @@
 //! emitted {"changes": "<one line>", "graph": "<mermaid>"}
 //! close
 //! ```
-//!
-//! And after each read that applied something, the highest `seq` applied, so
-//! the host can drop what was read and never what was not:
-//!
-//! ```text
-//! applied <seq>
-//! ```
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
 
-/// How long without input before the canvas polls at [`IDLE_POLL`].
-const IDLE_AFTER: Duration = Duration::from_secs(1);
-
-/// The poll once nothing has arrived for a while. Reading a 64-line log every
-/// 16ms costs an idle canvas 1.6% of a core on an M1 Max; every 48ms, 0.7%. The
-/// price is up to three frames before the first input after a pause is seen.
-const IDLE_POLL: Duration = Duration::from_millis(48);
+/// How often a canvas with nothing arriving looks whether its host is still
+/// there. Input wakes the loop by itself, so this is the only wait there is.
+const HOST_CHECK: Duration = Duration::from_secs(1);
 
 use crate::graph::Flow;
 use rataflow::TextContent;
@@ -73,10 +65,6 @@ pub struct Options {
     pub columns: u16,
     pub rows: u16,
     pub look: Look,
-    pub control: PathBuf,
-    /// How often the control file is read while input is arriving: a frame,
-    /// so a drag tracks the pointer.
-    pub poll: Duration,
     /// What a frame's picture is.
     pub picture: Picture,
     /// A cell's height over its width on that host, which an SVG frame is
@@ -95,8 +83,6 @@ impl Default for Options {
             columns: 80,
             rows: 24,
             look: Look::default(),
-            control: PathBuf::new(),
-            poll: Duration::from_millis(16),
             picture: Picture::Cells,
             cell_aspect: 2.0,
             fit: None,
@@ -115,7 +101,7 @@ pub enum Picture {
     Runs,
 }
 
-/// One line of the control file, parsed.
+/// One line of input, parsed.
 #[derive(Debug, PartialEq)]
 enum Command {
     /// Something the person did, handed straight to the flow.
@@ -846,8 +832,9 @@ fn is_edit(response: &rataflow::EventResponse) -> bool {
     })
 }
 
-/// Runs until the control file says `quit` or the host goes away.
-pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
+/// Runs until a line says `quit` or the host goes away. `lines` is what
+/// [`listen`] hands over: each item the body of one request.
+pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<(), Error> {
     // The graph stays as written, `graph` below; only its layout is turned.
     let (mut flow, _, runs) = render::natural_with_direction(graph, &options.look, options.fit)?;
     let mut titles = Titles::of(graph);
@@ -887,10 +874,14 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
         &mut screen,
     );
 
-    let mut last_input = Instant::now();
+    let started_by = host();
     loop {
-        let was = applied;
-        let text = std::fs::read_to_string(&options.control).unwrap_or_default();
+        let text = match lines.recv_timeout(HOST_CHECK) {
+            Ok(text) => text,
+            // A host that died without a `quit` leaves nobody to send one.
+            Err(RecvTimeoutError::Timeout) if host() == started_by => continue,
+            Err(_) => return Ok(()),
+        };
         let mut is_dirty = false;
         for (seq, command) in commands(&text) {
             if seq <= applied {
@@ -1105,16 +1096,100 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                 &mut screen,
             );
         }
-        if applied > was {
-            last_input = Instant::now();
-            let mut out = std::io::stdout().lock();
-            let _ = writeln!(out, "applied {applied}");
-            let _ = out.flush();
-        }
-        let is_idle = last_input.elapsed() > IDLE_AFTER;
-        std::thread::sleep(if is_idle { IDLE_POLL } else { options.poll });
     }
 }
+
+/// The process that started this one, which changes when that one dies.
+fn host() -> u32 {
+    #[cfg(unix)]
+    return std::os::unix::process::parent_id();
+    #[cfg(not(unix))]
+    0
+}
+
+/// Listens on a Unix socket at `path` and hands each request's body to the
+/// receiver, answering once it has: `listening` on stdout says the socket is
+/// there to post to.
+///
+/// HTTP because that is what a host can speak to a socket, and no more of it
+/// than a host sends: a request line, headers, and a body of the length given.
+#[cfg(unix)]
+pub fn listen(path: &Path) -> std::io::Result<Receiver<String>> {
+    use std::os::unix::fs::PermissionsExt;
+    let listener = std::os::unix::net::UnixListener::bind(path)?;
+    // The directory is what keeps other users out; this is so one made too
+    // open does not leave the socket open with it.
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    let (heard, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let heard = heard.clone();
+            std::thread::spawn(move || serve(stream, &heard));
+        }
+    });
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "listening")?;
+    out.flush()?;
+    Ok(lines)
+}
+
+#[cfg(not(unix))]
+pub fn listen(_: &Path) -> std::io::Result<Receiver<String>> {
+    Err(std::io::Error::other("the canvas needs a Unix socket"))
+}
+
+/// Answers every request on one connection until it closes.
+#[cfg(unix)]
+fn serve(stream: std::os::unix::net::UnixStream, heard: &std::sync::mpsc::Sender<String>) {
+    let mut reader = std::io::BufReader::new(stream);
+    while let Some(body) = request(&mut reader) {
+        // Answered only once the loop holds the lines: the answer is what lets
+        // the host forget them.
+        let status = if heard.send(body).is_ok() {
+            "200 OK"
+        } else {
+            "503 Service Unavailable"
+        };
+        let out = reader.get_mut();
+        let answer = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+        if out
+            .write_all(answer.as_bytes())
+            .and_then(|()| out.flush())
+            .is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// The body of the next request, or nothing once the connection has closed or
+/// what arrived is not a request.
+fn request(reader: &mut impl std::io::BufRead) -> Option<String> {
+    let mut length = None;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        let header = line.trim_end();
+        if header.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = header.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse::<usize>().ok();
+        }
+    }
+    let mut body = vec![0; length.filter(|&l| l <= MAX_REQUEST)?];
+    reader.read_exact(&mut body).ok()?;
+    String::from_utf8(body).ok()
+}
+
+/// The longest body read. A host sends at most 100,000 characters in a call,
+/// so more than this is not a host.
+const MAX_REQUEST: usize = 1 << 20;
 
 /// Draws, and writes the frame only when it differs from the one before.
 ///
@@ -1726,10 +1801,10 @@ fn reveal_selection(flow: &mut Flow) {
     }
 }
 
-/// Every complete line of the control file, as `(seq, command)`.
+/// Every complete line of a request's body, as `(seq, command)`.
 ///
-/// A trailing line with no newline is dropped: it may still be arriving, and
-/// half a command is worse than a late one.
+/// A trailing line with no newline is dropped: a body ends each line with one,
+/// so half a command is not one the host sent.
 fn commands(text: &str) -> Vec<(u64, Command)> {
     let mut out = Vec::new();
     for line in text.split_inclusive('\n') {
@@ -1768,8 +1843,8 @@ fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<Command> {
     match words.next()? {
         "quit" => Some(Command::Quit),
         "cancel" => Some(Command::Cancel),
-        // The rest of the line, its words joined by single spaces: the
-        // control file is one command a line.
+        // The rest of the line, its words joined by single spaces: a
+        // command is one line.
         "paste" => {
             let text = words.collect::<Vec<_>>().join(" ");
             (!text.is_empty()).then_some(Command::Paste(text))
@@ -3524,6 +3599,57 @@ mod tests {
             &look,
         );
         assert_eq!(titles["b"], "two word");
+    }
+
+    #[test]
+    fn a_request_is_its_body_whatever_case_its_headers_are_in() {
+        let mut two = std::io::Cursor::new(
+            "POST / HTTP/1.1\r\nHost: ligament\r\ncontent-LENGTH: 8\r\n\r\n1 key a\n\
+             POST / HTTP/1.1\r\nContent-Length: 7\r\n\r\n2 quit\n",
+        );
+        assert_eq!(request(&mut two).as_deref(), Some("1 key a\n"));
+        assert_eq!(request(&mut two).as_deref(), Some("2 quit\n"));
+        assert_eq!(request(&mut two), None, "and then the connection is done");
+    }
+
+    #[test]
+    fn a_request_with_no_length_or_a_body_cut_short_is_not_one() {
+        let mut bare = std::io::Cursor::new("POST / HTTP/1.1\r\n\r\n1 quit\n");
+        assert_eq!(request(&mut bare), None);
+        let mut short = std::io::Cursor::new("POST / HTTP/1.1\r\nContent-Length: 9\r\n\r\n1 qu");
+        assert_eq!(request(&mut short), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lines_posted_to_the_socket_are_held_before_they_are_answered() {
+        use std::io::Read;
+        let dir = std::env::temp_dir().join(format!("ligament-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s");
+        let lines = listen(&path).unwrap();
+        let mode = std::os::unix::fs::PermissionsExt::mode(
+            &std::fs::metadata(&path).unwrap().permissions(),
+        );
+        assert_eq!(mode & 0o777, 0o600, "the socket is its owner's alone");
+        let mut stream = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        for body in ["1 key a\n", "2 key b\n3 quit\n"] {
+            write!(
+                stream,
+                "POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            let mut answer = [0; 38];
+            stream.read_exact(&mut answer).unwrap();
+            assert!(answer.starts_with(b"HTTP/1.1 200 OK"));
+            assert_eq!(
+                lines.try_recv().as_deref(),
+                Ok(body),
+                "held by the time it answers"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

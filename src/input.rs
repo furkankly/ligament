@@ -1,4 +1,4 @@
-//! The person's pointer and keys, in the words the control file gives them,
+//! The person's pointer and keys, in the words the input lines give them,
 //! handed to the [`canvas`](crate::canvas)'s flow.
 
 use rataflow::{

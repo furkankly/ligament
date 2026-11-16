@@ -5,7 +5,7 @@ import type { ClientKeyEvent, ClientModule, ClientPointerEvent } from 'claude-co
 // it, so the two cannot nest — but they can stack, the picture below and the
 // pointer above.
 //
-// This turns an event into one line of the engine's control file and posts it.
+// This turns an event into one line of the engine's input and posts it.
 // That is the whole job. Nothing here tracks which button is held, assembles a
 // gesture or decides when a drag has begun: the `Flow` on the other side of the
 // pipe already knows, and a second opinion here would disagree with it.
@@ -52,7 +52,7 @@ const MEASURE_MS = 200
 const ASK_MS = 33
 const ASKS_AFTER_INPUT = 45
 
-/** Named keys a Client reports, as the engine's control file names them. */
+/** Named keys a Client reports, as the engine's input lines name them. */
 const KEYS: Record<string, string> = {
   up: 'up',
   down: 'down',

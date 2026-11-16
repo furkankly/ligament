@@ -947,7 +947,7 @@ anything else in the history section is not a row.
 
 ### The engine side (`src/canvas.rs`)
 
-`ligament canvas --control PATH [--columns N --rows M] [--svg [--cell-aspect A] | --runs] [--fit N] [--theme T] [--max-label N] [source]`
+`ligament canvas --listen PATH [--columns N --rows M] [--svg [--cell-aspect A] | --runs] [--fit N] [--theme T] [--max-label N] [source]`
 reads the graph from the file or stdin, then `canvas::run` holds one `Flow` for
 the pane's life, because a drag in flight, an edge preview, a box selection and
 undo live in rataflow's interaction state and do not serialize.
@@ -957,14 +957,16 @@ layout and routes the transcript drew, turned if the transcript turned it),
 `Titles` and `Classes` maps are filled from the graph, `render::center`, and the
 first frame is painted.
 
-**Input: the control file.** Each loop iteration reads the whole file and
-parses every complete line as `<seq> <verb> [args]` (`commands`). A trailing
-line without `\n` is ignored, because the host's write is not atomic and half a
-command is worse than a late one. A line applies once, when its `seq` exceeds
-the highest applied, so the host may rewrite the file whole. After a read that
-applied something the loop prints `applied <seq>`, the highest applied, and the
-host drops only the lines at or below it. An unreadable verb costs its own
-line.
+**Input: the socket.** `listen` binds a Unix socket at `--listen PATH`, makes it
+its owner's alone (`0600`), prints
+`listening`, and serves each connection on a thread of its own: `request`
+reads a request line, headers and a body of the `Content-Length` given, and
+`serve` hands the body to the loop over a channel before it answers `200`, so
+an answer means the lines are held. `run` waits on that channel, so a line
+wakes it, and parses every complete line of a body as `<seq> <verb> [args]`
+(`commands`). A line applies once, when its `seq` exceeds the highest applied:
+the host sends again what it was not answered for, and an answer can be lost
+after the lines were taken. An unreadable verb costs its own line.
 
 | Verb | Args | Effect |
 | :- | :- | :- |
@@ -974,10 +976,9 @@ line.
 | `paste` | `<text>` | text pasted into the pane, its whitespace runs single spaces; typed into a title being renamed, ignored otherwise, since outside a rename every letter is a command |
 | `quit` | | return |
 
-Polling is `options.poll` (16 ms) while input arrives and `IDLE_POLL` (48 ms)
-after `IDLE_AFTER` (1 s) without: reading a 64-line log every 16 ms cost an idle
-canvas 1.6% of a core on an M1 Max, every 48 ms 0.7%, at the price of up to three
-frames' delay on the first input after a pause.
+Nothing polls. With no line arriving the loop wakes once a second
+(`HOST_CHECK`) to see whether the process that started it is still its parent,
+and returns when it is not: a host that died sent no `quit`.
 
 **Keys.** A key with no ctrl or alt is first offered to the canvas's own
 handling, then to rataflow:
@@ -1142,27 +1143,30 @@ legend, minus a row for a `left` line, minus two on the desktop, clamped 4 to
 with a running child and a changed size it sends `resize cols rows`.
 
 **`start`.** Makes a private directory with `mktemp -d -t ligament.XXXXXX`
-(refusing to run if the answer is not an absolute path), creates
-`<dir>/control` empty, and spawns
+(refusing to run if the answer is not an absolute path) and spawns
 
 ```
-ligament canvas --columns C --rows R --control <dir>/control [--fit <drawnIn>]
+ligament canvas --columns C --rows R --listen <dir>/s [--fit <drawnIn>]
                 [--runs | --svg --cell-aspect 2.43]   # desktop only
                 --theme <light|dark> --max-label <n>
 ```
 
-with the source on stdin. It reads stdout line by line: every `emitted …` line
+with the source on stdin; the socket's name is one letter because a socket's
+whole path has about a hundred bytes. It reads stdout line by line: `listening`
+lets the first post go; every `emitted …` line
 goes to `fillPrompt`; of the frame lines in a chunk only the newest is painted,
 the rest being behind the pointer. Stderr's last 200 characters become
 `canvasError`. When the child exits it clears the state and `rm -rf`s the
 directory.
 
-`send(lines)` appends `"<controlSeq> <line>"` entries to `controlLog` and
-rewrites the whole file with a trailing newline, after the write before it has
-landed (`writing`): writes left to land in any order could leave an older log
-in the file last. `controlLog` holds every line the child has not reported:
-`applied <seq>` on its stdout drops the lines at or below `seq` (`heard`), so
-no line leaves the file before the child has read it.
+`send(lines)` numbers each line `"<controlSeq> <line>"` into `unsent` and
+chains a `post` after the one before it (`posting`). `post` waits for
+`listening`, then sends everything in `unsent` as one body with
+`$.http.fetch(SOCKET_URL, { method: 'POST', body, socketPath })`; the URL names
+no machine, the socket being where the request goes. An answer drops the
+lines that post carried, and lines sent meanwhile stay for the next. A post
+that is not answered is tried again, `POST_TRIES` (3) times `POST_RETRY_MS`
+(50 ms) apart, and the child's seq check makes a second arrival harmless.
 
 **Painting.** `paint` stores the frame and, when it is cells and the same size
 as the last, blits it in place (`$.ui.blit`); anything else invalidates the pane
@@ -1366,7 +1370,7 @@ carry writes their label into the carried fence.
 Every subcommand but `canvas` is a filter: one file argument or stdin in,
 stdout out, exit 1 on a refused input with the message on stderr (exit 2 for an
 unreadable file or an unknown command). Arguments are parsed by hand;
-`positional` skips the value of `--columns --rows --control --theme --max-label
+`positional` skips the value of `--columns --rows --listen --theme --max-label
 --cell-aspect --fit`. The look flags, read by `render`, `open` and `canvas`
 and absent from `--help`: `--theme light|dark` (default dark), `--max-label N`
 (default 18), `--panel` / `--no-panel` (the panel is on for `render` only by
@@ -1377,7 +1381,7 @@ default).
 | `render [--text\|--cells\|--svg] [--hash] [--columns N]` | mermaid or `Graph` JSON | `--text` (default): rows; `--cells`: `<cols> <rows> <base64>`; `--svg`: one `<svg>` line at natural size. With `--hash`, prefixed by `hash <g…>`, `title <title>` when it has one, `about <summary>` and, when anything was left out, `left <a> · <b>`. `--columns` turns a too-wide drawing |
 | `hash` | the same | those header lines only |
 | `normalize` | the same | `to_mermaid()`, the canonical spelling |
-| `canvas --control PATH [--columns --rows] [--svg [--cell-aspect A] \| --runs] [--fit N]` | mermaid or JSON | frames, `emitted` and `applied <seq>` lines until `quit`; prints nothing at exit |
+| `canvas --listen PATH [--columns --rows] [--svg [--cell-aspect A] \| --runs] [--fit N]` | mermaid or JSON | frames, `listening`, then `emitted` lines until `quit`; prints nothing at exit |
 | `fences` | JSON array of message texts | per text, its pieces (`{kind: prose, text}` / `{kind: graph, fence, body, version?, parent?}`) |
 | `lineage --freeze \| --mend \| --list \| --carry` | JSON | see §7 |
 

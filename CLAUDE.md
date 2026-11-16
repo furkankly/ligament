@@ -25,7 +25,7 @@ src/lineage.rs    each version's label and parent, and what a compaction carries
 src/paint.rs      the colours `classDef`, `style` and `linkStyle` ask for
 src/route.rs      edges routed around the nodes, from where the nodes are
 src/render/       geometry to pixels: text rows, or a packed cell grid
-src/canvas.rs     a live Flow behind a pane: control file in, frames out
+src/canvas.rs     a live Flow behind a pane: lines in on a socket, frames out
 src/input.rs      the person's pointer and keys, handed to the canvas's flow
 src/main.rs       the CLI (`ligament --help`), and no logic of its own
 mod/              the Claude Code plugin; mod/skills/draw/ is when to draw
