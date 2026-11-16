@@ -186,10 +186,10 @@ const toChild = (writes: string[]) =>
 test('`s` and `q` go to the child with the lines around them, in order', async ($, on) => {
   const { ui, files } = await opened($, on)
 
-  await ui.post(post(1, ['key x', 'key s', 'key a', 'key q']), { in: 'input' })
+  await ui.post(post(1, ['key u', 'key s', 'key a', 'key q']), { in: 'input' })
   await settle()
 
-  expect(toChild(files.writes)).toEqual(['key x', 'key s', 'key a', 'key q'])
+  expect(toChild(files.writes)).toEqual(['key u', 'key s', 'key a', 'key q'])
   files.say('exit')
 })
 

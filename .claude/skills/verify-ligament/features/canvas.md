@@ -1,7 +1,7 @@
 # Canvas
 
 `/graph <name>` opens a version as an editable canvas in a pane. A person
-selects, drags, connects, renames, marks and removes nodes, then sends: the
+selects, drags, connects, renames and removes nodes, then sends: the
 pane closes and the prompt holds a line saying what changed and the graph,
 which is stored with the next version number when sent.
 
@@ -12,7 +12,6 @@ which is stored with the next version number when sent.
 - `canvas-drag` dragging a node moves it and re-routes its edges.
 - `canvas-connect` dragging from a selected node's `●` handle to another node's handle adds an edge.
 - `canvas-rename` `enter` on a selected node edits its name, `enter` again keeps the edit.
-- `canvas-mark` `x` steps the selected node through `done` ✓, `doing` ●, `skipped` ○, `failed` ✗.
 - `canvas-delete` `delete` removes the selected node.
 - `canvas-add` `a` adds a node connected from the selected one, with its name open; `enter` on no name takes it away again.
 - `canvas-edge-label` a click selects an edge and the strip says its ends and label; `enter` types over its label, and an empty one takes it away.
@@ -25,7 +24,7 @@ which is stored with the next version number when sent.
 
 Checked by `scripts/journeys/canvas.sh`: each edit on the pane as it happens,
 then again in the line the send stores (`canvas-send-connect`,
-`canvas-send-rename`, `canvas-send-mark`, `canvas-send-delete`), and
+`canvas-send-rename`, `canvas-send-delete`), and
 `canvas-open-newest` for the person's version opening as the newest,
 `canvas-send-after-agent` for a send landing after a version the agent drew
 while the canvas was open, and `canvas-send-burst` for an edit and `s` pressed
@@ -70,14 +69,12 @@ is the one in the pane. The coordinates in the results are from the
   to edit its name, `$V key backspace backspace backspace backspace` to clear
   it, `$V type reject`, `$V key enter`, `$V screen rename`: the node reads
   `reject`, and so does the line under the picture.
-- **Mark (`canvas-mark`).** Click `parse`, then `$V type x` and
-  `$V screen mark`: the node reads `✓ parse`.
 - **Delete (`canvas-delete`).** Click `ship`, then `$V key delete` and
   `$V screen delete`: `ship` and its edges are gone from the pane.
 - **Send (`canvas-send`).** `$V type s` and `$V screen sent`: the pane is
   closed and the prompt holds the line and a `graph parent=verify-one@3`
   fence. Then `$V key enter` and `$V wait sent`. `$V labels` ends with
-  ``user: graph verify-one@4 — removed `ship`; renamed `fail` to `reject`; marked `parse` done (parent verify-one@3)``
+  ``user: graph verify-one@4 — removed `ship`; renamed `fail` to `reject` (parent verify-one@3)``
   and ``user: ```graph version=verify-one@4 parent=verify-one@3``.
 - **Close (`canvas-close`).** `$V ask '/graph verify-one' reopen`: the title
   now reads the newest version, the person's, or one the model drew in
@@ -101,7 +98,7 @@ is the one in the pane. The coordinates in the results are from the
   finish` never shows. Judge a rename by the node.
 - After a send or a reply, the prompt may show a grey suggested reply such as
   `yes, add log back as @5`. Never press enter on it: type, then press enter.
-- A drag is a change the send line does not report: only marks, renames,
+- A drag is a change the send line does not report: only renames,
   connections, deletions and selections are named. A connection to a node
   removed later is not named either.
 - The desktop app draws the canvas as SVG or text and is not reached here.

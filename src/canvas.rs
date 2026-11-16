@@ -64,9 +64,7 @@ use crate::graph::Flow;
 use rataflow::{HandleStyle, TextContent};
 use ratatui::widgets::BorderType;
 
-use crate::graph::{
-    Direction, Edge, Error, GLYPHS, Graph, Look, Node, UNCHANGED, prefix_of, quoted,
-};
+use crate::graph::{Direction, Edge, Error, Graph, Look, Node, UNCHANGED, prefix_of, quoted};
 use crate::input::Event;
 use crate::render;
 
@@ -140,13 +138,6 @@ enum Command {
 /// The key that starts and ends renaming the selected node.
 const EDIT_KEY: &str = "enter";
 
-/// The key that steps the selected nodes through the states [`GLYPHS`] draws.
-///
-/// One key that cycles rather than one per state: a plan step is marked done
-/// far more than anything else, and `done` comes first, so the common case is
-/// one press. Unbound in rataflow's keymap.
-const MARK_KEY: &str = "x";
-
 /// The keys that step back and forward through the edits, as rataflow's
 /// `undo_redo` example has them. Unbound in rataflow's keymap, and text while a
 /// name is being typed.
@@ -185,7 +176,6 @@ const KEYMAP: &[(&str, &str)] = &[
     ("handle", "drag from one to connect"),
     ("enter", "rename a node, label an edge"),
     ("d", "read or edit a node's detail"),
-    ("x", "mark done, doing, skipped, failed"),
     ("del", "remove"),
     ("u / U", "undo / redo"),
     ("s", "send to the prompt"),
@@ -271,9 +261,10 @@ impl std::ops::DerefMut for Titles {
     }
 }
 
-/// Every node's class, by id, as the canvas has marked it. Kept beside the
-/// flow for the same reason as [`Titles`]: a flow holds what is drawn, and
-/// a class is drawn only as a glyph and a colour.
+/// Every node's class, by id, as the graph opened with it: nothing on the
+/// canvas changes one. Kept beside the flow for the same reason as [`Titles`]:
+/// a flow holds what is drawn, and a class is drawn only as a glyph and a
+/// colour.
 type Classes = HashMap<String, Option<String>>;
 
 /// Everything an edit can change.
@@ -286,7 +277,6 @@ type Classes = HashMap<String, Option<String>>;
 struct Step {
     flow: Flow,
     titles: Titles,
-    classes: Classes,
 }
 
 /// The edits made since the canvas opened, to step back and forward through.
@@ -298,12 +288,11 @@ struct History {
 }
 
 impl History {
-    fn new(flow: &Flow, titles: &Titles, classes: &Classes) -> Self {
+    fn new(flow: &Flow, titles: &Titles) -> Self {
         Self {
             now: Step {
                 flow: flow.clone(),
                 titles: titles.clone(),
-                classes: classes.clone(),
             },
             back: Vec::new(),
             forward: Vec::new(),
@@ -312,38 +301,37 @@ impl History {
 
     /// An edit has just been made: what stood before it is one step back, and
     /// what had been undone is out of reach.
-    fn record(&mut self, flow: &Flow, titles: &Titles, classes: &Classes) {
-        let was = std::mem::replace(self, Self::new(flow, titles, classes));
+    fn record(&mut self, flow: &Flow, titles: &Titles) {
+        let was = std::mem::replace(self, Self::new(flow, titles));
         self.back = was.back;
         self.back.push(was.now);
     }
 
     /// Says whether there was anything to go back to.
-    fn undo(&mut self, flow: &mut Flow, titles: &mut Titles, classes: &mut Classes) -> bool {
+    fn undo(&mut self, flow: &mut Flow, titles: &mut Titles) -> bool {
         let Some(step) = self.back.pop() else {
             return false;
         };
         self.forward.push(std::mem::replace(&mut self.now, step));
-        self.restore(flow, titles, classes);
+        self.restore(flow, titles);
         true
     }
 
     /// Says whether there was anything undone to make again.
-    fn redo(&mut self, flow: &mut Flow, titles: &mut Titles, classes: &mut Classes) -> bool {
+    fn redo(&mut self, flow: &mut Flow, titles: &mut Titles) -> bool {
         let Some(step) = self.forward.pop() else {
             return false;
         };
         self.back.push(std::mem::replace(&mut self.now, step));
-        self.restore(flow, titles, classes);
+        self.restore(flow, titles);
         true
     }
 
-    fn restore(&self, flow: &mut Flow, titles: &mut Titles, classes: &mut Classes) {
+    fn restore(&self, flow: &mut Flow, titles: &mut Titles) {
         let viewport = flow.viewport;
         *flow = self.now.flow.clone();
         flow.viewport = viewport;
         titles.clone_from(&self.now.titles);
-        classes.clone_from(&self.now.classes);
     }
 }
 
@@ -351,18 +339,12 @@ impl History {
 /// never named was a change of mind, so it goes, with its edge, and the selection
 /// goes back to what it was. Only that: the last step would bring back an older
 /// selection, since a selection is no step.
-fn named(
-    history: &mut History,
-    renamed: &Editing,
-    flow: &mut Flow,
-    titles: &mut Titles,
-    classes: &Classes,
-) {
+fn named(history: &mut History, renamed: &Editing, flow: &mut Flow, titles: &mut Titles) {
     match &renamed.target {
         Typing::Label(id) => {
             let label_of = |flow: &Flow| flow.edge(id).and_then(|e| e.label.clone());
             if label_of(flow) != label_of(&history.now.flow) {
-                history.record(flow, titles, classes);
+                history.record(flow, titles);
             }
         }
         Typing::Title(id)
@@ -378,7 +360,7 @@ fn named(
         }
         Typing::Title(_) | Typing::Detail(_) => {
             if *titles != history.now.titles {
-                history.record(flow, titles, classes);
+                history.record(flow, titles);
             }
         }
     }
@@ -429,9 +411,9 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
     // The graph stays as written, `graph` below; only its layout is turned.
     let (mut flow, _, runs) = render::natural_with_direction(graph, &options.look, options.fit)?;
     let mut titles = Titles::of(graph);
-    let mut classes = classes_of(graph);
+    let classes = classes_of(graph);
     let mut editing: Option<Editing> = None;
-    let mut history = History::new(&flow, &titles, &classes);
+    let mut history = History::new(&flow, &titles);
     let mut columns = options.columns;
     let mut rows = options.rows;
     render::center(&mut flow);
@@ -518,7 +500,7 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                         // A rename is one step, taken when it is committed, and
                         // an add is the same step as the name it is given.
                         if let (Some(renamed), None) = (&renaming, &editing) {
-                            named(&mut history, renamed, &mut flow, &mut titles, &classes);
+                            named(&mut history, renamed, &mut flow, &mut titles);
                         }
                         is_dirty = true;
                         continue;
@@ -541,19 +523,12 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                         is_dirty = true;
                         continue;
                     }
-                    if typed(&event).as_deref() == Some(MARK_KEY)
-                        && mark(&mut flow, &mut classes, &titles, graph, &options.look)
-                    {
-                        history.record(&flow, &titles, &classes);
-                        is_dirty = true;
-                        continue;
-                    }
                     if typed(&event).as_deref() == Some(UNDO_KEY) {
-                        is_dirty |= history.undo(&mut flow, &mut titles, &mut classes);
+                        is_dirty |= history.undo(&mut flow, &mut titles);
                         continue;
                     }
                     if typed(&event).as_deref() == Some(REDO_KEY) {
-                        is_dirty |= history.redo(&mut flow, &mut titles, &mut classes);
+                        is_dirty |= history.redo(&mut flow, &mut titles);
                         continue;
                     }
                     if matches!(typed(&event).as_deref(), Some("delete" | "backspace")) {
@@ -564,7 +539,7 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                     // Mid-rename the flow holds the caret, which is no step to
                     // come back to.
                     if editing.is_none() && is_edit(&response) {
-                        history.record(&flow, &titles, &classes);
+                        history.record(&flow, &titles);
                     }
                 }
             }
@@ -774,13 +749,13 @@ fn classes_of(graph: &Graph) -> Classes {
 /// at the moment of sending is rarely an accident and costs one clause.
 fn receipt(now: &Graph, opened: &Graph, flow: &Flow, titles: &Titles) -> String {
     let changes = now.changes_since(opened);
-    // A node renamed or marked was selected to be edited, not pointed at, and
-    // its clause already names it.
+    // A node renamed was selected to be edited, not pointed at, and its clause
+    // already names it.
     let edited = |id: &str| {
         let was = opened.nodes.iter().find(|n| n.id == id);
         let is = now.nodes.iter().find(|n| n.id == id);
         match (was, is) {
-            (Some(was), Some(is)) => was.title != is.title || was.class != is.class,
+            (Some(was), Some(is)) => was.title != is.title,
             // Its clause is the one that says it was added.
             (None, Some(_)) => true,
             _ => false,
@@ -795,55 +770,6 @@ fn receipt(now: &Graph, opened: &Graph, flow: &Flow, titles: &Titles) -> String 
         (true, _) => changes,
         (false, true) => format!("selected {}", selected.join(", ")),
         (false, false) => format!("{changes}; selected {}", selected.join(", ")),
-    }
-}
-
-/// Steps every selected node to the next state, and says whether any was.
-///
-/// The states are [`GLYPHS`]'s, and the cycle returns to whatever class the
-/// node opened with when that was not a state, so a node classed `ours` for
-/// its colour gets it back rather than losing it to the first press.
-fn mark(
-    flow: &mut Flow,
-    classes: &mut Classes,
-    titles: &Titles,
-    opened: &Graph,
-    look: &Look,
-) -> bool {
-    let selected: Vec<String> = flow
-        .nodes()
-        .filter(|n| n.selected)
-        .map(|n| n.id.clone())
-        .collect();
-    for id in &selected {
-        let was = opened.nodes.iter().find(|n| &n.id == id);
-        let own = was
-            .and_then(|n| n.class.clone())
-            .filter(|c| !GLYPHS.iter().any(|(state, _)| state == c));
-        let now = classes.get(id).cloned().flatten();
-        let next = next_state(now.as_deref(), own);
-        let title = titles.get(id).cloned().unwrap_or_default();
-        let prefix = prefix_of(next.as_deref());
-        show(flow, id, &title, &prefix, look);
-        if let (Some(was), Some(content)) = (was, flow.node_content_mut(id)) {
-            let node = Node {
-                class: next.clone(),
-                ..was.clone()
-            };
-            crate::graph::paint_node(content, &opened.paint_of(&node));
-        }
-        classes.insert(id.clone(), next);
-    }
-    !selected.is_empty()
-}
-
-/// The state after `now`: through [`GLYPHS`] in order, then back to `own`.
-fn next_state(now: Option<&str>, own: Option<String>) -> Option<String> {
-    let at = now.and_then(|c| GLYPHS.iter().position(|(state, _)| *state == c));
-    match at {
-        None => Some(GLYPHS[0].0.to_string()),
-        Some(i) if i + 1 < GLYPHS.len() => Some(GLYPHS[i + 1].0.to_string()),
-        Some(_) => own,
     }
 }
 
@@ -1364,41 +1290,6 @@ mod tests {
         assert_eq!(got[0].0, 2);
     }
 
-    /// One press marks a plan step done; the receipt names the state, and the
-    /// glyph is drawn on the node.
-    #[test]
-    fn x_marks_the_selection_done_and_the_receipt_says_so() {
-        let (graph, mut flow, titles, look) =
-            opened("flowchart TB\n a[parse] --> b[layout]\n", "b");
-        let mut classes = classes_of(&graph);
-        assert!(mark(&mut flow, &mut classes, &titles, &graph, &look));
-        let now = harvest(&flow, &graph, &titles, &classes);
-        assert_eq!(now.changes_since(&graph), "marked `layout` done");
-        let drawn = flow.nodes().find(|n| n.id == "b").unwrap();
-        assert!(drawn.content.text.to_string().starts_with("✓ layout"));
-    }
-
-    /// A class that is not a state is the node's own — here, its colour — and
-    /// stepping through the states comes back to it rather than dropping it.
-    #[test]
-    fn the_states_cycle_back_to_the_class_the_node_had() {
-        let (graph, mut flow, titles, look) = opened(
-            "flowchart TB\n a[parse]:::ours --> b[layout]\n classDef ours stroke:#58a6ff\n",
-            "a",
-        );
-        let mut classes = classes_of(&graph);
-        let mut seen = Vec::new();
-        for _ in 0..=GLYPHS.len() {
-            mark(&mut flow, &mut classes, &titles, &graph, &look);
-            seen.push(classes["a"].clone().unwrap_or_default());
-        }
-        assert_eq!(seen, ["done", "doing", "skipped", "failed", "ours"]);
-        let content = &flow.nodes().find(|n| n.id == "a").unwrap().content;
-        assert!(content.border_style.is_some(), "the colour came back");
-        let now = harvest(&flow, &graph, &titles, &classes);
-        assert_eq!(now.changes_since(&graph), UNCHANGED);
-    }
-
     /// A node's hidden handle is drawn as its own border: a thin line in a
     /// store's thick border cut into it.
     #[test]
@@ -1423,6 +1314,17 @@ mod tests {
         response
     }
 
+    /// Types `more` onto the selected node's name, and commits it.
+    fn rename(flow: &mut Flow, titles: &mut Titles, classes: &Classes, look: &Look, more: &str) {
+        let mut editing = None;
+        let mut keys = vec!["enter".to_string()];
+        keys.extend(more.chars().map(String::from));
+        keys.push("enter".to_string());
+        for key in keys {
+            assert!(edit(flow, &mut editing, titles, classes, &key, look));
+        }
+    }
+
     /// What is sent if the person sends now.
     fn sent(flow: &Flow, graph: &Graph, titles: &Titles, classes: &Classes) -> String {
         harvest(flow, graph, titles, classes).to_mermaid()
@@ -1431,88 +1333,68 @@ mod tests {
     #[test]
     fn undo_brings_back_a_deleted_node_and_its_edges_and_redo_removes_them() {
         let (graph, mut flow, mut titles, _) = opened(CHAIN, "b");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         let before = sent(&flow, &graph, &titles, &classes);
 
         let response = press(&mut flow, "delete");
         assert!(is_edit(&response));
-        history.record(&flow, &titles, &classes);
+        history.record(&flow, &titles);
         let gone = sent(&flow, &graph, &titles, &classes);
         assert_ne!(gone, before);
 
-        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert!(history.undo(&mut flow, &mut titles));
         assert_eq!(sent(&flow, &graph, &titles, &classes), before);
         assert_eq!(flow.edges().len(), 2);
 
-        assert!(history.redo(&mut flow, &mut titles, &mut classes));
+        assert!(history.redo(&mut flow, &mut titles));
         assert_eq!(sent(&flow, &graph, &titles, &classes), gone);
     }
 
-    /// A mark and a rename live beside the flow as well as on it, so going back
-    /// has to reach both: what is drawn and what is sent.
+    /// A rename lives beside the flow as well as on it, so going back has to
+    /// reach both: what is drawn and what is sent.
     #[test]
-    fn undo_takes_back_a_mark_and_a_rename_as_drawn_and_as_sent() {
+    fn undo_takes_back_a_rename_as_drawn_and_as_sent() {
         let (graph, mut flow, mut titles, look) = opened(CHAIN, "b");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         let before = sent(&flow, &graph, &titles, &classes);
         let label = |flow: &Flow| {
             let b = flow.nodes().find(|n| n.id == "b").unwrap();
             b.content.text.to_string()
         };
 
-        assert!(mark(&mut flow, &mut classes, &titles, &graph, &look));
-        history.record(&flow, &titles, &classes);
-        let marked = sent(&flow, &graph, &titles, &classes);
-        assert_eq!(label(&flow), "✓ b");
-
-        let mut editing = None;
-        for key in ["enter", "x", "y", "enter"] {
-            assert!(edit(
-                &mut flow,
-                &mut editing,
-                &mut titles,
-                &classes,
-                key,
-                &look
-            ));
-        }
-        history.record(&flow, &titles, &classes);
+        rename(&mut flow, &mut titles, &classes, &look, "xy");
+        history.record(&flow, &titles);
         assert_eq!(titles["b"], "bxy");
+        assert_eq!(label(&flow), "bxy");
 
-        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert!(history.undo(&mut flow, &mut titles));
         assert_eq!(titles["b"], "b");
-        assert_eq!(label(&flow), "✓ b");
-        assert_eq!(sent(&flow, &graph, &titles, &classes), marked);
-
-        assert!(history.undo(&mut flow, &mut titles, &mut classes));
         assert_eq!(label(&flow), "b");
-        assert_eq!(classes["b"], None);
         assert_eq!(sent(&flow, &graph, &titles, &classes), before);
     }
 
     #[test]
     fn nothing_to_undo_or_redo_changes_nothing() {
-        let (graph, mut flow, mut titles, _) = opened(CHAIN, "b");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
-        assert!(!history.undo(&mut flow, &mut titles, &mut classes));
-        assert!(!history.redo(&mut flow, &mut titles, &mut classes));
+        let (_, mut flow, mut titles, _) = opened(CHAIN, "b");
+        let mut history = History::new(&flow, &titles);
+        assert!(!history.undo(&mut flow, &mut titles));
+        assert!(!history.redo(&mut flow, &mut titles));
     }
 
     #[test]
     fn an_edit_after_an_undo_leaves_nothing_to_redo() {
         let (graph, mut flow, mut titles, look) = opened(CHAIN, "b");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         press(&mut flow, "delete");
-        history.record(&flow, &titles, &classes);
-        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        history.record(&flow, &titles);
+        assert!(history.undo(&mut flow, &mut titles));
 
-        assert!(mark(&mut flow, &mut classes, &titles, &graph, &look));
-        history.record(&flow, &titles, &classes);
-        assert!(!history.redo(&mut flow, &mut titles, &mut classes));
+        rename(&mut flow, &mut titles, &classes, &look, "x");
+        history.record(&flow, &titles);
+        assert!(!history.redo(&mut flow, &mut titles));
         assert!(flow.nodes().any(|n| n.id == "b"), "the delete stays undone");
     }
 
@@ -1521,8 +1403,8 @@ mod tests {
     #[test]
     fn a_node_never_named_leaves_the_selection_as_it_was_since_the_last_step() {
         let (graph, mut flow, mut titles, look) = opened(CHAIN, "c");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         flow.clear_selection();
         flow.select_node("b");
         let edges = flow.edges().len();
@@ -1531,7 +1413,7 @@ mod tests {
             &mut history,
             &mut flow,
             &mut titles,
-            &mut classes,
+            &classes,
             &graph,
             &look,
             "",
@@ -1547,7 +1429,7 @@ mod tests {
             &mut history,
             &mut flow,
             &mut titles,
-            &mut classes,
+            &classes,
             &graph,
             &look,
             "notify",
@@ -1588,7 +1470,7 @@ mod tests {
                 "{key}"
             );
             if let (Some(renamed), None) = (&renaming, &editing) {
-                named(history, renamed, flow, titles, classes);
+                named(history, renamed, flow, titles);
             }
         }
     }
@@ -1605,7 +1487,7 @@ mod tests {
     fn enter_on_a_selected_edge_gives_it_a_label() {
         let (graph, mut flow, mut titles, look) = on_edge("b");
         let classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let mut history = History::new(&flow, &titles);
         let keys = ["enter", "o", "k", "space", "n", "o", "w", "enter"];
         typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
 
@@ -1623,7 +1505,7 @@ mod tests {
     fn typing_on_an_edge_opens_at_its_label_and_can_change_it() {
         let (graph, mut flow, mut titles, look) = on_edge("a");
         let classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let mut history = History::new(&flow, &titles);
         let keys = [
             "enter",
             "backspace",
@@ -1641,7 +1523,7 @@ mod tests {
     fn a_label_typed_away_leaves_no_label() {
         let (graph, mut flow, mut titles, look) = on_edge("a");
         let classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let mut history = History::new(&flow, &titles);
         let keys = ["enter", "backspace", "backspace", "backspace", "enter"];
         typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
         assert_eq!(label_from(&flow, "a"), None);
@@ -1652,8 +1534,8 @@ mod tests {
     #[test]
     fn a_new_label_is_a_step_and_an_unchanged_one_is_not() {
         let (graph, mut flow, mut titles, look) = on_edge("a");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
 
         typed_into(
             &mut history,
@@ -1663,10 +1545,7 @@ mod tests {
             &look,
             &["enter", "enter"],
         );
-        assert!(
-            !history.undo(&mut flow, &mut titles, &mut classes),
-            "nothing changed"
-        );
+        assert!(!history.undo(&mut flow, &mut titles), "nothing changed");
 
         let keys = [
             "enter",
@@ -1678,9 +1557,9 @@ mod tests {
             "enter",
         ];
         typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
-        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert!(history.undo(&mut flow, &mut titles));
         assert_eq!(label_from(&flow, "a").as_deref(), Some("yes"));
-        assert!(history.redo(&mut flow, &mut titles, &mut classes));
+        assert!(history.redo(&mut flow, &mut titles));
         assert_eq!(label_from(&flow, "a").as_deref(), Some("no"));
     }
 
@@ -1703,7 +1582,7 @@ mod tests {
     fn a_label_with_mermaids_own_marks_survives_a_send() {
         let (graph, mut flow, mut titles, look) = on_edge("b");
         let classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let mut history = History::new(&flow, &titles);
         let mut editing = None;
         assert!(edit(
             &mut flow,
@@ -1729,7 +1608,7 @@ mod tests {
             "enter",
             &look
         ));
-        named(&mut history, &renamed, &mut flow, &mut titles, &classes);
+        named(&mut history, &renamed, &mut flow, &mut titles);
 
         let now = harvest(&flow, &graph, &titles, &classes);
         let back = crate::read(&now.to_mermaid()).unwrap();
@@ -1765,7 +1644,7 @@ mod tests {
     fn d_gives_a_node_a_detail_that_goes_out_with_the_send() {
         let (graph, mut flow, mut titles, look) = opened(CHAINED, "b");
         let classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let mut history = History::new(&flow, &titles);
         // Letters that are commands elsewhere are text here.
         let keys = [
             "d", "q", "s", "x", "u", "a", "d", ":", "space", "?", "enter",
@@ -1787,7 +1666,7 @@ mod tests {
     fn d_opens_at_the_detail_a_node_has_and_can_change_or_clear_it() {
         let (graph, mut flow, mut titles, look) = opened(CHAINED, "a");
         let classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let mut history = History::new(&flow, &titles);
         typed_into(
             &mut history,
             &mut flow,
@@ -1813,8 +1692,8 @@ mod tests {
     #[test]
     fn a_changed_detail_is_a_step_and_reading_one_is_not() {
         let (graph, mut flow, mut titles, look) = opened(CHAINED, "a");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
 
         typed_into(
             &mut history,
@@ -1824,10 +1703,7 @@ mod tests {
             &look,
             &["d", "enter"],
         );
-        assert!(
-            !history.undo(&mut flow, &mut titles, &mut classes),
-            "only read"
-        );
+        assert!(!history.undo(&mut flow, &mut titles), "only read");
 
         typed_into(
             &mut history,
@@ -1837,12 +1713,12 @@ mod tests {
             &look,
             &["d", "!", "enter"],
         );
-        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert!(history.undo(&mut flow, &mut titles));
         assert_eq!(
             detail_of(&flow, &graph, &titles, &classes, "a").as_deref(),
             Some("reads the source")
         );
-        assert!(history.redo(&mut flow, &mut titles, &mut classes));
+        assert!(history.redo(&mut flow, &mut titles));
         assert_eq!(
             detail_of(&flow, &graph, &titles, &classes, "a").as_deref(),
             Some("reads the source!")
@@ -1852,13 +1728,13 @@ mod tests {
     #[test]
     fn a_node_added_on_the_canvas_can_have_a_detail() {
         let (graph, mut flow, mut titles, look) = opened(CHAINED, "b");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         let id = add_named(
             &mut history,
             &mut flow,
             &mut titles,
-            &mut classes,
+            &classes,
             &graph,
             &look,
             "new",
@@ -1922,7 +1798,7 @@ mod tests {
         history: &mut History,
         flow: &mut Flow,
         titles: &mut Titles,
-        classes: &mut Classes,
+        classes: &Classes,
         graph: &Graph,
         look: &Look,
         name: &str,
@@ -1956,20 +1832,20 @@ mod tests {
         let renamed = editing.clone().unwrap();
         assert!(edit(flow, &mut editing, titles, classes, EDIT_KEY, look));
         assert!(editing.is_none());
-        named(history, &renamed, flow, titles, classes);
+        named(history, &renamed, flow, titles);
         id
     }
 
     #[test]
     fn a_node_added_from_the_selection_is_connected_and_named_as_it_is_made() {
         let (graph, mut flow, mut titles, look) = opened(CHAIN, "c");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         let id = add_named(
             &mut history,
             &mut flow,
             &mut titles,
-            &mut classes,
+            &classes,
             &graph,
             &look,
             "notify",
@@ -1994,15 +1870,15 @@ mod tests {
     #[test]
     fn a_node_added_and_never_named_leaves_nothing_behind() {
         let (graph, mut flow, mut titles, look) = opened(CHAIN, "c");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         let before = sent(&flow, &graph, &titles, &classes);
 
         let id = add_named(
             &mut history,
             &mut flow,
             &mut titles,
-            &mut classes,
+            &classes,
             &graph,
             &look,
             "",
@@ -2012,7 +1888,7 @@ mod tests {
         assert_eq!(sent(&flow, &graph, &titles, &classes), before);
         assert!(flow.nodes().any(|n| n.id == "c" && n.selected), "as it was");
         assert!(
-            !history.undo(&mut flow, &mut titles, &mut classes),
+            !history.undo(&mut flow, &mut titles),
             "a change of mind is no step to undo"
         );
     }
@@ -2020,25 +1896,25 @@ mod tests {
     #[test]
     fn an_added_node_and_its_name_are_one_step_to_undo() {
         let (graph, mut flow, mut titles, look) = opened(CHAIN, "c");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         let before = sent(&flow, &graph, &titles, &classes);
         let id = add_named(
             &mut history,
             &mut flow,
             &mut titles,
-            &mut classes,
+            &classes,
             &graph,
             &look,
             "notify",
         );
         let with = sent(&flow, &graph, &titles, &classes);
 
-        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert!(history.undo(&mut flow, &mut titles));
         assert_eq!(sent(&flow, &graph, &titles, &classes), before);
         assert!(flow.node(&id).is_none());
 
-        assert!(history.redo(&mut flow, &mut titles, &mut classes));
+        assert!(history.redo(&mut flow, &mut titles));
         assert_eq!(sent(&flow, &graph, &titles, &classes), with);
     }
 
@@ -2046,14 +1922,14 @@ mod tests {
     fn with_nothing_selected_a_node_is_added_on_its_own() {
         let (graph, mut flow, mut titles, look) = opened(CHAIN, "missing");
         let _ = render::in_area(&mut flow, 80, 24);
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         let edges = flow.edges().len();
         let id = add_named(
             &mut history,
             &mut flow,
             &mut titles,
-            &mut classes,
+            &classes,
             &graph,
             &look,
             "alone",
@@ -2071,8 +1947,8 @@ mod tests {
             ("flowchart TB\n a --> b\n", false),
         ] {
             let (graph, mut flow, mut titles, look) = opened(source, "b");
-            let mut classes = classes_of(&graph);
-            let mut history = History::new(&flow, &titles, &classes);
+            let classes = classes_of(&graph);
+            let mut history = History::new(&flow, &titles);
             let b = flow.node_bounds("b").unwrap();
             let mut ids = Vec::new();
             for name in ["one", "two", "three"] {
@@ -2082,7 +1958,7 @@ mod tests {
                     &mut history,
                     &mut flow,
                     &mut titles,
-                    &mut classes,
+                    &classes,
                     &graph,
                     &look,
                     name,
@@ -2123,14 +1999,14 @@ mod tests {
     fn a_graph_with_back_edges_still_adds_forwards() {
         let source = "flowchart LR\n a --> b\n b --> c\n c --> a\n c --> b\n";
         let (graph, mut flow, mut titles, look) = opened(source, "b");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         let b = flow.node_bounds("b").unwrap();
         let id = add_named(
             &mut history,
             &mut flow,
             &mut titles,
-            &mut classes,
+            &classes,
             &graph,
             &look,
             "next",
@@ -2147,15 +2023,15 @@ mod tests {
     #[test]
     fn a_new_node_does_not_take_the_id_of_one_deleted() {
         let (graph, mut flow, mut titles, look) = opened("flowchart LR\n n1 --> n2\n", "n1");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         press(&mut flow, "delete");
-        history.record(&flow, &titles, &classes);
+        history.record(&flow, &titles);
         let id = add_named(
             &mut history,
             &mut flow,
             &mut titles,
-            &mut classes,
+            &classes,
             &graph,
             &look,
             "fresh",
@@ -2168,13 +2044,13 @@ mod tests {
     fn an_added_node_is_brought_into_view() {
         let (graph, mut flow, mut titles, look) = opened(CHAIN, "c");
         let _ = render::in_area(&mut flow, 30, 12);
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
         let id = add_named(
             &mut history,
             &mut flow,
             &mut titles,
-            &mut classes,
+            &classes,
             &graph,
             &look,
             "notify",
@@ -2193,15 +2069,14 @@ mod tests {
     /// Going back is about the graph: the camera stays where the person put it.
     #[test]
     fn undo_leaves_the_camera_where_it_is() {
-        let (graph, mut flow, mut titles, _) = opened(CHAIN, "b");
-        let mut classes = classes_of(&graph);
-        let mut history = History::new(&flow, &titles, &classes);
+        let (_, mut flow, mut titles, _) = opened(CHAIN, "b");
+        let mut history = History::new(&flow, &titles);
         press(&mut flow, "delete");
-        history.record(&flow, &titles, &classes);
+        history.record(&flow, &titles);
         flow.viewport.x += 7.0;
         let camera = flow.viewport.x;
 
-        assert!(history.undo(&mut flow, &mut titles, &mut classes));
+        assert!(history.undo(&mut flow, &mut titles));
         assert_eq!(flow.viewport.x, camera);
     }
 
@@ -2220,28 +2095,6 @@ mod tests {
 
     const GROUPED: &str =
         "flowchart TB\n start --> lint\n subgraph ci [CI]\n lint --> test\n end\n test --> ship\n";
-
-    /// A mark on a group goes on its name, and the box keeps the size of
-    /// what it holds.
-    #[test]
-    fn marking_a_group_marks_its_title_and_keeps_its_box() {
-        let (graph, mut flow, titles, look) = opened(GROUPED, "ci");
-        let before = flow.node_bounds("ci").unwrap();
-        let mut classes = classes_of(&graph);
-        assert!(mark(&mut flow, &mut classes, &titles, &graph, &look));
-        let ci = flow.nodes().find(|n| n.id == "ci").unwrap();
-        assert_eq!(ci.content.text.to_string(), "✓ CI");
-        assert_eq!(flow.node_bounds("ci").unwrap(), before);
-        let now = harvest(&flow, &graph, &titles, &classes);
-        assert_eq!(now.changes_since(&graph), "marked `CI` done");
-        assert_eq!(
-            now.nodes
-                .iter()
-                .filter(|n| n.parent.as_deref() == Some("ci"))
-                .count(),
-            2
-        );
-    }
 
     /// Nothing touched, nothing changed: the groups come back as they went.
     #[test]
@@ -2295,20 +2148,12 @@ mod tests {
         assert_eq!(now.changes_since(&graph), "removed `CI`");
     }
 
-    #[test]
-    fn nothing_selected_marks_nothing() {
-        let (graph, mut flow, titles, look) = opened("flowchart TB\n a --> b\n", "a");
-        flow.clear_selection();
-        let mut classes = classes_of(&graph);
-        assert!(!mark(&mut flow, &mut classes, &titles, &graph, &look));
-    }
-
     /// The selection is the answer to a question asked as a graph, and rides
     /// along with any edit; a node selected only to be edited is named by its
     /// edit alone.
     #[test]
     fn a_send_names_what_is_selected() {
-        let (graph, mut flow, titles, look) = opened(
+        let (graph, mut flow, mut titles, look) = opened(
             "flowchart TB\n q{which?} --> a[retry]\n q --> b[give up]\n",
             "a",
         );
@@ -2316,14 +2161,14 @@ mod tests {
         let now = harvest(&flow, &graph, &titles, &classes);
         assert_eq!(receipt(&now, &graph, &flow, &titles), "selected `retry`");
 
-        let mut classes = classes;
-        mark(&mut flow, &mut classes, &titles, &graph, &look);
+        rename(&mut flow, &mut titles, &classes, &look, "!");
         let now = harvest(&flow, &graph, &titles, &classes);
-        assert_eq!(receipt(&now, &graph, &flow, &titles), "marked `retry` done");
+        let renamed = "renamed `retry` to `retry!`";
+        assert_eq!(receipt(&now, &graph, &flow, &titles), renamed);
         flow.toggle_node_selection("b");
         assert_eq!(
             receipt(&now, &graph, &flow, &titles),
-            "marked `retry` done; selected `give up`"
+            format!("{renamed}; selected `give up`")
         );
     }
 

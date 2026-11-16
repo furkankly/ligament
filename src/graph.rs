@@ -153,9 +153,6 @@ impl Look {
 /// architecture diagram has no "done", and a state machine's nodes are states
 /// rather than tasks. Anything else is carried and not drawn, which is what a
 /// hand-written `:::brandColour` needs.
-///
-/// In the order the canvas steps through them, most used first: a plan step
-/// is marked done far more often than anything else.
 pub(crate) const GLYPHS: [(&str, char); 4] = [
     ("done", '✓'),
     ("doing", '●'),

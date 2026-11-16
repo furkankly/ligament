@@ -51,4 +51,4 @@ Run them with `$V run`. Each feature's checks are its
 | [Drawing in the transcript](drawing.md) | a fence drawn, stored and reported; a line left out; the draw skill firing | 4 pass; `draw-skill-fires` recorded 2026-11-03: fired 3 of 3, held back 2 of 2 |
 | [Versions and labels](versions.md) | `@1`, revising by name or exact version from the person and from the model, an unknown parent, a revision sent mid-turn, a typed label | 11 pass |
 | [Compaction carry](compaction.md) | the carry message and its rows, on screen, numbering after, a second compaction; large graphs and a rebuild (`compaction-large`) | 11 pass; `carry-resume` not scripted |
-| [Canvas](canvas.md) | `/graph`, select, drag, connect, rename, mark, delete, send, close | 14 pass |
+| [Canvas](canvas.md) | `/graph`, select, drag, connect, rename, delete, send, close | 14 pass |

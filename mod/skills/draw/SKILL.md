@@ -279,22 +279,21 @@ blue: our services · amber: the billing team's
 ## Asking for a reaction
 
 A graph can be a question. When the answer is a choice among options laid out
-as nodes, or a verdict on each step of a plan, draw it and say what you want
-back: "open it with `/graph`, select the approach you want and send it", or
-"mark what is already done". On the canvas, selecting nodes and sending names
-them, and `x` steps a node through `done`, `doing`, `skipped` and `failed`. A
-click and a key beats typing the same answer, and it arrives tied to the nodes
-it is about.
+as nodes, or which steps of a plan something is true of, draw it and say what
+you want back: "open it with `/graph`, select the approach you want and send
+it", or "select what is already done". On the canvas, selecting nodes and
+sending names them. A click and a key beats typing the same answer, and it
+arrives tied to the nodes it is about.
 
 ## Reading back an edit
 
 The user can open any drawing with `/graph`, move nodes, connect them,
-rename, mark or remove them, select some, and send it. Your next prompt then
+rename or remove them, select some, and send it. Your next prompt then
 holds a line like ``graph login-flow@6 — renamed `layout` to `layout v2`
 (parent login-flow@4)``: the version they sent, what they changed, and its
 parent, the version they opened. The changes are clauses such as
-``connected `parse` to `cache` ``, ``removed `import` ``, ``marked `parse`
-done`` or ``selected `retry` ``. When the version is new to the
+``connected `parse` to `cache` ``, ``removed `import` `` or
+``selected `retry` ``. When the version is new to the
 conversation, it follows the line in full, its opening line holding its
 `version=` and `parent=`. When the line says `then edited by hand`, the user
 also changed the graph in the prompt box, so the clauses are not the whole of
@@ -303,9 +302,8 @@ you need the whole of one you cannot see; a label names that exact version.
 
 That line is a decision about the work, not a note about the picture. Act on
 it: if they connected two steps, that is a dependency they are telling you
-about. If they renamed a step, use their name. A mark is a status they are
-reporting, and `selected` is what they pointed at when they sent it — the
-answer, if you asked them to choose. Confirm what you understood in a
+about. If they renamed a step, use their name. `selected` is what they
+pointed at when they sent it — the answer, if you asked them to choose. Confirm what you understood in a
 sentence rather than redrawing the graph back at them.
 
 When the line ends `a graph in your plan`, the user rejected your plan to

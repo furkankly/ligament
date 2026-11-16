@@ -1006,16 +1006,14 @@ handling, then to rataflow:
 - `?` (`KEYMAP_KEY`) draws `KEYMAP` over the frame with `render::keymap`, in the
   buffer so every surface shows it. Whatever input comes next, key or pointer,
   only closes it. `s` and `q` are the host's and still act.
-- `u` and `U` (`UNDO_KEY`, `REDO_KEY`) step through `History`: the flow, titles
-  and classes as each edit left them, with the camera left where it is. An edit
-  is a finished delete, drag, connection or reconnection (`is_edit`), a mark, or
-  a committed rename that changed a title. Whole flows, not snapshots, so nothing
+- `u` and `U` (`UNDO_KEY`, `REDO_KEY`) step through `History`: the flow and
+  titles as each edit left them, with the camera left where it is. An edit is a
+  finished delete, drag, connection or reconnection (`is_edit`), or a committed
+  rename that changed a title. Whole flows, not snapshots, so nothing
   has to be put back: a flow rebuilt from a snapshot would need `dress` and the
   theme again at every restore.
-- `x` (`MARK_KEY`) steps every selected node through `GLYPHS`
-  (done → doing → skipped → failed → back to the class it opened with if that was
-  not a state, so a colour class returns). It redraws the label with the new
-  glyph and repaints the node's colours for the new class.
+- A node's class is the author's and no key changes it: one of `GLYPHS` is
+  drawn as written, on the canvas as in the transcript.
 - `delete`/`backspace` first dissolves any selected group: its unselected
   children are re-parented to the nearest enclosing group that is not also being
   deleted, keeping their screen position. Then the key goes to rataflow, which

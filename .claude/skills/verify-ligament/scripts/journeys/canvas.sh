@@ -25,10 +25,10 @@ check canvas-keys-close "$V" expect-pane --absent 'undo / redo'
 clickOn parse
 check canvas-select "$V" expect-pane '●parse●'
 
-# Any key closes it and does nothing else: `x` would mark the selected node.
+# Any key closes it and does nothing else: `d` would open the node's detail.
 "$V" type '?'
 check canvas-keys-open-selected "$V" expect-pane 'undo / redo'
-"$V" type x
+"$V" type d
 check canvas-keys-any-key "$V" expect-pane --absent 'undo / redo'
 check canvas-keys-key-swallowed "$V" expect-pane --absent '✓ parse'
 
@@ -85,10 +85,6 @@ check canvas-detail-cut "$V" expect-pane 'd for the rest'
 check canvas-detail-whole "$V" expect-pane 'for the errors'
 "$V" key enter
 
-clickOn parse
-"$V" type x
-check canvas-mark "$V" expect-pane '✓ parse'
-
 clickOn build
 "$V" key delete
 check canvas-delete "$V" expect-pane --absent 'build'
@@ -127,7 +123,6 @@ check canvas-send-prompt "$V" expect-screen '```graph parent=verify-one@1'
 check canvas-send-stored "$V" expect-label '^user: ```graph version=verify-one@2 parent=verify-one@1$'
 check canvas-send-connect "$V" expect-label '^user: graph verify-one@2 — .*connected `parse` to `ship`'
 check canvas-send-rename "$V" expect-label '^user: graph verify-one@2 — .*renamed `fail` to `reject`'
-check canvas-send-mark "$V" expect-label '^user: graph verify-one@2 — .*marked `parse` done'
 check canvas-send-label "$V" expect-label '^user: graph verify-one@2 — .*relabelled `valid\?` to `reject`'
 check canvas-send-detail "$V" expect-label '^user: graph verify-one@2 — .*edited the detail of `parse`'
 check canvas-send-add "$V" expect-label '^user: graph verify-one@2 — .*added `notify`.*connected .*`ship` to `notify`'
@@ -171,10 +166,10 @@ check canvas-send-after-agent "$V" expect-label "^user: \`\`\`graph version=veri
 check canvas-send-after-agent-unique "$V" expect-unique-labels
 
 # An edit and the send pressed together, which the overlay posts as one: the
-# edit is in what is sent. Two keys, not `type xs`, which arrives as a paste.
+# edit is in what is sent. Two keys, not typed text, which arrives as a paste.
 "$V" ask '/graph verify-one' burst >/dev/null
 clickOn ship
-"$V" key x s
-check canvas-send-burst "$V" expect-screen '^❯.{1,2}graph verify-one — .*marked `ship` done'
+"$V" key delete s
+check canvas-send-burst "$V" expect-screen '^❯.{1,2}graph verify-one — .*removed `ship`'
 
 finish
