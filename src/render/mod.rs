@@ -190,6 +190,8 @@ pub fn in_area_with_strip(
         let muted = Style::default().fg(palette.muted);
         buffer.set_string(0, graph_rows, "─".repeat(columns as usize), muted);
         match strip {
+            // A pane two rows high has the rule and no row under it.
+            Some(_) if graph_rows + 1 >= rows => {}
             Some(Strip { title, detail, cut }) => {
                 buffer.set_stringn(
                     0,

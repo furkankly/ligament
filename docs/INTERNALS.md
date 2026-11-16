@@ -970,7 +970,7 @@ line.
 | :- | :- | :- |
 | `pointer` | `down\|drag\|up\|moved\|scrollup\|scrolldown` `left\|right\|middle` `x y` `[ctrl] [shift] [alt]` | an `input::Event::Pointer` in cells from the region's top-left |
 | `key` | `<name or char>` `[ctrl] [shift] [alt]` | an `input::Event::Key`; names include `up down left right enter tab backtab backspace delete esc home end pageup pagedown space` |
-| `resize` | `cols rows [cell_aspect]` | new grid; a third word must be a positive finite number or the line is dropped |
+| `resize` | `cols rows` | the pane's new grid |
 | `paste` | `<text>` | text pasted into the pane, its whitespace runs single spaces; typed into a title being renamed, ignored otherwise, since outside a rename every letter is a command |
 | `quit` | | return |
 

@@ -120,14 +120,8 @@ pub enum Picture {
 enum Command {
     /// Something the person did, handed straight to the flow.
     Input(Event),
-    /// The host redrew at a different size.
-    /// A new grid, and for an SVG frame the host's cell proportions when they
-    /// have been measured again.
-    Resize {
-        columns: u16,
-        rows: u16,
-        cell_aspect: Option<f64>,
-    },
+    /// The host's pane is a different size: a new grid to draw in.
+    Resize { columns: u16, rows: u16 },
     /// Text pasted into the pane: typed into a title being renamed, and
     /// ignored otherwise, since outside a rename every letter is a command.
     Paste(String),
@@ -554,11 +548,9 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                 Command::Resize {
                     columns: c,
                     rows: r,
-                    cell_aspect,
                 } => {
                     columns = c.max(1);
                     rows = r.max(1);
-                    screen.cell_aspect = cell_aspect.unwrap_or(screen.cell_aspect);
                 }
                 Command::Paste(text) => {
                     if paste(&mut flow, &mut editing, &classes, &text, &options.look) {
@@ -1339,21 +1331,7 @@ fn parse<'a>(mut words: impl Iterator<Item = &'a str>) -> Option<Command> {
         "resize" => {
             let columns = words.next()?.parse().ok()?;
             let rows = words.next()?.parse().ok()?;
-            // A third word is optional, but one that is there must be a
-            // proportion a cell could have.
-            let cell_aspect = match words.next() {
-                Some(word) => Some(
-                    word.parse()
-                        .ok()
-                        .filter(|a: &f64| a.is_finite() && *a > 0.0)?,
-                ),
-                None => None,
-            };
-            Some(Command::Resize {
-                columns,
-                rows,
-                cell_aspect,
-            })
+            Some(Command::Resize { columns, rows })
         }
         "key" => {
             let key = words.next()?.to_string();
@@ -1637,6 +1615,188 @@ mod tests {
         let now = harvest(&flow, &graph, &titles, &classes);
         assert_eq!(receipt(&now, &graph, &flow, &titles), "selected `a`");
         assert!(flow.edge_preview().is_none());
+    }
+
+    /// The pointer pressed on `from`, moved a cell at a time to `to`, and let go.
+    fn drag(flow: &mut Flow, from: (i32, i32), to: (i32, i32)) -> Vec<rataflow::EventResponse> {
+        let at = |action, (x, y): (i32, i32)| Event::Pointer {
+            action,
+            button: Button::Left,
+            x: x.max(0) as u16,
+            y: y.max(0) as u16,
+            mods: Default::default(),
+        };
+        let steps = (to.0 - from.0).abs().max((to.1 - from.1).abs()).max(1);
+        let mut events = vec![at(PointerAction::Down, from)];
+        for i in 1..=steps {
+            let along = |a: i32, b: i32| a + (b - a) * i / steps;
+            events.push(at(
+                PointerAction::Drag,
+                (along(from.0, to.0), along(from.1, to.1)),
+            ));
+        }
+        events.push(at(PointerAction::Up, to));
+        events
+            .into_iter()
+            .map(|event| {
+                let response = event.apply_to(flow);
+                crate::input::settle(flow, &response);
+                response
+            })
+            .collect()
+    }
+
+    /// The cell a world point is drawn in.
+    fn cell(flow: &Flow, x: f64, y: f64) -> (i32, i32) {
+        let at = flow.viewport.world_to_canvas(rataflow::Position::new(x, y));
+        (at.x.floor() as i32, at.y.floor() as i32)
+    }
+
+    /// A label typed on a link that is dotted, thick, plain or two-way leaves
+    /// the link as it was drawn: the send says relabelled, and nothing else.
+    #[test]
+    fn a_label_typed_on_a_styled_link_keeps_its_style() {
+        let source = "flowchart LR\n a[a] -.-> b[b]\n a --- c[c]\n a <--> d[d]\n a ==> e[e]\n";
+        let (graph, mut flow, mut titles, look) = opened(source, "missing");
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
+        let ids: Vec<String> = flow.edges().iter().map(|e| e.id.clone()).collect();
+        for id in &ids {
+            flow.clear_selection();
+            flow.select_edge(id);
+            let keys = ["enter", "o", "k", "enter"];
+            typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
+        }
+        let now = harvest(&flow, &graph, &titles, &classes);
+        let said = now.changes_since(&graph);
+        assert_eq!(said, "4 edges relabelled");
+        let text = now.to_mermaid();
+        for link in ["-.->|ok|", "---|ok|", "<-->|ok|", "==>|ok|"] {
+            assert!(text.contains(link), "{link} is not in {text}");
+        }
+        let back = crate::read(&text).unwrap().graph;
+        assert_eq!(back.changes_since(&now), UNCHANGED);
+    }
+
+    /// A group has a detail like any node, and keeps its box and what it holds.
+    #[test]
+    fn d_gives_a_group_a_detail() {
+        let (graph, mut flow, mut titles, look) = opened(GROUPED, "ci");
+        let before = flow.node_bounds("ci").unwrap();
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
+        let keys = ["d", "j", "o", "b", "enter"];
+        typed_into(&mut history, &mut flow, &mut titles, &classes, &look, &keys);
+        assert_eq!(flow.node_bounds("ci").unwrap(), before);
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(now.changes_since(&graph), "edited the detail of `CI`");
+        let back = crate::read(&now.to_mermaid()).unwrap().graph;
+        let ci = back.nodes.iter().find(|n| n.id == "ci").unwrap();
+        assert_eq!(ci.detail.as_deref(), Some("job"));
+        assert_eq!(back.changes_since(&now), UNCHANGED);
+    }
+
+    /// A pane of any size draws: the strip, the keys and the detail box each
+    /// fit what room there is, down to a single cell.
+    #[test]
+    fn a_pane_too_small_for_its_parts_still_draws() {
+        let (_, mut flow, _, _) = opened(CHAIN, "b");
+        let long = "reads the source and hands back tokens ".repeat(6);
+        for columns in [1, 2, 5, 20, 60] {
+            for rows in 1..=9 {
+                let strip = render::Strip {
+                    title: "b",
+                    detail: Some(&long),
+                    cut: "… d for the rest",
+                };
+                let marked = ["b".to_string()];
+                let mut drawing =
+                    render::in_area_with_strip(&mut flow, columns, rows, Some(strip), &marked);
+                render::text_box(&mut drawing, &flow, " detail of b ", &long);
+                render::keymap(&mut drawing, &flow, KEYMAP);
+                let drawn = render::text::emit(&drawing);
+                assert!(drawn.lines().count() <= rows as usize, "{columns}x{rows}");
+            }
+        }
+    }
+
+    /// A node dragged away and back by the pointer is the graph it was, drawn
+    /// as it was.
+    #[test]
+    fn a_node_dragged_away_and_back_changes_nothing() {
+        let (graph, mut flow, titles, _) = opened(CHAIN, "missing");
+        render::center(&mut flow);
+        let before = render::text::emit(&render::in_area(&mut flow, 60, 16));
+        let b = flow.node_bounds("b").unwrap();
+        let on = cell(&flow, b.x() + b.width() / 2.0, b.y() + b.height() / 2.0);
+        let off = (on.0 + 7, on.1 + 5);
+        drag(&mut flow, on, off);
+        let moved = render::text::emit(&render::in_area(&mut flow, 60, 16));
+        assert_ne!(moved, before);
+        let responses = drag(&mut flow, off, on);
+        assert!(responses.iter().any(is_edit), "a drag is a step");
+        assert_eq!(
+            render::text::emit(&render::in_area(&mut flow, 60, 16)),
+            before
+        );
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.changes_since(&graph), UNCHANGED);
+    }
+
+    /// A selected link's end, pulled from the node it reaches onto another:
+    /// the send says where it went from and to.
+    #[test]
+    fn a_link_end_dragged_to_another_node_is_reconnected() {
+        let source = "flowchart LR\n a[a] --> b[b]\n a --> c[c]\n c --> d[d]\n";
+        let (graph, mut flow, titles, _) = opened(source, "missing");
+        render::center(&mut flow);
+        render::in_area(&mut flow, 60, 16);
+        let id = flow
+            .edges()
+            .iter()
+            .find(|e| e.source == "a" && e.target == "b")
+            .map(|e| e.id.clone())
+            .unwrap();
+        flow.select_edge(&id);
+        // The target handle is on the side the graph runs into: the left.
+        let (b, d) = (
+            flow.node_bounds("b").unwrap(),
+            flow.node_bounds("d").unwrap(),
+        );
+        let from = cell(&flow, b.x(), b.y() + 1.0);
+        let to = cell(&flow, d.x(), d.y() + 1.0);
+        let responses = drag(&mut flow, from, to);
+        assert!(responses.iter().any(is_edit), "{responses:?}");
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(
+            now.changes_since(&graph),
+            "connected `a` to `d`; disconnected `a` to `b`"
+        );
+    }
+
+    /// A group that is only a frame has no handle to leave by or arrive at;
+    /// one some link names takes part like any node.
+    #[test]
+    fn a_link_by_key_starts_from_a_linked_group_and_not_from_a_frame() {
+        let (_, mut flow, _, _) = opened(GROUPED, "ci");
+        assert_eq!(begin_connecting(&mut flow), None);
+        flow.clear_selection();
+        flow.select_node("start");
+        let from = begin_connecting(&mut flow).unwrap();
+        flow.clear_selection();
+        flow.select_node("ci");
+        aim(&mut flow, &from);
+        assert!(!finish_connecting(&mut flow, &from), "a frame is no end");
+
+        let linked = format!("{GROUPED} ci --> after\n");
+        let (graph, mut flow, titles, _) = opened(&linked, "ci");
+        let from = begin_connecting(&mut flow).expect("a linked group has handles");
+        flow.clear_selection();
+        flow.select_node("start");
+        aim(&mut flow, &from);
+        assert!(finish_connecting(&mut flow, &from));
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.changes_since(&graph), "connected `CI` to `start`");
     }
 
     #[test]
@@ -2688,18 +2848,8 @@ mod tests {
             Command::Resize {
                 columns: 60,
                 rows: 20,
-                cell_aspect: None,
             }
         );
-        assert_eq!(
-            commands("4 resize 95 35 2.43\n")[0].1,
-            Command::Resize {
-                columns: 95,
-                rows: 35,
-                cell_aspect: Some(2.43),
-            }
-        );
-        assert!(commands("5 resize 95 35 -1\n").is_empty());
         assert_eq!(commands("3 quit\n")[0].1, Command::Quit);
     }
 }
