@@ -518,32 +518,24 @@ they touched*. Recovering that from the state alone means finding the parent
 version and diffing it, which is derivable in principle and unreliable in
 practice, because the cost falls on a reader's attention.
 
-So it is a pointer into the graph, not a summary of it. Which licenses it to be
-**incomplete, never wrong**.
+So it is a pointer into the graph, not a transport for it. The graph in the
+same message is what a reader relies on; the sentence says where to look.
 
-That permission matters, because the alternative is a second notation with a
-maintenance bill. `Graph::changes_since` compares ids, titles, classes and edge
-endpoints. The format also carries `shape`, `detail`, `directed`, `two_way`, edge
-labels, colours and direction, and the diff can see none of them. Today that is
-complete, because the canvas can only change titles, classes, edges and whether
-a node exists — the same four things. It is complete by coincidence.
+It still has to be true. The same line is a row of a graph's history, where no
+graph stands beside it, so `Graph::changes_since` names every part the content
+hash covers: titles, classes, shapes, groups, details, links and their labels
+and styles, colours, direction and order. A property test holds it to saying
+`same nodes, names, states and links` exactly when the two hashes are equal,
+so a change the hash sees does not go unsaid.
 
-Marking a plan step done showed it: until `class` got its clause, the canvas
-could mark a node and the diff reported the graph unchanged. Not an error:
-silent under-reporting, arriving because a feature was added somewhere else,
-with nothing to connect the two. Every field the canvas learns to edit needs a
-clause here or the summary quietly lies.
+What it may be is short. Past three links it counts them instead of naming
+them, and a caller with a budget cuts it at a whole clause, ending `and more`.
+Neither is a wrong statement, and the graph it points into has the rest.
 
-Carrying the graph removes that liability rather than managing it. The diff can
-omit a kind of change forever and nothing breaks, because the graph it points
-into is in the same message. One notation stays load-bearing — the graph, which
-is lossless and costs nothing to maintain.
-
-The one rule that follows: it must never *assert* completeness. An unchanged
-graph therefore reports `same nodes, names, states and links` and not `nothing
-changed` — a statement about what was compared, which stays true as the format
-grows, rather than a claim about everything, which a new field would silently
-falsify.
+The one rule that follows: it never claims more than it compared. An unchanged
+graph reports `same nodes, names, states and links` and not `nothing changed`,
+because where a node sits is no part of a graph, and a drag the person made is
+a change the line cannot see.
 
 ### No size threshold
 
