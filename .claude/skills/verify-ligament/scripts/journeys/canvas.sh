@@ -94,6 +94,17 @@ check canvas-undo "$V" expect-pane 'build'
 "$V" type U
 check canvas-redo "$V" expect-pane --absent 'build'
 
+# A link by key: `e` on a node, then a click on where it goes, no handle
+# pressed. `e` again gives one up.
+clickOn reject
+"$V" type e
+check canvas-connect-key-hint "$V" expect-pane 'reject → …'
+"$V" type e
+check canvas-connect-key-given-up "$V" expect-pane --absent 'to give up'
+"$V" type e
+clickOn ship
+check canvas-connect-key "$V" expect-pane --absent 'to give up'
+
 # A new node, from the selection, named as it is made. With no name it is gone.
 clickOn ship
 "$V" type a
@@ -122,6 +133,7 @@ check canvas-send-prompt "$V" expect-screen '```graph parent=verify-one@1'
 "$V" wait sent >/dev/null
 check canvas-send-stored "$V" expect-label '^user: ```graph version=verify-one@2 parent=verify-one@1$'
 check canvas-send-connect "$V" expect-label '^user: graph verify-one@2 — .*connected `parse` to `ship`'
+check canvas-send-connect-key "$V" expect-label '^user: graph verify-one@2 — .*`reject` to `ship`'
 check canvas-send-rename "$V" expect-label '^user: graph verify-one@2 — .*renamed `fail` to `reject`'
 check canvas-send-label "$V" expect-label '^user: graph verify-one@2 — .*relabelled `valid\?` to `reject`'
 check canvas-send-detail "$V" expect-label '^user: graph verify-one@2 — .*edited the detail of `parse`'

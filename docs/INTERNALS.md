@@ -996,6 +996,19 @@ handling, then to rataflow:
   takes it away. The pointer does nothing while the box is open. Details live in
   `Titles` beside the names, so a change is a history step like a rename. A node
   with one has `…` on its bottom border (`mark_details`).
+- `e` (`CONNECT_KEY`) starts a link from the one selected node without a
+  press on its handle, a one-cell target: `begin_connecting` calls rataflow's
+  `start_edge_preview`, and the loop keeps the start in `connecting`. The
+  selection aims it: after every key or click the flow has had, `follow` calls
+  `aim`, which points the preview at the one selected node
+  (`preview_to_node`), so the arrows and `tab` are how its end is found.
+  `enter` makes it (`finish_connecting`: `complete_edge_preview`, then the
+  edge, one undo step), and so does a click on a node, which is the whole
+  answer and needs no `enter`. `e` again gives it up, since Claude Code keeps
+  `esc`; `a`, `d`, `u`, `U` and `delete` end it and then act on the node shown
+  selected. A press on a handle starts a link pulled by hand, which replaces
+  it. While one is under way the strip is `connecting_strip`: its ends, and
+  `enter to connect`, `already connected` or `select where it goes`.
 - `a` (`ADD_KEY`) adds a node with its name open, connected from the selected
   node if exactly one is selected, else alone in the middle of the view. It goes
   `ADD_GAP` past that node the way the drawing runs, which is the direction
@@ -1122,7 +1135,7 @@ for a redraw. The pane shows, stacked in one box: the picture (`Raster` for
 cells on the terminal, `Svg` on the desktop, nothing for runs because the overlay
 draws them), and over it, absolutely positioned, a `Client` running
 `canvas.tsx`; then the `left out:` line when there is one; then a
-hint on its own row (`drag to move · handle to connect · s sends`, or `typing —
+hint on its own row (`drag to move · e to connect · s sends`, or `typing —
 enter to finish` in editing mode), then buttons `? keys` (which sends
 `key ?`), `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), on the desktop
 `v` to switch between runs and SVG (restarting the child), and `q` to close. A

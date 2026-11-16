@@ -1815,7 +1815,7 @@ export const register: Register = (on, options) => {
         <Text dimColor wrap="truncate-end">
           {frame.isEditing
             ? 'typing — enter to finish'
-            : 'drag to move · handle to connect · s sends'}
+            : 'drag to move · e to connect · s sends'}
         </Text>
         <Box flexDirection="row" columnGap={2}>
           {/* No hotkey: a hotkey is a digit or a lowercase letter, and every

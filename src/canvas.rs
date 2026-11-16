@@ -162,6 +162,13 @@ const ADD_KEY: &str = "a";
 /// Cells between a node and one added from it, room for the arrow to read as one.
 const ADD_GAP: f64 = 6.0;
 
+/// The key that starts a link from the selected node, and gives it up. Unbound in
+/// rataflow's keymap, and text while something is being typed.
+///
+/// A key because the other way in is a press on a handle, one cell of a node's
+/// border: easy to miss, and a miss drags the node instead.
+const CONNECT_KEY: &str = "e";
+
 /// The key that shows every key. Unbound in rataflow's keymap, and text while a
 /// name is being typed.
 const KEYMAP_KEY: &str = "?";
@@ -174,6 +181,7 @@ const KEYMAP: &[(&str, &str)] = &[
     ("click", "select a node or an edge"),
     ("drag", "move a node"),
     ("handle", "drag from one to connect"),
+    ("e", "connect from the selected node"),
     ("enter", "rename a node, label an edge"),
     ("d", "read or edit a node's detail"),
     ("del", "remove"),
@@ -391,6 +399,108 @@ fn for_the_host(
     }
 }
 
+/// Starts a link by key from the one selected node, and says which that is.
+///
+/// Nothing for a selection of none or several, or a node with no handle to
+/// leave by: a group that is only a frame.
+fn begin_connecting(flow: &mut Flow) -> Option<String> {
+    let selected: Vec<String> = flow
+        .nodes()
+        .filter(|n| n.selected)
+        .map(|n| n.id.clone())
+        .collect();
+    let [from] = selected.as_slice() else {
+        return None;
+    };
+    flow.start_edge_preview(from, None, rataflow::HandleType::Source)
+        .then(|| from.clone())
+}
+
+/// Points the link at the node now selected, or at nothing when that is its own
+/// start, several nodes or none.
+///
+/// The selection is what aims it, so every way of selecting a node, the arrows,
+/// `tab` or a click, is a way of saying where the link goes.
+fn aim(flow: &mut Flow, from: &str) {
+    let selected: Vec<String> = flow
+        .nodes()
+        .filter(|n| n.selected)
+        .map(|n| n.id.clone())
+        .collect();
+    // Started again, since a preview has no way to let go of a node it was
+    // pointed at.
+    flow.start_edge_preview(from, None, rataflow::HandleType::Source);
+    if let [to] = selected.as_slice() {
+        flow.preview_to_node(to);
+    }
+}
+
+/// Makes the link if it points at a node it may go to, and says whether it did.
+/// The start is selected again, as it is after a link pulled from a handle.
+fn finish_connecting(flow: &mut Flow, from: &str) -> bool {
+    let Some(connection) = flow.complete_edge_preview() else {
+        return false;
+    };
+    flow.add_edge_from_connection(connection, crate::route::Line::default());
+    flow.clear_selection();
+    flow.select_node(from);
+    true
+}
+
+/// Keeps a link under way pointed at the selection after the flow has had an
+/// event, and makes it on a click, saying whether it did.
+///
+/// A click on a node is the whole answer to "where to", so it needs no `enter`;
+/// a key only moves the aim, since the arrows pass over nodes on the way. A
+/// press that took a handle is a link being pulled by hand, which replaces this
+/// one, and a drag moved a node and chose nothing.
+fn follow(flow: &mut Flow, from: &str, event: &Event, response: &rataflow::EventResponse) -> bool {
+    use crate::input::PointerAction;
+    if !flow.edge_preview().is_some_and(|p| p.from_node_id == from) {
+        return false;
+    }
+    let dragged = response
+        .events()
+        .iter()
+        .any(|e| matches!(e, rataflow::FlowEvent::NodeDragEnded { .. }));
+    match event {
+        Event::Key { .. } => {
+            aim(flow, from);
+            false
+        }
+        Event::Pointer {
+            action: PointerAction::Up,
+            ..
+        } if !dragged => {
+            aim(flow, from);
+            finish_connecting(flow, from)
+        }
+        Event::Pointer { .. } => false,
+    }
+}
+
+/// Gives the link up, the start selected again.
+fn stop_connecting(flow: &mut Flow, from: &str) {
+    flow.clear_edge_preview();
+    flow.clear_selection();
+    flow.select_node(from);
+}
+
+/// What the strip says while a link is being made by key: its ends so far, and
+/// what to press, since nothing else says a link is under way.
+fn connecting_strip(flow: &Flow, titles: &Titles, from: &str) -> (String, String) {
+    let named = |id: &str| titles.get(id).cloned().unwrap_or_else(|| id.to_string());
+    let preview = flow.edge_preview();
+    let to = preview.and_then(|p| p.to_node_id.as_deref());
+    let ends = format!("{} → {}", named(from), to.map_or("…".to_string(), named));
+    let hint = match (to, preview.and_then(|p| p.is_valid)) {
+        (Some(_), Some(true)) => "enter to connect — e to give up",
+        (Some(_), _) => "already connected — select another, e to give up",
+        (None, _) => "select where it goes: arrows, tab or a click — e to give up",
+    };
+    (ends, hint.to_string())
+}
+
 /// Whether what the flow reported finishes an edit of the graph. A drag counts
 /// when it ends, so one drag is one step.
 fn is_edit(response: &rataflow::EventResponse) -> bool {
@@ -413,6 +523,8 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
     let mut titles = Titles::of(graph);
     let classes = classes_of(graph);
     let mut editing: Option<Editing> = None;
+    // Where a link being made by key starts, while one is.
+    let mut connecting: Option<String> = None;
     let mut history = History::new(&flow, &titles);
     let mut columns = options.columns;
     let mut rows = options.rows;
@@ -425,7 +537,7 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
         cell_aspect: options.cell_aspect,
         shows_keymap: false,
     };
-    paint(&mut flow, &titles, columns, rows, None, &mut screen);
+    paint(&mut flow, &titles, columns, rows, None, None, &mut screen);
 
     let mut last_input = Instant::now();
     loop {
@@ -484,6 +596,36 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                     if is_in_box && typed(&event).is_none() {
                         continue;
                     }
+                    // A link under way takes `enter`, which would rename, and
+                    // ends at any key that edits the graph some other way, which
+                    // then acts on the node the person sees selected. The keys
+                    // that move the selection or the view are left alone: they
+                    // are how its other end is found.
+                    if let (Some(from), Some(key)) = (connecting.clone(), typed(&event)) {
+                        match key.as_str() {
+                            EDIT_KEY => {
+                                if finish_connecting(&mut flow, &from) {
+                                    connecting = None;
+                                    history.record(&flow, &titles);
+                                }
+                                is_dirty = true;
+                                continue;
+                            }
+                            // The same key gives it up, since a host may keep
+                            // `esc` for itself, as Claude Code does.
+                            "esc" | CONNECT_KEY => {
+                                stop_connecting(&mut flow, &from);
+                                connecting = None;
+                                is_dirty = true;
+                                continue;
+                            }
+                            ADD_KEY | DETAIL_KEY | UNDO_KEY | REDO_KEY | "delete" | "backspace" => {
+                                flow.clear_edge_preview();
+                                connecting = None;
+                            }
+                            _ => {}
+                        }
+                    }
                     // While renaming, keys are text and the graph does not see
                     // them; the pointer still belongs to the canvas.
                     let renaming = editing.clone();
@@ -518,6 +660,11 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                         is_dirty = true;
                         continue;
                     }
+                    if typed(&event).as_deref() == Some(CONNECT_KEY) {
+                        connecting = begin_connecting(&mut flow);
+                        is_dirty = true;
+                        continue;
+                    }
                     if typed(&event).as_deref() == Some(KEYMAP_KEY) {
                         screen.shows_keymap = true;
                         is_dirty = true;
@@ -536,9 +683,17 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                     }
                     let response = event.apply_to(&mut flow);
                     crate::input::settle(&mut flow, &response);
+                    let mut is_linked = false;
+                    if let Some(from) = connecting.clone() {
+                        is_linked = follow(&mut flow, &from, &event, &response);
+                        let is_ours = flow.edge_preview().is_some_and(|p| p.from_node_id == from);
+                        if is_linked || !is_ours {
+                            connecting = None;
+                        }
+                    }
                     // Mid-rename the flow holds the caret, which is no step to
                     // come back to.
-                    if editing.is_none() && is_edit(&response) {
+                    if editing.is_none() && (is_linked || is_edit(&response)) {
                         history.record(&flow, &titles);
                     }
                 }
@@ -552,6 +707,7 @@ pub fn run(graph: &Graph, options: Options) -> Result<(), Error> {
                 columns,
                 rows,
                 editing.as_ref(),
+                connecting.as_deref(),
                 &mut screen,
             );
         }
@@ -584,6 +740,7 @@ fn paint(
     columns: u16,
     rows: u16,
     editing: Option<&Editing>,
+    connecting: Option<&str>,
     screen: &mut Screen,
 ) {
     reveal_selection(flow);
@@ -594,7 +751,13 @@ fn paint(
         .and_then(|id| titles.details.get(id))
         .map(String::as_str);
     let edge = edge_strip(flow, titles);
+    let link = connecting.map(|from| connecting_strip(flow, titles, from));
     let strip = match (title, &edge) {
+        _ if link.is_some() => link.as_ref().map(|(ends, hint)| render::Strip {
+            title: ends,
+            detail: Some(hint),
+            cut: "…",
+        }),
         (Some(title), _) => Some(render::Strip {
             title,
             detail,
@@ -1373,6 +1536,116 @@ mod tests {
         assert_eq!(titles["b"], "b");
         assert_eq!(label(&flow), "b");
         assert_eq!(sent(&flow, &graph, &titles, &classes), before);
+    }
+
+    /// The loop's part for a key while a link is under way.
+    fn aim_with(flow: &mut Flow, from: &str, key: &str) {
+        let event = Event::Key {
+            key: key.into(),
+            mods: Default::default(),
+        };
+        let response = event.apply_to(flow);
+        assert!(!follow(flow, from, &event, &response), "a key only aims");
+    }
+
+    /// The whole of it by key: `e` on a node, the selection moved to another,
+    /// `enter`. No handle is pressed, which is the one-cell target this is for.
+    #[test]
+    fn a_link_is_made_by_key_from_the_selected_node_to_the_next_one_selected() {
+        let (graph, mut flow, titles, _) = opened(CHAIN, "a");
+        let from = begin_connecting(&mut flow).expect("a is selected");
+        assert_eq!(from, "a");
+        let said = |flow: &Flow| connecting_strip(flow, &titles, "a");
+        assert_eq!(said(&flow).0, "a → …");
+
+        // b is already joined to a, and says so; c is not.
+        aim_with(&mut flow, "a", "tab");
+        assert_eq!(said(&flow).0, "a → b");
+        assert!(said(&flow).1.starts_with("already connected"));
+        assert!(!finish_connecting(&mut flow, "a"));
+        aim_with(&mut flow, "a", "tab");
+        assert_eq!(said(&flow).0, "a → c");
+        assert!(said(&flow).1.starts_with("enter to connect"));
+
+        assert!(finish_connecting(&mut flow, "a"));
+        assert!(flow.edge_preview().is_none());
+        assert!(flow.nodes().any(|n| n.id == "a" && n.selected));
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.changes_since(&graph), "connected `a` to `c`");
+    }
+
+    /// A click on a node is where the link goes, with no `enter` after it.
+    #[test]
+    fn a_click_on_a_node_ends_a_link_started_by_key() {
+        let (graph, mut flow, titles, _) = opened(CHAIN, "a");
+        render::in_area(&mut flow, 60, 12);
+        let from = begin_connecting(&mut flow).unwrap();
+        let c = flow.node_bounds("c").unwrap();
+        let at = flow.viewport.world_to_canvas(rataflow::Position::new(
+            c.x() + c.width() / 2.0,
+            c.y() + c.height() / 2.0,
+        ));
+        let mut is_linked = false;
+        for action in [PointerAction::Down, PointerAction::Up] {
+            let event = Event::Pointer {
+                action,
+                button: Button::Left,
+                x: at.x as u16,
+                y: at.y as u16,
+                mods: Default::default(),
+            };
+            let response = event.apply_to(&mut flow);
+            crate::input::settle(&mut flow, &response);
+            is_linked |= follow(&mut flow, &from, &event, &response);
+        }
+        assert!(is_linked);
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.changes_since(&graph), "connected `a` to `c`");
+    }
+
+    #[test]
+    fn a_link_given_up_adds_nothing_and_selects_its_start_again() {
+        let (graph, mut flow, titles, _) = opened(CHAIN, "a");
+        let from = begin_connecting(&mut flow).unwrap();
+        aim_with(&mut flow, &from, "tab");
+        aim_with(&mut flow, &from, "tab");
+        stop_connecting(&mut flow, &from);
+        assert!(flow.edge_preview().is_none());
+        assert!(flow.nodes().any(|n| n.id == "a" && n.selected));
+        assert!(!flow.nodes().any(|n| n.id == "c" && n.selected));
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.changes_since(&graph), UNCHANGED);
+    }
+
+    /// A link made and taken back is no change: the send says nothing of it.
+    #[test]
+    fn a_link_made_by_key_and_undone_is_not_in_what_is_sent() {
+        let (graph, mut flow, mut titles, _) = opened(CHAIN, "a");
+        let classes = classes_of(&graph);
+        let mut history = History::new(&flow, &titles);
+        let before = sent(&flow, &graph, &titles, &classes);
+
+        let from = begin_connecting(&mut flow).unwrap();
+        aim_with(&mut flow, &from, "tab");
+        aim_with(&mut flow, &from, "tab");
+        assert!(finish_connecting(&mut flow, &from));
+        history.record(&flow, &titles);
+        assert_ne!(sent(&flow, &graph, &titles, &classes), before);
+
+        assert!(history.undo(&mut flow, &mut titles));
+        assert_eq!(sent(&flow, &graph, &titles, &classes), before);
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert_eq!(receipt(&now, &graph, &flow, &titles), "selected `a`");
+        assert!(flow.edge_preview().is_none());
+    }
+
+    #[test]
+    fn no_link_starts_by_key_from_nothing_or_from_several() {
+        let (_, mut flow, _, _) = opened(CHAIN, "a");
+        flow.toggle_node_selection("b");
+        assert_eq!(begin_connecting(&mut flow), None);
+        flow.clear_selection();
+        assert_eq!(begin_connecting(&mut flow), None);
     }
 
     #[test]

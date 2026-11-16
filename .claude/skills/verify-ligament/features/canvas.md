@@ -13,6 +13,7 @@ which is stored with the next version number when sent.
 - `canvas-connect` dragging from a selected node's `●` handle to another node's handle adds an edge.
 - `canvas-rename` `enter` on a selected node edits its name, `enter` again keeps the edit.
 - `canvas-delete` `delete` removes the selected node.
+- `canvas-connect-key` `e` starts a link from the selected node, and the strip says its ends and what to press; selecting another node aims it, by arrows, `tab` or a click; a click makes it, as does `enter`; `e` again gives it up.
 - `canvas-add` `a` adds a node connected from the selected one, with its name open; `enter` on no name takes it away again.
 - `canvas-edge-label` a click selects an edge and the strip says its ends and label; `enter` types over its label, and an empty one takes it away.
 - `canvas-detail` `d` opens the selected node's detail in a box to read and type in; a node with one has `…` on its border, one without says `no detail — d to add`, and an empty one takes it away.
