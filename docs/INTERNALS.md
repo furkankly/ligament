@@ -482,8 +482,8 @@ cells, and a row per line plus two. Then:
   to a dogleg; padding every even width puts every centre mid-cell. (Equal
   widths for all nodes did the same at the cost of every short label growing to
   the longest.) Across, ranks align on height, which is already uniform.
-- `parent_id = parent`, `expand_parent = parent.is_some()`: a node dragged past
-  its group's border stretches the group.
+- `parent_id = parent`. `expand_parent` is left off: a canvas grows a group
+  itself, once a drag has ended (section 8).
 
 **Group nodes** (`group_node`): title is the glyph plus the title with newlines
 as spaces, `TextAnchor::TopLeft`, no background (selected or not),
@@ -1084,17 +1084,20 @@ handling, then to rataflow:
   keys typed fast arrive two or three to a piece, and in words `o ` lost its
   space and two spaces were nothing.
 - What the person has changed and not yet sent is drawn in ligament's own
-  colour, which is a fade from the host's accent into an orchid pink
-  (`graph::fade`; `graph::brand` is its far end). `pending` compares the flow
+  colour, which is a fade from an ember orange into a sky blue
+  (`graph::fade`; `graph::brand` is its orange end). Everything pending
+  fades and nothing is one flat colour: flat, the orange reads as Claude
+  Code's own. `pending` compares the flow
   with the graph the canvas opened with, by node (added, renamed, another
   detail) and by edge (added, moved to another node, another label;
   `edges_as_opened` keeps each edge's ends, label and style from the start),
   and counts what was taken away. `show_pending` sets every node's border and
   every edge's style on each paint, so a change undone loses the colour. A
-  changed node's border is the far end, flat. A changed link is drawn in a
-  marker colour, one to a link, and `fade_links` then colours each of its cells
-  on the drawing by how far it is from the node it leaves to the node it lands
-  on; a link being pulled is marked `PULLED` (rataflow's preview style) and
+  changed link is drawn in a marker colour, one to a link, and a changed
+  node's border in another (`NODE_MARK`); `fade_pending` then colours each
+  marked cell on the drawing: a link's by how far it is from the node it
+  leaves to the node it lands on, a border's from its node's top left corner
+  to its bottom right, a row counting double; a link being pulled is marked `PULLED` (rataflow's preview style) and
   fades out from where it started, and one that cannot land keeps rataflow's
   red. The bar says the count, `2 changes · s sends` (`render::bar_note`),
   faded across its letters. A drag is no change. `ligament look` hands the mod
@@ -1120,18 +1123,28 @@ handling, then to rataflow:
   kind, stroke and colour by its ends, and for one turned round takes them
   from the opened edge the other way, unless that edge still stands. The send
   says `reversed A to B`, by the ends it had.
-- A drag that ends (`NodeDragEnded`) is handed to `regroup`, with the flow as
-  the last step holds it. What the drag moved is every node in another place
-  and the size it was (a group that only grew is another size), less those
-  carried inside a moved group. Each is in the innermost group whose box, as
-  it stood before the drag, holds the node's middle, or in none. If that is
-  the group it was in, nothing more happens. Otherwise the flow starts again
-  from the last step, where no group has grown to follow the drag, the node
-  is given its new parent (`set_node_parent`) and put where it was dropped,
-  and its `expand_parent` is set to whether it has one. The camera and the
-  selection are kept. A node in another group than it opened in is pending,
-  and the send says `regrouped X`. A group left with nothing in it is an
-  ordinary node from the next version on.
+- A group's border stays where it is while a node is dragged: no flow node
+  has rataflow's `expand_parent`, so a node crosses the border and is seen
+  to. A drag that ends (`NodeDragEnded`) is handed to `regroup`, with the
+  flow as the last step holds it. What the drag moved is every node standing
+  somewhere else than there, less those a moved group carried. Each is in
+  the innermost group whose box holds the node's middle (`group_under`), or
+  in none. A group is a node drawn as one (`is_frame`: not opaque), with or
+  without anything in it, so one emptied can be dropped into again; one for which that is not its group is given its new parent
+  (`set_node_parent`, which keeps it where it shows). A node in another
+  group than it opened in is pending, drawn in ligament's colour as every
+  change the send will say is, and the send says `regrouped X`.
+  While a node is held where a drop would change its group, the strip says
+  so (`dropping_strip`, from `Screen::dragged`): `drop to move it out of X`
+  or `drop to move it into X`.
+- `fit_groups` grows each group to hold what is in it, deepest first, at
+  every paint that is not under a drag: after a drop, an add, a rename that
+  widened a node, a group drawn. A node inside the border and under the name
+  leaves its group alone, so one the layout drew is never touched; a group
+  that must grow is given `GROUP_PAD` of room on the side that grew. It only
+  grows, and growing left or up it moves its own place and puts what it
+  holds back by as much. A group left with nothing in it is an ordinary node
+  from the next version on.
 - `g` (`GROUP_KEY`) draws a group round the selected nodes (`group`), less
   any carried inside a selected group. They must sit side by side, all in
   one group or all in none, and the new group sits there with them; else
@@ -1142,7 +1155,15 @@ handling, then to rataflow:
   the box without moving either. Its name opens as a new node's does, and
   `named` treats it the same: a step once named, and never named it is gone,
   the flow put back from the last step. `show` widens a group whose name
-  has outgrown it. The send says `added X; regrouped A, B`.
+  has outgrown it. The send says `added X; regrouped A, B`. `g` also ends
+  selecting several.
+- `m` is rataflow's `ToggleMultiSelect`: while `Flow::multi_select_mode` is
+  on, a press on a node adds it to the selection or lets it go, and a drag
+  moves nothing. The selection is of nodes: `hold_to_nodes` lets go of any
+  edge selected, after every event. The strip says so (`several_strip`): `selecting several · n
+  selected`, and `a drag moves nothing while selecting several`. The frame's mode is
+  `several`, for which the mod's hint row is `click select or deselect`, `g group`,
+  `m stop` (`HINTS`).
 - `a` (`ADD_KEY`) adds a node with its name open, connected from the selected
   node if exactly one is selected, and in the group that one is in, else
   alone in the middle of the view. It goes
@@ -1186,7 +1207,8 @@ everyone else's are drawn as their own border), draws with
 <columns> <rows> <mode> <picture>
 ```
 
-where `mode` is `graph` or `editing`, and `picture` is the base64 cells, SVG
+where `mode` is what the canvas is doing (`mode_of`: `graph`, `node`, `group`
+or `edge` by what is selected, `editing`, `dragging`, or `several`), and `picture` is the base64 cells, SVG
 markup (starts `<svg`), or runs JSON (starts `[`), neither of which base64 can
 start with. A frame identical to the previous one is not written. Each line is
 flushed at once.
@@ -1274,8 +1296,10 @@ cells on the terminal, `Svg` on the desktop, nothing for runs because the overla
 draws them), and over it, absolutely positioned, a `Client` running
 `canvas.tsx`; then the `left out:` line when there is one; then a
 hint on its own row, each key drawn as a cap on the host's `subtle` colour
-(`drag` move, `e` connect, `s` send, or `enter` finish typing in editing
-mode), then buttons drawn the same way, `?` keys (which sends
+(the `HINTS` row for the frame's mode: `drag move`, `e connect`,
+`g group` with a node selected, `enter label`, `r reverse`, `del remove` with
+an edge, `drop into a group, or out of one` under a drag, and so on),
+then buttons drawn the same way, `?` keys (which sends
 `key ?`), `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), on the desktop
 `v` to switch between runs and SVG (restarting the child), and `q` to close. A
 pane that moved to another surface than the child draws for says so rather than

@@ -160,8 +160,8 @@ const BRAND_ON_LIGHT: ratatui::style::Color = ratatui::style::Color::Rgb(194, 80
 
 /// Where the fade ends. Mixed straight, channel by channel, so its middle is a
 /// muted mauve: turned through the hues it passed a pink and a purple and
-/// read as a rainbow. Blue is near the host's accent, which is why a thing
-/// too small to fade takes the other end.
+/// read as a rainbow. Nothing is drawn in either end alone: flat, the orange
+/// reads as Claude Code's own and the blue as the selection's.
 const BRAND_END_ON_DARK: ratatui::style::Color = ratatui::style::Color::Rgb(90, 169, 255);
 const BRAND_END_ON_LIGHT: ratatui::style::Color = ratatui::style::Color::Rgb(30, 100, 220);
 
@@ -174,8 +174,8 @@ fn brand_ends(theme: &Theme) -> (ratatui::style::Color, ratatui::style::Color) {
     }
 }
 
-/// The fade's near end, the orange. A thing too small to fade, a node's
-/// border, takes this: the far end sits too near the selection's hue.
+/// The fade's near end, the orange: what a host is told ligament's colour
+/// is, and what a canvas falls back to for a link it has no marker left for.
 pub fn brand(theme: &Theme) -> ratatui::style::Color {
     brand_ends(theme).0
 }
@@ -765,7 +765,6 @@ impl Graph {
         node.content.background = Some(None);
         node.content.selected_background = Some(None);
         node.opaque = false;
-        node.expand_parent = n.parent.is_some();
         // Handles as the graph says: a group some edge names takes part in
         // connections like any node, with the handles any node has; one whose
         // edges all go to what it holds is only a frame, where a handle would
@@ -845,9 +844,6 @@ impl Graph {
                     node.width += 1.0;
                 }
                 node.parent_id = n.parent.clone();
-                // Dragged past its group's border, a node takes the border
-                // with it: it is still in the group, and the frame says so.
-                node.expand_parent = n.parent.is_some();
                 node
             })
             .collect();

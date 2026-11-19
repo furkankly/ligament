@@ -22,8 +22,11 @@ check canvas-keys-open "$V" expect-pane 'undo / redo'
 pressKeys
 check canvas-keys-close "$V" expect-pane --absent 'undo / redo'
 
+# The row under the picture says the keys for what is selected.
+check canvas-hint-nothing "$V" expect-pane 'click +select'
 clickOn parse
 check canvas-select "$V" expect-pane '●parse●'
+check canvas-hint-node "$V" expect-pane 'drag +move +e +connect'
 
 # Any key closes it and does nothing else: `d` would open the node's detail.
 "$V" type '?'
@@ -87,7 +90,7 @@ check canvas-edge-label-gone "$V" expect-pane --absent '─no─'
 
 # A detail: none yet, then one typed, on its border, whole in the box, then sent.
 clickOn parse
-check canvas-detail-none "$V" expect-pane 'no detail — d to add'
+check canvas-detail-none "$V" expect-pane 'no detail — d to edit'
 check canvas-detail-unmarked "$V" expect-pane --absent '…'
 "$V" type d
 check canvas-detail-box "$V" expect-pane 'detail of parse'
@@ -116,10 +119,10 @@ clickOn reject
 "$V" type e
 check canvas-connect-key-hint "$V" expect-pane 'reject → …'
 "$V" type e
-check canvas-connect-key-given-up "$V" expect-pane --absent 'to give up'
+check canvas-connect-key-given-up "$V" expect-pane --absent 'to cancel'
 "$V" type e
 clickOn ship
-check canvas-connect-key "$V" expect-pane --absent 'to give up'
+check canvas-connect-key "$V" expect-pane --absent 'to cancel'
 
 # A new node, from the selection, named as it is made. With no name it is gone.
 clickOn ship
@@ -209,6 +212,7 @@ check canvas-send-burst "$V" expect-screen '^❯.{1,2}graph verify-one — .*rem
 need 'verify-group@1 stored' "$V" expect-label '^assistant: ```mermaid version=verify-group@1$'
 "$V" ask '/graph verify-group' open-grouped >/dev/null
 clickOn first
+check canvas-hint-edge "$V" expect-pane 'r +reverse'
 "$V" type r
 check canvas-reverse "$V" expect-pane 'beta → alpha'
 check canvas-reverse-pending "$V" expect-pane '1 change · s sends'
@@ -220,13 +224,15 @@ read -r grow gcol < <(at gamma)
 "$V" drag "$((gcol + 1))" "$grow" "$((gcol + 1))" "$((grow + 9))"
 check canvas-regroup "$V" expect-pane '2 changes · s sends'
 # Fitted, since a node cut by the pane's edge is found in the transcript.
-# `m` holds the selection while a second node is clicked, then lets go.
+# `m` holds the selection while a second node is clicked, and says so; `g`
+# lets go of it, so a node can be dragged again.
 "$V" type f
 "$V" type m
+check canvas-several "$V" expect-pane 'selecting several · 1 selected'
 clickOn delta
-"$V" type m
 "$V" type g
 check canvas-group-names "$V" expect-pane 'enter  save'
+check canvas-several-ended "$V" expect-pane --absent 'selecting several'
 "$V" type Tail
 "$V" key enter
 check canvas-group "$V" expect-pane '│ Tail'

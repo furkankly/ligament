@@ -502,9 +502,49 @@ const VERSION_LINE = /^graph ([a-z0-9-]+@[1-9][0-9]*)(?![\w@-])/m
 /**
  * The frame on screen.
  *
- * `isEditing` comes from the engine, because only the flow knows whether `q`
- * closes the pane or is a letter typed into a name.
+ * `mode` comes from the engine, because only the flow knows whether `q`
+ * closes the pane or is a letter typed into a name, and whether a press
+ * drags a node or adds it to a selection. It picks the hint under the picture.
  */
+/**
+ * The keys and gestures worth a cap under the picture, by the mode the engine
+ * says the canvas is in: what is selected, or what is under way. Each row
+ * fits a pane docked beside a 120-column transcript, 51 cells. The rest are
+ * the engine's, behind `?`.
+ */
+const HINTS: Record<string, [string, string][]> = {
+  graph: [
+    ['click', 'select'],
+    ['a', 'add'],
+    ['s', 'send'],
+  ],
+  node: [
+    ['drag', 'move'],
+    ['e', 'connect'],
+    ['g', 'group'],
+  ],
+  group: [
+    ['drag', 'move'],
+    ['enter', 'rename'],
+    ['del', 'ungroup'],
+  ],
+  edge: [
+    ['enter', 'label'],
+    ['r', 'reverse'],
+    ['del', 'remove'],
+  ],
+  dragging: [['drop', 'into a group, or out of one']],
+  editing: [
+    ['enter', 'save'],
+    ['ctrl+r', 'cancel'],
+  ],
+  several: [
+    ['click', 'select or deselect'],
+    ['g', 'group'],
+    ['m', 'stop'],
+  ],
+}
+
 let frame:
   | {
       columns: number
@@ -512,6 +552,7 @@ let frame:
       picture: string
       /** Packed cells for a `Raster`, SVG markup, or rows of styled text. */
       kind: 'cells' | 'svg' | 'runs'
+      mode: string
       isEditing: boolean
       /** Counts frames, so the overlay can say which it already draws. */
       seq: number
@@ -812,7 +853,7 @@ async function switchPicture($: EngineInterface) {
  */
 async function paint($: EngineInterface, next: NonNullable<typeof frame>) {
   const isSameSize = frame?.columns === next.columns && frame.rows === next.rows
-  const isSameMode = frame?.isEditing === next.isEditing
+  const isSameMode = frame?.mode === next.mode
   frame = next
   // Only a Raster can be blitted; any other frame is a redraw, or reaches the
   // overlay in reply to its next post, whichever comes first.
@@ -999,6 +1040,7 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
           rows: frameRows,
           picture,
           kind: picture.startsWith('<svg') ? 'svg' : picture.startsWith('[') ? 'runs' : 'cells',
+          mode: mode ?? 'graph',
           isEditing: mode === 'editing',
           seq: (frameSeq += 1),
         })
@@ -1880,17 +1922,7 @@ export const register: Register = (on, options) => {
         {/* A row of its own: beside the buttons a docked pane leaves it a dozen
             cells. The rest of the keys are the engine's, behind `?`. */}
         <Text wrap="truncate-end">
-          {(frame.isEditing
-            ? [
-                ['enter', 'save'],
-                ['ctrl+r', 'cancel'],
-              ]
-            : [
-                ['drag', 'move'],
-                ['e', 'connect'],
-                ['s', 'send'],
-              ]
-          ).map(([key, does]) => (
+          {(HINTS[frame.mode] ?? HINTS.graph).map(([key, does]) => (
             <Text key={key}>
               <Text backgroundColor="subtle" color="text">{` ${key} `}</Text>
               <Text dimColor>{` ${does}   `}</Text>

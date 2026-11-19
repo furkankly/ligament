@@ -15,17 +15,19 @@ which is stored with the next version number when sent.
 - `canvas-delete` `delete` removes the selected node.
 - `canvas-connect-key` `e` starts a link from the selected node, and the strip says its ends and what to press; selecting another node aims it, by arrows, `tab` or a click; a click makes it, as does `enter`; `e` again gives it up.
 - `canvas-reverse` `r` turns the selected edge round, the strip saying its ends the other way; `r` again puts it back and nothing is pending.
-- `canvas-regroup` a node dropped with its middle outside its group leaves it, and one dropped in a group joins it; the group is the size it was before the drag.
-- `canvas-group` `g` draws a group round the selected nodes with its name open, as `a` adds a node; `enter` on no name takes it away again. `m` selects several.
+- `canvas-regroup` a node dropped with its middle outside its group leaves it, and one dropped in a group joins it. The group's border stays put during the drag, and the strip says `drop to move it out of X` or `drop to move it into X`; a node dropped inside and sticking out grows the group.
+- `canvas-group` `g` draws a group round the selected nodes with its name open, as `a` adds a node; `enter` on no name takes it away again.
+- `canvas-several` `m` holds the selection so a click selects another node or deselects one, and no edge can be selected; and the strip says `selecting several · n selected` and the ways out; no node can be dragged until `m` again or `g` ends it.
 - `canvas-type` a name, a label or a detail is typed as a line is in a shell: the arrows, `home` and `end` move the caret, `ctrl+w` and `ctrl+u` take a word or the line away, and every space typed shows. `enter` or a click elsewhere keeps it; `ctrl+r` gives it up, as does typing in the prompt after Escape.
 - `canvas-pending` what has changed since the canvas opened and is not yet sent is counted on the bar, `2 changes · s sends`, and gone from it when undone.
 - `canvas-add` `a` adds a node connected from the selected one, with its name open; `enter` on no name takes it away again.
 - `canvas-edge-label` a click selects an edge and the strip says its ends and label; `enter` types over its label, and an empty one takes it away.
-- `canvas-detail` `d` opens the selected node's detail in a box to read and type in; a node with one has `…` on its border, one without says `no detail — d to add`, and an empty one takes it away.
+- `canvas-detail` `d` opens the selected node's detail in a box to read and type in; a node with one has `…` on its border, one without says `no detail — d to edit`, and an empty one takes it away.
 - `canvas-undo` `u` takes the last edit back: `delete`'s node returns.
 - `canvas-redo` `U` makes it again.
 - `canvas-send` `s` closes the pane and puts `graph <name> — <changes> (parent <name>@n)` and the graph in the prompt; sending stores it as `<name>@n+1`.
 - `canvas-close` `q` closes the pane without sending.
+- `canvas-hint` the row under the picture names the keys and gestures for what is selected or under way: a node (`drag move`, `e connect`, `g group`), a group, an edge (`enter label`, `r reverse`, `del remove`), a drag (`drop into a group, or out of one`), several, typing, or nothing.
 - `canvas-keys` `?`, or the `? keys` button, covers the graph with every key; any key or click closes it and does nothing else.
 
 Checked by `scripts/journeys/canvas.sh`: each edit on the pane as it happens,

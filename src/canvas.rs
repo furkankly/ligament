@@ -30,7 +30,9 @@
 //! <cols> <rows> <mode> <base64 cells>
 //! ```
 //!
-//! `mode` is `graph` or `editing`, for the host's hint under the picture.
+//! `mode` says what the canvas is doing, for the host's hint under the
+//! picture: `graph`, `node`, `group` or `edge` by what is selected, `editing`
+//! while text is typed, `dragging`, or `several` while `m` holds the selection.
 //!
 //! And, on `s`, the graph as it now stands, or on `q`, that the pane should close,
 //! unless text is being typed, when each is a letter. Focus is all-or-nothing:
@@ -179,15 +181,15 @@ const REVERSE_KEY: &str = "r";
 const KEYMAP: &[(&str, &str)] = &[
     ("a", "add a node, from the selected one"),
     ("click", "select a node or an edge"),
-    ("drag", "move a node, into a group or out"),
+    ("drag", "move a node, into a group or out of one"),
     ("handle", "drag from one to connect"),
     ("e", "connect from the selected node"),
     ("r", "reverse the selected edge"),
     ("g", "group the selected nodes"),
     ("enter", "rename a node, label an edge"),
-    ("ctrl+r", "while typing: give it up"),
+    ("ctrl+r", "while typing: cancel"),
     ("d", "read or edit a node's detail"),
-    ("del", "remove"),
+    ("del", "remove, or ungroup a group"),
     ("u / U", "undo / redo"),
     ("s", "send to the prompt"),
     ("q", "close"),
@@ -197,7 +199,7 @@ const KEYMAP: &[(&str, &str)] = &[
     ("tab", "select the next"),
     ("h j k l", "pan"),
     ("c", "center on the selection"),
-    ("m", "select several"),
+    ("m", "select several nodes, or stop"),
 ];
 
 /// A blank that is no space to a wrap: the empty braille cell. A no-break space
@@ -517,6 +519,8 @@ fn edges_as_opened(flow: &Flow) -> HashMap<String, Was> {
 #[derive(Debug, Default, PartialEq)]
 struct Pending {
     /// Nodes added, renamed, given another detail, or put in another group.
+    /// Whatever the send will say of a node draws it in ligament's colour,
+    /// one rule for every change.
     nodes: HashSet<String>,
     /// Edges added, moved to another node, or given another label.
     edges: HashSet<String>,
@@ -580,7 +584,7 @@ fn regrouped(flow: &Flow, opened: &Graph, now: &rataflow::Node<TextContent>, was
 
 /// A colour that stands for a link until its cells are known: the flow draws a
 /// link in one colour, and which cells that took is only on the drawing. No
-/// graph asks for these, a hair off black, and none reaches a host: `fade_links`
+/// graph asks for these, a hair off black, and none reaches a host: `fade_pending`
 /// replaces every one.
 fn marker(of: u8) -> Color {
     Color::Rgb(1, 2, of)
@@ -597,9 +601,10 @@ struct Marked {
 }
 
 /// Draws what is pending in ligament's colour and everything else as the graph
-/// asks, so a change taken back loses the colour with it. A changed link is
-/// drawn in a marker, which `fade_links` turns into the fade once it is on the
-/// drawing; a changed node's border is too small to fade and takes the far end.
+/// asks, so a change taken back loses the colour with it. A changed link and
+/// a changed node's border are drawn in a marker, which `fade_pending` turns
+/// into the fade once it is on the drawing: one look for whatever a send will
+/// say, and never one flat colour, which beside Claude Code reads as its own.
 ///
 /// Every node and edge is set each time, not only those that changed: a flow
 /// brought back by an undo carries the colours of the moment it was kept.
@@ -621,7 +626,7 @@ fn show_pending(
         if let Some(content) = flow.node_content_mut(&id) {
             crate::graph::paint_node(content, &paint);
             if pending.nodes.contains(&id) {
-                content.border_style = Some(brand);
+                content.border_style = Some(Style::default().fg(NODE_MARK));
             }
         }
     }
@@ -666,10 +671,15 @@ fn show_pending(
     marked
 }
 
-/// Turns each marker on a drawing into the fade: a changed link from the host's
-/// accent where it leaves its node to ligament's colour where it lands, and a
-/// link being pulled the same way out from where it started.
-fn fade_links(drawing: &mut render::Drawing, flow: &Flow, marked: &[Marked]) {
+/// The colour a changed node's border is drawn in until `fade_pending` knows
+/// its cells, as a changed link's marker is.
+const NODE_MARK: Color = Color::Rgb(1, 4, 0);
+
+/// Turns each marker on a drawing into the fade: a changed link from where it
+/// leaves its node to where it lands, a link being pulled the same way out
+/// from where it started, and a changed node's border from its top left
+/// corner to its bottom right.
+fn fade_pending(drawing: &mut render::Drawing, flow: &Flow, marked: &[Marked]) {
     let middle = |id: &str| {
         let b = flow.node_bounds(id)?;
         let at = flow.viewport.world_to_canvas(rataflow::Position::new(
@@ -690,6 +700,22 @@ fn fade_links(drawing: &mut render::Drawing, flow: &Flow, marked: &[Marked]) {
                 continue;
             };
             let here = (f64::from(x), f64::from(y));
+            if cell.fg == NODE_MARK {
+                // Corner to corner, a row counting double as a link's does.
+                let over = flow.nodes().find_map(|n| {
+                    let (left, top, right, bottom) = flow.node_terminal_rect(&n.id)?;
+                    let (cx, cy) = (i32::from(x), i32::from(y));
+                    let is_on = cx >= left && cx < right && cy >= top && cy < bottom;
+                    let is_edge = cx == left || cx == right - 1 || cy == top || cy == bottom - 1;
+                    (is_on && is_edge).then(|| {
+                        let span = f64::from((right - 1 - left) + 2 * (bottom - 1 - top));
+                        let at = f64::from((cx - left) + 2 * (cy - top));
+                        if span > 0.0 { at / span } else { 0.0 }
+                    })
+                });
+                cell.set_fg(crate::graph::fade(&flow.theme, over.unwrap_or(0.0)));
+                continue;
+            }
             if cell.fg == PULLED {
                 let (dx, dy) = pulled_from.map_or((0.0, 0.0), |from| apart(from, here));
                 pulled.push(((x, y), dx.hypot(dy)));
@@ -843,9 +869,9 @@ fn connecting_strip(flow: &Flow, titles: &Titles, from: &str) -> (String, String
     let to = preview.and_then(|p| p.to_node_id.as_deref());
     let ends = format!("{} → {}", named(from), to.map_or("…".to_string(), named));
     let hint = match (to, preview.and_then(|p| p.is_valid)) {
-        (Some(_), Some(true)) => "enter to connect — e to give up",
-        (Some(_), _) => "already connected — select another, e to give up",
-        (None, _) => "select where it goes: arrows, tab or a click — e to give up",
+        (Some(_), Some(true)) => "enter to connect — e to cancel",
+        (Some(_), _) => "already connected — select another, e to cancel",
+        (None, _) => "select where it goes: arrows, tab or a click — e to cancel",
     };
     (ends, hint.to_string())
 }
@@ -894,6 +920,7 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
         picture: options.picture,
         cell_aspect: options.cell_aspect,
         shows_keymap: false,
+        dragged: None,
     };
     paint(
         &mut flow,
@@ -1118,12 +1145,18 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
                     }
                     let response = event.apply_to(&mut flow);
                     crate::input::settle(&mut flow, &response);
-                    let is_dropped = response
-                        .events()
-                        .iter()
-                        .any(|e| matches!(e, rataflow::FlowEvent::NodeDragEnded { .. }));
-                    if is_dropped {
-                        regroup(&mut flow, &history.now.flow);
+                    hold_to_nodes(&mut flow);
+                    for event in response.events() {
+                        match event {
+                            rataflow::FlowEvent::NodeDragStarted { node_id } => {
+                                screen.dragged = Some(node_id.clone());
+                            }
+                            rataflow::FlowEvent::NodeDragEnded { .. } => {
+                                screen.dragged = None;
+                                regroup(&mut flow, &history.now.flow);
+                            }
+                            _ => {}
+                        }
                     }
                     let mut is_linked = false;
                     if let Some(from) = connecting.clone() {
@@ -1260,6 +1293,8 @@ struct Screen {
     picture: Picture,
     cell_aspect: f64,
     shows_keymap: bool,
+    /// The node a drag holds, while one does.
+    dragged: Option<String>,
 }
 
 #[expect(clippy::too_many_arguments, reason = "the loop's whole state, drawn")]
@@ -1274,6 +1309,10 @@ fn paint(
     connecting: Option<&str>,
     screen: &mut Screen,
 ) {
+    // Not under a drag: a border that stays put is what shows a node leaving.
+    if screen.dragged.is_none() {
+        fit_groups(flow);
+    }
     // Before the handles, which take their node's border colour.
     let changed = pending(flow, opened, titles, was);
     let marked = show_pending(flow, opened, was, &changed);
@@ -1286,9 +1325,24 @@ fn paint(
         .map(String::as_str);
     let edge = edge_strip(flow, titles);
     let link = connecting.map(|from| connecting_strip(flow, titles, from));
+    let several = several_strip(flow);
+    let dropping = screen
+        .dragged
+        .as_deref()
+        .and_then(|id| dropping_strip(flow, titles, id));
     let strip = match (title, &edge) {
+        _ if dropping.is_some() => dropping.as_ref().map(|(node, says)| render::Strip {
+            title: node,
+            detail: Some(says),
+            cut: "…",
+        }),
         _ if link.is_some() => link.as_ref().map(|(ends, hint)| render::Strip {
             title: ends,
+            detail: Some(hint),
+            cut: "…",
+        }),
+        _ if several.is_some() => several.as_ref().map(|(says, hint)| render::Strip {
+            title: says,
             detail: Some(hint),
             cut: "…",
         }),
@@ -1310,7 +1364,7 @@ fn paint(
         .map(|n| n.id.clone())
         .collect();
     let mut drawing = render::in_area_with_strip(flow, columns, rows, strip, &with_detail);
-    fade_links(&mut drawing, flow, &marked);
+    fade_pending(&mut drawing, flow, &marked);
     // What `s` would send, counted, in the colour the changes are drawn in.
     let note = match changed.count() {
         0 => None,
@@ -1333,11 +1387,7 @@ fn paint(
     if screen.shows_keymap {
         render::keymap(&mut drawing, flow, KEYMAP);
     }
-    let mode = if editing.is_some() {
-        "editing"
-    } else {
-        "graph"
-    };
+    let mode = mode_of(flow, editing.is_some(), screen.dragged.is_some());
     // `<columns> <rows> <mode> <picture>`: packed cells, markup starting
     // `<svg`, or rows starting `[`, neither of which base64 can.
     let picture = match screen.picture {
@@ -1384,28 +1434,56 @@ fn reverse_selected(flow: &mut Flow) -> bool {
     flow.set_edges(edges).is_ok()
 }
 
+/// Whether a node is a group's box: drawn as one, with or without anything in
+/// it now. A group every node was dragged out of is still there to drop one
+/// into, which "the nodes with something in them" would not say.
+fn is_frame(flow: &Flow, id: &str) -> bool {
+    flow.node(id).is_some_and(|n| !n.opaque)
+}
+
+/// What the canvas is doing, for the host's hint under the picture: which
+/// keys and gestures mean something now is the flow's to know.
+fn mode_of(flow: &Flow, is_editing: bool, is_dragging: bool) -> &'static str {
+    let mut nodes = flow.selected_nodes();
+    match (nodes.next(), flow.selected_edges().next()) {
+        _ if is_editing => "editing",
+        _ if is_dragging => "dragging",
+        _ if flow.multi_select_mode => "several",
+        (Some(node), _) if is_frame(flow, &node.id) => "group",
+        (Some(_), _) => "node",
+        (None, Some(_)) => "edge",
+        (None, None) => "graph",
+    }
+}
+
+/// The group a node would be in if it were dropped where it is: the innermost
+/// one whose box holds the node's middle, not the node or anything in it.
+fn group_under(flow: &Flow, id: &str) -> Option<String> {
+    let parent = |id: &str| flow.node(id).and_then(|n| n.parent_id.clone());
+    let depth = |id: &str| std::iter::successors(parent(id), |up| parent(up)).count();
+    let is_within =
+        |inner: &str| std::iter::successors(parent(inner), |up| parent(up)).any(|up| up == id);
+    let middle = flow.node_bounds(id)?.center();
+    flow.nodes()
+        .map(|n| n.id.as_str())
+        .filter(|g| *g != id && !is_within(g) && is_frame(flow, g))
+        .filter(|g| {
+            flow.node_bounds(g)
+                .is_some_and(|b| b.contains_point(&middle))
+        })
+        .max_by_key(|g| depth(g))
+        .map(str::to_string)
+}
+
 /// Puts what a drag dropped into the group it was dropped in, and takes it
 /// out of one it was dropped outside, and says whether it did either.
 ///
-/// By the node's middle and the groups as they stood before the drag, in
-/// `before`: a group grows to hold a node dragged across its border, so by the
-/// time of the drop the node is inside whatever it left. A node that changes
-/// group therefore starts again from `before`, where no group has grown, and
-/// is put where it was dropped.
+/// By the node's middle: a group's border stays where it is while a node is
+/// dragged across it, so where the node is dropped shows which side it is on.
+/// What the drag moved is what stands somewhere other than in `before`, the
+/// flow as the last step holds it, less what a moved group carried.
 fn regroup(flow: &mut Flow, before: &Flow) -> bool {
-    let parent = |id: &str| before.node(id).and_then(|n| n.parent_id.clone());
-    let is_within = |id: &str, group: &str| {
-        let mut at = parent(id);
-        while let Some(up) = at {
-            if up == group {
-                return true;
-            }
-            at = parent(&up);
-        }
-        false
-    };
-    // What the drag moved: in another place and the size it was, where a
-    // group that only grew is another size.
+    let parent = |flow: &Flow, id: &str| flow.node(id).and_then(|n| n.parent_id.clone());
     let moved: Vec<String> = before
         .nodes()
         .filter(|n| {
@@ -1413,79 +1491,156 @@ fn regroup(flow: &mut Flow, before: &Flow) -> bool {
             else {
                 return false;
             };
-            let is_same_size = was.width() == now.width() && was.height() == now.height();
-            is_same_size && (was.x() != now.x() || was.y() != now.y())
+            was.x() != now.x() || was.y() != now.y()
         })
         .map(|n| n.id.clone())
         .collect();
-    let is_group = |id: &str| before.nodes().any(|n| n.parent_id.as_deref() == Some(id));
-    let depth = |id: &str| std::iter::successors(parent(id), |up| parent(up)).count();
-    // Each node the drag held, not one carried inside a group that was: where
-    // it was dropped, and the innermost group there.
-    let mut dropped = Vec::new();
-    for id in moved
+    let is_carried = |id: &str| {
+        std::iter::successors(parent(flow, id), |up| parent(flow, up)).any(|up| moved.contains(&up))
+    };
+    let dropped: Vec<(String, Option<String>)> = moved
         .iter()
-        .filter(|id| !moved.iter().any(|m| is_within(id, m)))
-    {
-        let Some(at) = flow.node_bounds(id) else {
-            continue;
-        };
-        let into = before
-            .nodes()
-            .map(|n| n.id.as_str())
-            .filter(|g| is_group(g) && !moved.iter().any(|m| m == g || is_within(g, m)))
-            .filter(|g| {
-                before
-                    .node_bounds(g)
-                    .is_some_and(|b| b.contains_point(&at.center()))
-            })
-            .max_by_key(|g| depth(g))
-            .map(str::to_string);
-        dropped.push((id.clone(), at, into));
-    }
-    if dropped.iter().all(|(id, _, into)| *into == parent(id)) {
-        return false;
-    }
-
-    let viewport = flow.viewport;
-    let selected_nodes: Vec<String> = flow.selected_nodes().map(|n| n.id.clone()).collect();
-    let selected_edges: Vec<String> = flow.selected_edges().map(|e| e.id.clone()).collect();
-    *flow = before.clone();
-    flow.viewport = viewport;
-    flow.clear_selection();
-    for id in &selected_nodes {
-        flow.select_node(id);
-    }
-    for id in &selected_edges {
-        flow.select_edge(id);
-    }
-    for (id, at, into) in &dropped {
-        // A refusal names a node that is gone or a group inside the node,
-        // and neither is among these.
-        let _ = flow.set_node_parent(id, into.as_deref());
-        let (Some(node), Some(now)) = (flow.node(id), flow.node_bounds(id)) else {
-            continue;
-        };
-        let place = (
-            node.position.x + at.x() - now.x(),
-            node.position.y + at.y() - now.y(),
-        );
-        flow.set_node_position(id, place);
-    }
-    // A node in a group stretches it when dragged past its border, and one in
-    // none has nothing to stretch.
-    let nodes: Vec<_> = flow
-        .nodes()
-        .cloned()
-        .map(|mut n| {
-            if dropped.iter().any(|(id, ..)| *id == n.id) {
-                n.expand_parent = n.parent_id.is_some();
-            }
-            n
-        })
+        .filter(|id| !is_carried(id))
+        .map(|id| (id.clone(), group_under(flow, id)))
+        .filter(|(id, into)| *into != parent(flow, id))
         .collect();
-    let _ = flow.set_nodes(nodes);
-    true
+    for (id, into) in &dropped {
+        // Where it shows, which `set_node_parent` keeps. A refusal names a
+        // node that is gone or a group inside the node, and neither is here.
+        let _ = flow.set_node_parent(id, into.as_deref());
+    }
+    !dropped.is_empty()
+}
+
+/// Grows each group to hold what is in it, with the room the layout gives one.
+///
+/// Only grows: a group is as big as the layout made it or a person stretched
+/// it by what they put there, and taking a node out is not asking for the
+/// rest to be packed. Deepest first, so a group grown is held by the one
+/// round it. What it holds stays where it shows, which a group growing left
+/// or up moves its own place for.
+fn fit_groups(flow: &mut Flow) {
+    let parent = |flow: &Flow, id: &str| flow.node(id).and_then(|n| n.parent_id.clone());
+    let depth = |flow: &Flow, id: &str| {
+        std::iter::successors(parent(flow, id), |up| parent(flow, up)).count()
+    };
+    let mut groups: Vec<String> = flow
+        .nodes()
+        .filter(|g| {
+            flow.nodes()
+                .any(|n| n.parent_id.as_deref() == Some(g.id.as_str()))
+        })
+        .map(|g| g.id.clone())
+        .collect();
+    groups.sort_by_key(|id| std::cmp::Reverse(depth(flow, id)));
+    let (beside, above, below) = GROUP_PAD;
+    for group in groups {
+        let held: Vec<(String, rataflow::Rect)> = flow
+            .nodes()
+            .filter(|n| n.parent_id.as_deref() == Some(group.as_str()))
+            .filter_map(|n| Some((n.id.clone(), flow.node_bounds(&n.id)?)))
+            .collect();
+        let Some(frame) = flow.node_bounds(&group) else {
+            continue;
+        };
+        let least = |of: &dyn Fn(&rataflow::Rect) -> f64| {
+            held.iter().map(|(_, b)| of(b)).fold(f64::MAX, f64::min)
+        };
+        let most = |of: &dyn Fn(&rataflow::Rect) -> f64| {
+            held.iter().map(|(_, b)| of(b)).fold(f64::MIN, f64::max)
+        };
+        // Inside the border and under the name is enough to be left alone,
+        // so a group the layout drew is never touched; one that must grow
+        // is given the layout's room.
+        let (right, bottom) = (frame.x() + frame.width(), frame.y() + frame.height());
+        let left = if least(&|b| b.x()) < frame.x() + 1.0 {
+            least(&|b| b.x()) - beside
+        } else {
+            frame.x()
+        };
+        let top = if least(&|b| b.y()) < frame.y() + 2.0 {
+            least(&|b| b.y()) - above
+        } else {
+            frame.y()
+        };
+        let right = if most(&|b| b.x() + b.width()) > right - 1.0 {
+            most(&|b| b.x() + b.width()) + beside
+        } else {
+            right
+        };
+        let bottom = if most(&|b| b.y() + b.height()) > bottom - 1.0 {
+            most(&|b| b.y() + b.height()) + below
+        } else {
+            bottom
+        };
+        let (by_x, by_y) = (left - frame.x(), top - frame.y());
+        if by_x == 0.0
+            && by_y == 0.0
+            && right == frame.x() + frame.width()
+            && bottom == frame.y() + frame.height()
+        {
+            continue;
+        }
+        let Some(at) = flow.node(&group).map(|n| n.position) else {
+            continue;
+        };
+        flow.set_node_position(&group, (at.x + by_x, at.y + by_y));
+        flow.set_node_dimensions(&group, right - left, bottom - top);
+        // Each is placed from the group's corner, which has just moved.
+        let back: Vec<(String, rataflow::Position)> = held
+            .iter()
+            .filter_map(|(id, _)| {
+                let at = flow.node(id)?.position;
+                Some((
+                    id.clone(),
+                    rataflow::Position::new(at.x - by_x, at.y - by_y),
+                ))
+            })
+            .collect();
+        flow.set_node_positions(back);
+    }
+}
+
+/// What the strip says while a node is dragged to where a drop would change
+/// its group: the node, and what the drop would do.
+fn dropping_strip(flow: &Flow, titles: &Titles, dragged: &str) -> Option<(String, String)> {
+    let named = |id: &str| titles.get(id).cloned().unwrap_or_else(|| id.to_string());
+    let now = flow.node(dragged)?.parent_id.clone();
+    let into = group_under(flow, dragged);
+    let says = match (&now, &into) {
+        (now, into) if now == into => return None,
+        (_, Some(into)) => format!("drop to move it into {}", quoted(&named(into))),
+        (Some(now), None) => format!("drop to move it out of {}", quoted(&named(now))),
+        (None, None) => return None,
+    };
+    Some((named(dragged), says))
+}
+
+/// While `m` holds the selection it is of nodes, which is what several are
+/// selected for, to be grouped: an edge selected before or clicked since is
+/// let go, so the count the strip gives is of what `g` would take.
+fn hold_to_nodes(flow: &mut Flow) {
+    if !flow.multi_select_mode {
+        return;
+    }
+    let edges: Vec<String> = flow.selected_edges().map(|e| e.id.clone()).collect();
+    for id in edges {
+        flow.toggle_edge_selection(&id);
+    }
+}
+
+/// What the strip says while `m` holds the selection: that it does, and what
+/// that costs, since until it ends a press on a node selects it and a drag
+/// moves nothing. The frame's mode, `several`, tells the host, which says
+/// the ways out.
+fn several_strip(flow: &Flow) -> Option<(String, String)> {
+    flow.multi_select_mode.then(|| {
+        let count = flow.selected_nodes().count();
+        (
+            format!("selecting several · {count} selected"),
+            "a drag moves nothing while selecting several".to_string(),
+        )
+    })
 }
 
 /// What the strip says of a selected edge: its ends, and its label or how to
@@ -1497,7 +1652,7 @@ fn edge_strip(flow: &Flow, titles: &Titles) -> Option<(String, String)> {
     let label = edge
         .label
         .clone()
-        .unwrap_or_else(|| "no label — enter to add one".to_string());
+        .unwrap_or_else(|| "no label — enter to label".to_string());
     Some((ends, label))
 }
 
@@ -1840,7 +1995,6 @@ fn add(
         .and_then(|n| n.parent_id.clone());
     let mut node = rataflow::Node::from_text(id.as_str(), (x, y), "");
     node.content.border_type = crate::graph::border_of(None);
-    node.expand_parent = group.is_some();
     if flow.add_node(node).is_err() {
         return;
     }
@@ -1931,7 +2085,6 @@ fn group(
     node.position = rataflow::Position::new(left - beside, top - above);
     node.width = right - left + 2.0 * beside;
     node.height = bottom - top + above + below;
-    node.expand_parent = around.is_some();
     if flow.add_node(node).is_err() {
         return false;
     }
@@ -1941,16 +2094,9 @@ fn group(
     for held in &held {
         let _ = flow.set_node_parent(held, Some(&id));
     }
-    let nodes: Vec<_> = flow
-        .nodes()
-        .cloned()
-        .map(|mut n| {
-            n.expand_parent |= held.contains(&n.id);
-            n
-        })
-        .collect();
-    let _ = flow.set_nodes(nodes);
-
+    // Several were selected to be grouped, and are. Left on, selecting
+    // several keeps every press for the selection, and no node can be dragged.
+    flow.multi_select_mode = false;
     flow.clear_selection();
     flow.select_node(&id);
     titles.insert(id, String::new());
@@ -2050,10 +2196,7 @@ fn bring_into_view(flow: &mut Flow, x: f64, y: f64, look: &Look) {
 fn show(flow: &mut Flow, node_id: &str, text: &str, prefix: &str, look: &Look) {
     // A group's size is what it holds, so a rename or a mark changes its
     // name, one line at its top-left, and only widens the box to fit it.
-    if flow
-        .nodes()
-        .any(|n| n.parent_id.as_deref() == Some(node_id))
-    {
+    if is_frame(flow, node_id) {
         let name = format!("{prefix}{}", text.replace('\n', " "));
         // At least as wide as its name with a cell either side, inside the
         // border, as the layout makes one.
@@ -2641,7 +2784,8 @@ mod tests {
         assert_eq!(changed.nodes, HashSet::from(["a".to_string()]));
         assert_eq!((changed.edges.len(), changed.gone), (1, 0));
         show_pending(&mut flow, &graph, &as_opened, &changed);
-        let brand = Some(crate::graph::brand(&flow.theme));
+        // The marker a drawing's cells are faded from.
+        let brand = Some(NODE_MARK);
         let border = |flow: &Flow, id: &str| {
             flow.node(id)
                 .unwrap()
@@ -2686,7 +2830,7 @@ mod tests {
             .count();
         assert!(drawn > 3, "the link is on the drawing, {drawn} cells of it");
 
-        fade_links(&mut drawing, &flow, &marked);
+        fade_pending(&mut drawing, &flow, &marked);
         let cells = drawing.buffer.content();
         assert!(!cells.iter().any(|c| is_marker(c.fg)), "a marker is left");
         let (start, end) = (
@@ -2700,6 +2844,35 @@ mod tests {
             .filter(|fg| fg.starts_with("Rgb"))
             .collect();
         assert!(shades.len() > 3, "one colour is no fade: {shades:?}");
+    }
+
+    /// A changed node's border fades as a changed link does, from one corner
+    /// to the other, and no marker is left on the drawing.
+    #[test]
+    fn a_changed_nodes_border_fades_from_corner_to_corner() {
+        // Alone, so nothing is drawn over the border a longer name grows.
+        let (graph, mut flow, mut titles, look) = opened("flowchart LR\n a[a]\n", "a");
+        render::center(&mut flow);
+        render::in_area(&mut flow, 60, 12);
+        let as_opened = edges_as_opened(&flow);
+        let classes = classes_of(&graph);
+        rename(&mut flow, &mut titles, &classes, &look, " longer");
+        flow.clear_selection();
+
+        let changed = pending(&flow, &graph, &titles, &as_opened);
+        let marked = show_pending(&mut flow, &graph, &as_opened, &changed);
+        let mut drawing = render::in_area_with_strip(&mut flow, 60, 12, None, &[]);
+        fade_pending(&mut drawing, &flow, &marked);
+        let (left, top, right, bottom) = flow.node_terminal_rect("a").unwrap();
+        let at = |x: i32, y: i32| drawing.buffer[(x as u16, y as u16)].fg;
+        let (first, last) = (
+            crate::graph::fade(&flow.theme, 0.0),
+            crate::graph::fade(&flow.theme, 1.0),
+        );
+        assert_eq!(at(left, top), first);
+        assert_eq!(at(right - 1, bottom - 1), last);
+        let cells = drawing.buffer.content();
+        assert!(!cells.iter().any(|c| c.fg == NODE_MARK), "a marker is left");
     }
 
     /// A node taken away is one change, its edges with it; a drag is none.
@@ -3453,20 +3626,121 @@ mod tests {
         assert_eq!(now.to_mermaid(), graph.to_mermaid());
     }
 
-    /// A node dragged past its group's border takes the border with it.
+    /// A group's border stays where it is while a node is dragged across
+    /// it, which is what shows the node leaving. Dropped still inside and
+    /// sticking out, the group grows to hold it, with room; and a group as
+    /// the layout drew it is left alone.
     #[test]
-    fn a_node_dragged_out_of_its_group_stretches_the_group() {
-        let (_, mut flow, _, _) = opened(GROUPED, "lint");
-        let ci = flow.node_bounds("ci").unwrap();
-        let at = flow.nodes().find(|n| n.id == "lint").unwrap().position;
-        flow.set_node_position("lint", (at.x + ci.width() + 10.0, at.y));
-        let (ci, lint) = (
-            flow.node_bounds("ci").unwrap(),
-            flow.node_bounds("lint").unwrap(),
+    fn a_group_grows_to_hold_a_node_dropped_at_its_border_and_not_before() {
+        let (_, before, mut flow, _) = grouped();
+        fit_groups(&mut flow);
+        assert_eq!(
+            flow.node_bounds("ci"),
+            before.node_bounds("ci"),
+            "as laid out"
         );
+
+        let ci = before.node_bounds("ci").unwrap();
+        let test = before.node_bounds("test").unwrap();
+        // Until its right border is past the group's, its middle still inside.
+        let by = (ci.x() + ci.width() - (test.x() + test.width())) as i32 + 2;
+        drag_by(&mut flow, "test", (by, 0));
+        assert_eq!(flow.node_bounds("ci"), Some(ci), "the border has not moved");
+        assert!(!regroup(&mut flow, &before));
+        fit_groups(&mut flow);
+        let (ci, test) = (
+            flow.node_bounds("ci").unwrap(),
+            flow.node_bounds("test").unwrap(),
+        );
+        assert_eq!(ci.x() + ci.width(), test.x() + test.width() + 3.0);
+        assert_eq!(flow.node_bounds("lint"), before.node_bounds("lint"));
+    }
+
+    /// A group that grows left or up keeps what it holds where it shows.
+    #[test]
+    fn a_group_growing_left_leaves_what_it_holds_in_place() {
+        let (_, before, mut flow, _) = grouped();
+        let (ci, test) = (
+            before.node_bounds("ci").unwrap(),
+            before.node_bounds("test").unwrap(),
+        );
+        let by = (test.x() - ci.x()) as i32 + 1;
+        drag_by(&mut flow, "test", (-by, -2));
+        let dropped = flow.node_bounds("test").unwrap();
+        assert!(!regroup(&mut flow, &before));
+        fit_groups(&mut flow);
+        let ci = flow.node_bounds("ci").unwrap();
+        assert_eq!(flow.node_bounds("test"), Some(dropped));
+        assert_eq!(flow.node_bounds("lint"), before.node_bounds("lint"));
+        assert_eq!(ci.x(), dropped.x() - 3.0);
         assert!(
-            ci.x() + ci.width() >= lint.x() + lint.width(),
-            "{lint:?} is outside {ci:?}"
+            ci.contains(&before.node_bounds("ci").unwrap()),
+            "it only grows"
+        );
+    }
+
+    /// A group every node was dragged out of is still a group to drop one
+    /// into.
+    #[test]
+    fn an_emptied_group_takes_a_node_back() {
+        let (graph, before, mut flow, titles) = grouped();
+        for id in ["lint", "test"] {
+            flow.set_node_parent(id, None).unwrap();
+        }
+        let ci = flow.node_bounds("ci").unwrap();
+        assert!(
+            ci.contains(&flow.node_bounds("test").unwrap()),
+            "still on it"
+        );
+        assert_eq!(group_under(&flow, "test").as_deref(), Some("ci"));
+        let emptied = flow.clone();
+        flow.set_node_position("test", (ci.x() + 3.0, ci.y() + 4.0));
+        assert!(regroup(&mut flow, &emptied));
+        assert_eq!(flow.node("test").unwrap().parent_id.as_deref(), Some("ci"));
+        let _ = (graph, before, titles);
+    }
+
+    /// The mode a frame carries follows what is selected and what is under
+    /// way, which is what the host's hint is chosen by.
+    #[test]
+    fn the_mode_says_what_the_keys_mean_now() {
+        let (_, mut flow, _, _) = opened(GROUPED, "missing");
+        assert_eq!(mode_of(&flow, false, false), "graph");
+        flow.select_node("lint");
+        assert_eq!(mode_of(&flow, false, false), "node");
+        assert_eq!(mode_of(&flow, false, true), "dragging");
+        assert_eq!(mode_of(&flow, true, true), "editing");
+        press(&mut flow, "m");
+        assert_eq!(mode_of(&flow, false, false), "several");
+        press(&mut flow, "m");
+        flow.clear_selection();
+        flow.select_node("ci");
+        assert_eq!(mode_of(&flow, false, false), "group");
+        flow.clear_selection();
+        let edge = flow.edges()[0].id.clone();
+        flow.select_edge(&edge);
+        assert_eq!(mode_of(&flow, false, false), "edge");
+    }
+
+    /// While a node is held where a drop would change its group, the strip
+    /// says what the drop would do.
+    #[test]
+    fn a_drag_says_what_dropping_here_would_do() {
+        let (_, before, mut flow, titles) = grouped();
+        assert_eq!(dropping_strip(&flow, &titles, "test"), None);
+        let ci = before.node_bounds("ci").unwrap();
+        flow.set_node_position("test", (ci.width() + 10.0, 0.0));
+        assert_eq!(
+            dropping_strip(&flow, &titles, "test"),
+            Some(("test".into(), "drop to move it out of `CI`".into()))
+        );
+        let at = flow.node("ship").unwrap().position;
+        let ship = before.node_bounds("ship").unwrap();
+        let into = (ci.x() + ci.width() / 2.0, ci.y() + ci.height() / 2.0);
+        flow.set_node_position("ship", (at.x + into.0 - ship.x(), at.y + into.1 - ship.y()));
+        assert_eq!(
+            dropping_strip(&flow, &titles, "ship"),
+            Some(("ship".into(), "drop to move it into `CI`".into()))
         );
     }
 
@@ -3485,30 +3759,32 @@ mod tests {
         drag(flow, on, (on.0 + by.0, on.1 + by.1));
     }
 
-    /// Dropped with its middle outside the group as it stood, a node leaves
-    /// it: the group is the size it was, and the node where it was dropped.
+    /// Dropped with its middle outside its group, a node leaves it: the group
+    /// is the size it was, and the node where it was dropped.
     #[test]
     fn a_node_dropped_outside_its_group_leaves_it() {
         let (graph, before, mut flow, titles) = grouped();
         let ci = before.node_bounds("ci").unwrap();
         drag_by(&mut flow, "test", (ci.width() as i32 + 6, 0));
         let dropped = flow.node_bounds("test").unwrap();
-        assert!(flow.node_bounds("ci").unwrap().width() > ci.width());
+        assert_eq!(flow.node_bounds("ci"), Some(ci), "the border has not moved");
 
         assert!(regroup(&mut flow, &before));
+        fit_groups(&mut flow);
         assert_eq!(flow.node("test").unwrap().parent_id, None);
         assert_eq!(flow.node_bounds("ci").unwrap(), ci);
         assert_eq!(flow.node_bounds("test").unwrap(), dropped);
         assert_eq!(flow.node_bounds("lint"), before.node_bounds("lint"));
         let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
         assert_eq!(now.changes_since(&graph), "regrouped `test`");
+        // Counted and drawn in ligament's colour, as any change the send says.
         let changed = pending(&flow, &graph, &titles, &edges_as_opened(&before));
         assert_eq!(changed.nodes, HashSet::from(["test".to_string()]));
         assert_eq!(changed.count(), 1);
     }
 
-    /// Dropped with its middle in a group, a node joins it, and from then on
-    /// stretches it as the nodes it opened with do.
+    /// Dropped with its middle in a group, a node joins it, and the group
+    /// holds it.
     #[test]
     fn a_node_dropped_in_a_group_joins_it() {
         let (graph, before, mut flow, titles) = grouped();
@@ -3524,17 +3800,21 @@ mod tests {
         );
         drag(&mut flow, from, to);
         assert!(regroup(&mut flow, &before));
-        let ship = flow.node("ship").unwrap();
-        assert_eq!(ship.parent_id.as_deref(), Some("ci"));
-        assert!(ship.expand_parent);
+        fit_groups(&mut flow);
+        assert_eq!(flow.node("ship").unwrap().parent_id.as_deref(), Some("ci"));
+        let (ci, ship) = (
+            flow.node_bounds("ci").unwrap(),
+            flow.node_bounds("ship").unwrap(),
+        );
+        assert!(ci.contains(&ship), "{ship:?} is outside {ci:?}");
         let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
         assert_eq!(now.changes_since(&graph), "regrouped `ship`");
         let text = now.to_mermaid();
         assert_eq!(crate::read(&text).unwrap().graph.to_mermaid(), text);
     }
 
-    /// Moved about inside its group, or stretching it a little, a node stays
-    /// in it, and so does a group dragged whole with what it holds.
+    /// Moved about inside its group, a node stays in it, and so does a group
+    /// dragged whole with what it holds.
     #[test]
     fn a_node_moved_within_its_group_stays_in_it() {
         let (graph, before, mut flow, titles) = grouped();
@@ -3569,6 +3849,7 @@ mod tests {
             "cover",
         );
         assert_eq!(flow.node(&id).unwrap().parent_id.as_deref(), Some("ci"));
+        fit_groups(&mut flow);
         let (ci, new) = (
             flow.node_bounds("ci").unwrap(),
             flow.node_bounds(&id).unwrap(),
@@ -3686,6 +3967,7 @@ mod tests {
         let mut history = History::new(&flow, &titles);
         let id = group_named(&mut history, &mut flow, &mut titles, &graph, "Checks").unwrap();
         assert_eq!(flow.node(&id).unwrap().parent_id.as_deref(), Some("ci"));
+        fit_groups(&mut flow);
         assert_eq!(
             flow.node("lint").unwrap().parent_id.as_deref(),
             Some(id.as_str())
@@ -3713,6 +3995,41 @@ mod tests {
             group_named(&mut history, &mut flow, &mut titles, &graph, "x"),
             None
         );
+    }
+
+    /// `m` holds a selection so a click adds to it, and while it does a node
+    /// cannot be dragged: the strip says so, and `g` lets go of it, the
+    /// selection having been what it was for.
+    #[test]
+    fn selecting_several_is_said_and_ends_when_they_are_grouped() {
+        let (graph, mut flow, mut titles, _) = opened(CHAIN, "b");
+        assert_eq!(several_strip(&flow), None);
+        press(&mut flow, "m");
+        flow.toggle_node_selection("c");
+        let (says, hint) = several_strip(&flow).unwrap();
+        assert_eq!(says, "selecting several · 2 selected");
+        assert_eq!(hint, "a drag moves nothing while selecting several");
+
+        // An edge is not among the several: one selected is let go.
+        let edge = flow.edges()[0].id.clone();
+        flow.toggle_edge_selection(&edge);
+        hold_to_nodes(&mut flow);
+        assert_eq!(flow.selected_edges().count(), 0);
+        assert_eq!(flow.selected_nodes().count(), 2);
+
+        let mut history = History::new(&flow, &titles);
+        let id = group_named(&mut history, &mut flow, &mut titles, &graph, "Build").unwrap();
+        assert_eq!(several_strip(&flow), None);
+        render::center(&mut flow);
+        let _ = render::in_area(&mut flow, 70, 30);
+        let was = flow.node_bounds("b").unwrap();
+        drag_by(&mut flow, "b", (3, 2));
+        assert_ne!(
+            flow.node_bounds("b").unwrap(),
+            was,
+            "a node can be dragged again"
+        );
+        assert!(flow.node(&id).is_some());
     }
 
     /// A group's name longer than its box widens the box.

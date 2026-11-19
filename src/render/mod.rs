@@ -221,7 +221,7 @@ pub fn in_area_with_strip(
                     (columns as usize).saturating_sub(2),
                     chip,
                 );
-                let body = detail.unwrap_or("no detail — d to add");
+                let body = detail.unwrap_or("no detail — d to edit");
                 let text = bar.fg(if detail.is_some() { palette.text } else { HINT });
                 let room_across = (columns as usize).saturating_sub(2).max(1);
                 let wrapped = crate::graph::wrap(body, room_across);
@@ -606,7 +606,7 @@ mod tests {
             cut: "",
         };
         let drawn = text::emit(&in_area_with_strip(&mut flow, 40, 20, Some(strip), &[]));
-        assert!(drawn.contains("no detail — d to add"), "{drawn}");
+        assert!(drawn.contains("no detail — d to edit"), "{drawn}");
     }
 
     #[test]

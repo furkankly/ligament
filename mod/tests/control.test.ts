@@ -253,5 +253,9 @@ test('a same-sized frame paints in place, unless the mode the hint reads has cha
   files.say(`10 3 editing ${BLANK}`)
   await settle()
   expect(files.blits.length, 'and it paints in place again').toBe(before + 2)
+
+  files.say(`10 3 several ${BLANK}`)
+  await settle()
+  expect(files.blits.length, 'selecting several is a mode of its own').toBe(before + 2)
   files.say('exit')
 })
