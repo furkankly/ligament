@@ -89,8 +89,8 @@ ligament lineage --list [file]            # every version in a conversation
 ligament lineage --carry [file]           # what a compaction keeps of each graph
 ```
 
-Each takes the native JSON graph or mermaid flowchart source. `canvas` is what
-the plugin runs.
+Each takes the native JSON graph, or mermaid flowchart or state diagram
+source. `canvas` is what the plugin runs.
 
 Reads stdin when given no file.
 

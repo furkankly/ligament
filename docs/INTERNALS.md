@@ -275,9 +275,10 @@ JSON (deserialized, then `check`ed, `left` empty); anything else is mermaid.
 ### What it reads
 
 - YAML frontmatter between leading `---` lines is stripped (`strip_frontmatter`).
-- The header must be `flowchart` or `graph`; any other diagram type is refused
-  by name (`unsupported diagram type`). Direction `TB`/`TD`/`BT`/`LR`/`RL`;
-  anything else is left out (`drawn top to bottom`).
+- The header is `flowchart` or `graph`, read here, or `stateDiagram` or
+  `stateDiagram-v2`, handed to `mermaid/state.rs` (below); any other diagram
+  type is refused by name (`unsupported diagram type`). Direction
+  `TB`/`TD`/`BT`/`LR`/`RL`; anything else is left out (`drawn top to bottom`).
 - Lines are trimmed and blank ones skipped. A line starting `%%` is a comment;
   `%% id: text` is recorded as a detail.
 - Each other line is split into statements at top-level `;` (`split_top`,
@@ -376,10 +377,43 @@ the end` per subgraph still open. Deferred `later` items are applied after
 every statement: details, classes, styles, then link styles (`default` first so
 a specific `linkStyle` outranks it). Ones naming no node are dropped silently.
 
-Refusal is reserved for nothing to draw: an empty input, a non-flowchart, or no
-node read (`nothing to draw: <first left reason>`). `render --hash` and `hash`
+Refusal is reserved for nothing to draw: an empty input, a diagram that is
+neither a flowchart nor a state diagram, or no node read (`nothing to draw: <first left reason>`). `render --hash` and `hash`
 print `left <a> · <b>` as a third header line; the mod shows it beside the hash
 and under an open canvas.
+
+### State diagrams (`src/mermaid/state.rs`)
+
+`state::parse` takes the lines after the header and builds the same `Graph`,
+line by line, each line whole or not at all as a flowchart's statement is. It
+shares `declare`, `read_styling` (`class`, `classDef`, `style`), `unquote` and
+`finish` with the flowchart reader.
+
+| Line | Effect |
+|---|---|
+| `a --> b`, `a --> b: label` | a directed edge; the label is everything after the first `:` that is not part of `:::` |
+| `[*]` | before the arrow, the node `<scope>_start` (title `●`, shape `start`); after it, `<scope>_end` (`◉`, `stop`). The scope is the innermost open composite, or `root` |
+| `id: text`, `state "text" as id` | the state's title the first time; detail after that |
+| `state id {` … `}` | a group: the id is pushed on `later.open`, so states first mentioned inside sit in it |
+| `state id <<choice>>`, `<<fork>>`, `<<join>>` (and `[[…]]`) | shape `diam`, `fork`, `fork` |
+| `note left of id: text`, or several lines to `end note` | the state's detail |
+| `--` | counts a region in the open composite: a `[*]` after it is `<scope>_start2`, so regions do not share a start |
+| `direction LR` | the graph's, at the top level; ignored in a composite |
+| `id:::class`, `class`, `classDef`, `style` | as a flowchart's |
+| `hide`, `scale`, `accTitle`, `accDescr`, `click`, `note "text" as id`, `%%` | nothing |
+
+`state`, `note`, `class` and the rest are keywords only when a statement
+follows: before `-->` or `:`, or alone, the word is a state's id.
+
+A state's details, further descriptions then notes in the order written, are
+joined with `; ` into the one line a detail is. A state named in more than one
+`class` statement keeps the last as its class and takes the colours of all of
+them, later over earlier, as its own paint beneath any `style`: mermaid draws
+every class and a node holds one.
+
+Every shape used is one a flowchart's `@{ shape: }` knows, so `to_mermaid`
+writes a state diagram's graph as a flowchart that reads back the same. A
+canvas send of an edited state diagram is therefore a flowchart.
 
 ### The round-trip property
 

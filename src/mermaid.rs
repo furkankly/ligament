@@ -1,4 +1,4 @@
-//! Mermaid flowcharts, read as a [`Graph`].
+//! Mermaid flowcharts and state diagrams, read as a [`Graph`].
 //!
 //! The subset a model actually writes when it reaches for a diagram:
 //! `flowchart`/`graph` with a direction, `-->`, `---` and `<-->` links including chains,
@@ -17,12 +17,15 @@
 //! first mentioned inside it, nested as written. Its own `direction` is not
 //! read, because the layout lays a group out in the graph's.
 //!
-//! A sequence, class or state diagram is not a node graph, and is refused by
+//! A `stateDiagram` is a node graph in mermaid's own model, and [`state`]
+//! reads it as one. A sequence or class diagram is not, and is refused by
 //! name: drawing one anyway would show something that is not what was
-//! written. Inside a flowchart, a statement this cannot read is left out
+//! written. Inside a diagram, a statement this cannot read is left out
 //! whole, and said so in [`Parsed::left`], rather than costing the drawing:
 //! a model writes mermaid unprompted, the error of a refused drawing reaches
 //! nobody who can fix it, and what remains still says most of what was meant.
+
+mod state;
 
 use crate::graph::{Direction, Edge, Error, Graph, Node};
 use crate::paint::{self, Paint};
@@ -37,8 +40,8 @@ pub struct Parsed {
 
 /// Reads the mermaid subset, leaving out what it cannot read.
 ///
-/// Refuses only what leaves nothing to draw: not a flowchart, or no node
-/// read.
+/// Refuses only what leaves nothing to draw: a diagram that is not a node
+/// graph, or no node read.
 pub fn parse(src: &str) -> Result<Parsed, Error> {
     let (src, title) = frontmatter(src);
     let mut lines = src.lines().map(str::trim).filter(|l| !l.is_empty());
@@ -48,8 +51,12 @@ pub fn parse(src: &str) -> Result<Parsed, Error> {
         .ok_or_else(|| Error::Parse("empty input".into()))?;
     let mut words = header.split_whitespace();
     let kind = words.next().unwrap_or("");
-    if kind != "flowchart" && kind != "graph" {
-        return Err(Error::Parse(format!("unsupported diagram type: `{kind}`")));
+    match kind {
+        "flowchart" | "graph" => {}
+        // One language under two names: both lex to one token in mermaid's
+        // grammar, and `-v2` only ever chose a renderer.
+        "stateDiagram" | "stateDiagram-v2" => return state::parse(lines, title),
+        _ => return Err(Error::Parse(format!("unsupported diagram type: `{kind}`"))),
     }
     let mut left = Vec::new();
     let direction = match words.next().unwrap_or("TB") {
@@ -103,6 +110,16 @@ pub fn parse(src: &str) -> Result<Parsed, Error> {
         }
     }
 
+    // Closed where the source ends, which is where mermaid closes it too.
+    for open in later.open.iter().rev() {
+        left.push(format!("an `end` for subgraph `{open}`, closed at the end"));
+    }
+    finish(graph, later, left)
+}
+
+/// Applies what was said of nodes before they existed, and answers the graph
+/// if anything was read.
+fn finish(mut graph: Graph, later: Later, left: Vec<String>) -> Result<Parsed, Error> {
     for (id, detail) in later.details {
         if let Some(node) = graph.nodes.iter_mut().find(|n| n.id == id) {
             node.detail = Some(detail);
@@ -130,10 +147,6 @@ pub fn parse(src: &str) -> Result<Parsed, Error> {
         }
     }
 
-    // Closed where the source ends, which is where mermaid closes it too.
-    for open in later.open.iter().rev() {
-        left.push(format!("an `end` for subgraph `{open}`, closed at the end"));
-    }
     if graph.nodes.is_empty() {
         return Err(match left.into_iter().next() {
             Some(first) => Error::Parse(format!("nothing to draw: {first}")),
@@ -187,58 +200,8 @@ fn read_statement(graph: &mut Graph, later: &mut Later, statement: &str) -> Resu
                         "`{statement}`: `end` closes a subgraph and takes nothing after it"
                     )));
                 }
-                "class" => {
-                    let mut words = rest.split_whitespace();
-                    if let (Some(ids), Some(class)) = (words.next(), words.next()) {
-                        // Checked here, since it is applied after every
-                        // statement is read, where it could only cost the
-                        // drawing.
-                        if !crate::graph::is_name(class) {
-                            return Err(Error::Parse(format!(
-                                "`{class}` is not a class: use letters, digits, `_` and `-`"
-                            )));
-                        }
-                        for id in ids.split(',') {
-                            later.classes.push((id.to_string(), class.to_string()));
-                        }
-                    }
-                    return Ok(());
-                }
-                "classDef" => {
-                    if let Some((names, declarations)) = rest.trim().split_once(char::is_whitespace)
-                    {
-                        let declared = paint::read(declarations);
-                        let names = names.split(',').map(str::trim).filter(|n| !n.is_empty());
-                        for name in names.filter(|_| !declared.is_empty()) {
-                            let paint = graph.classes.entry(name.to_string()).or_default();
-                            paint.extend(declared.clone());
-                        }
-                    }
-                    return Ok(());
-                }
-                "style" => {
-                    if let Some((ids, declarations)) = rest.trim().split_once(char::is_whitespace) {
-                        for id in ids.split(',').map(str::trim) {
-                            later
-                                .styles
-                                .push((id.to_string(), paint::read(declarations)));
-                        }
-                    }
-                    return Ok(());
-                }
-                "linkStyle" => {
-                    if let Some((which, declarations)) = rest.trim().split_once(char::is_whitespace)
-                    {
-                        let declared = paint::read(declarations);
-                        if which == "default" {
-                            later.link_styles.push((None, declared));
-                        } else {
-                            for i in which.split(',').filter_map(|i| i.trim().parse().ok()) {
-                                later.link_styles.push((Some(i), declared.clone()));
-                            }
-                        }
-                    }
-                    return Ok(());
+                "class" | "classDef" | "style" | "linkStyle" => {
+                    return read_styling(graph, later, keyword, rest);
                 }
                 k if IGNORED.contains(&k) => return Ok(()),
                 _ => {}
@@ -306,6 +269,70 @@ fn read_statement(graph: &mut Graph, later: &mut Later, statement: &str) -> Resu
         prev = ids;
     }
     Ok(())
+}
+
+/// Reads `class`, `classDef`, `style` or `linkStyle`, which a flowchart and a
+/// state diagram spell alike.
+fn read_styling(
+    graph: &mut Graph,
+    later: &mut Later,
+    keyword: &str,
+    rest: &str,
+) -> Result<(), Error> {
+    match keyword {
+        "class" => {
+            let mut words = rest.split_whitespace();
+            if let (Some(ids), Some(class)) = (words.next(), words.next()) {
+                // Checked here, since it is applied after every
+                // statement is read, where it could only cost the
+                // drawing.
+                if !crate::graph::is_name(class) {
+                    return Err(Error::Parse(format!(
+                        "`{class}` is not a class: use letters, digits, `_` and `-`"
+                    )));
+                }
+                for id in ids.split(',') {
+                    later.classes.push((id.to_string(), class.to_string()));
+                }
+            }
+            Ok(())
+        }
+        "classDef" => {
+            if let Some((names, declarations)) = rest.trim().split_once(char::is_whitespace) {
+                let declared = paint::read(declarations);
+                let names = names.split(',').map(str::trim).filter(|n| !n.is_empty());
+                for name in names.filter(|_| !declared.is_empty()) {
+                    let paint = graph.classes.entry(name.to_string()).or_default();
+                    paint.extend(declared.clone());
+                }
+            }
+            Ok(())
+        }
+        "style" => {
+            if let Some((ids, declarations)) = rest.trim().split_once(char::is_whitespace) {
+                for id in ids.split(',').map(str::trim) {
+                    later
+                        .styles
+                        .push((id.to_string(), paint::read(declarations)));
+                }
+            }
+            Ok(())
+        }
+        "linkStyle" => {
+            if let Some((which, declarations)) = rest.trim().split_once(char::is_whitespace) {
+                let declared = paint::read(declarations);
+                if which == "default" {
+                    later.link_styles.push((None, declared));
+                } else {
+                    for i in which.split(',').filter_map(|i| i.trim().parse().ok()) {
+                        later.link_styles.push((Some(i), declared.clone()));
+                    }
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Every node in `A & B[two] & C`, which is one node more often than not.
@@ -574,8 +601,9 @@ fn strip_tags(text: &str) -> String {
     out
 }
 
-/// Mermaid's `#quot;` and numeric `#35;` entities, read back as characters.
-/// Anything else after a `#` is kept as written.
+/// Mermaid's named `#quot;`, `#lt;`, `#gt;` and `#amp;` and numeric `#35;`
+/// entities, read back as characters. Anything else after a `#` is kept as
+/// written.
 fn decode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -585,6 +613,9 @@ fn decode(text: &str) -> String {
         let entity = rest[1..].find(';').map(|end| &rest[1..=end]);
         let char = match entity {
             Some("quot") => Some('"'),
+            Some("lt") => Some('<'),
+            Some("gt") => Some('>'),
+            Some("amp") => Some('&'),
             Some(code) if !code.is_empty() && code.bytes().all(|b| b.is_ascii_digit()) => {
                 code.parse().ok().and_then(char::from_u32)
             }

@@ -280,7 +280,8 @@ reaches the engine unprompted, in a reply, where a refused drawing's error
 reaches nobody who can fix it; so the statement is left out whole, nothing of
 it behind, and `render --hash` names it on a `left` line that the mod draws
 beside the version and under an open canvas. Only a source with nothing left to
-draw, or a diagram that is not a flowchart, is refused. The round trip is held
+draw, or a diagram that is not a node graph, is refused: a flowchart and a
+state diagram are read, a sequence or class diagram is not. The round trip is held
 to more: what `to_mermaid` writes must read back with nothing left out.
 
 An edge's stroke — `-.->` dotted, `==>` thick — is the one closed field. A

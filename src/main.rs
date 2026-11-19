@@ -27,7 +27,8 @@ usage:
                                             to stdout
 
 reads stdin when no file is given.
-  render     takes the native JSON graph, or mermaid flowchart source
+  render     takes the native JSON graph, or mermaid flowchart or state
+             diagram source
   normalize  the same, and answers the one spelling that graph has
   hash       the same, and answers two lines: `hash <g…>` and `about <line>`,
              and a third, `left <what> · <what>`, when mermaid it could not

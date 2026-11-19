@@ -184,8 +184,11 @@ flowchart TB
   dropped; the drawing wraps a title itself and has no bold.
 - Not read: longer arrows like `---->` and ends like `--o` and `--x`. A line
   holding one is left out of the drawing, and named beside it, so the person
-  sees a graph missing what that line said. A diagram that is not a
-  flowchart is not drawn at all.
+  sees a graph missing what that line said.
+- **A `stateDiagram-v2` is drawn too**, when another skill or habit writes
+  one: states, `[*]`, labelled transitions and composite states. Any other
+  diagram type is not drawn at all. Prefer a flowchart: an edit made on the
+  canvas comes back as one.
 
 ## Labels are labels, not sentences
 
