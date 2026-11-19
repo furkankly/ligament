@@ -62,8 +62,8 @@ reads stdin when no file is given.
           drawn with its parent and its graph's @1; and those versions that
           went in and that did not fit, oldest first
   look    takes no source; answers `brand #rrggbb`, ligament's own colour in
-          the --theme, and `fade` with the steps from the host's accent to
-          it, for a host that draws a version's label in words
+          the --theme, and `fade` with the steps from it to the fade's far
+          end, for a host that draws a version's label in words
   canvas  takes the same source as render, and --columns/--rows for its size;
           --fit N lays it out the way round render --columns N drew it";
 

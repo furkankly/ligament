@@ -147,30 +147,43 @@ const ACCENT_ON_LIGHT: ratatui::style::Color = ratatui::style::Color::Rgb(87, 10
 /// ligament's own colour, for the two things that are its own: a version's
 /// label, and a link or a node as the person has just made or changed it.
 ///
-/// Not one colour but a fade, from the host's accent into an orchid pink: a
-/// ligament is what runs between two ends, and so is this. One end is the
-/// host's, so a pane still reads as part of it; the other is ligament's alone.
-/// A changed link fades along its length from where it leaves to where it
-/// lands, and a label across its letters. Flat colours were tried first, a
-/// rose, an acid lime, a pistachio and a magenta, and each read as some other
-/// tool's accent. On a light ground both ends are taken deeper.
-const BRAND_ON_DARK: ratatui::style::Color = ratatui::style::Color::Rgb(246, 168, 216);
-const BRAND_ON_LIGHT: ratatui::style::Color = ratatui::style::Color::Rgb(190, 60, 150);
+/// Not one colour but a fade, from an ember orange into a sky blue: a ligament
+/// is what runs between two ends, and so is this. Warm into cool keeps the two
+/// ends apart on a link three cells long, where the fade this replaced, the
+/// host's periwinkle into an orchid pink, read as one lavender. A changed link
+/// fades along its length from where it leaves to where it lands, and a label
+/// across its letters. Flat colours were tried first, a rose, an acid lime, a
+/// pistachio and a magenta, and each read as some other tool's accent. On a
+/// light ground both ends are taken deeper.
+const BRAND_ON_DARK: ratatui::style::Color = ratatui::style::Color::Rgb(255, 154, 92);
+const BRAND_ON_LIGHT: ratatui::style::Color = ratatui::style::Color::Rgb(194, 80, 15);
 
-/// The far end of the fade, [`BRAND_ON_DARK`] or [`BRAND_ON_LIGHT`], by which
-/// palette a theme is. A thing too small to fade, a node's border, takes this.
-pub fn brand(theme: &Theme) -> ratatui::style::Color {
+/// Where the fade ends. Mixed straight, channel by channel, so its middle is a
+/// muted mauve: turned through the hues it passed a pink and a purple and
+/// read as a rainbow. Blue is near the host's accent, which is why a thing
+/// too small to fade takes the other end.
+const BRAND_END_ON_DARK: ratatui::style::Color = ratatui::style::Color::Rgb(90, 169, 255);
+const BRAND_END_ON_LIGHT: ratatui::style::Color = ratatui::style::Color::Rgb(30, 100, 220);
+
+/// The near end of the fade and its far end, by which palette a theme is.
+fn brand_ends(theme: &Theme) -> (ratatui::style::Color, ratatui::style::Color) {
     if theme.palette().accent == ACCENT_ON_LIGHT {
-        BRAND_ON_LIGHT
+        (BRAND_ON_LIGHT, BRAND_END_ON_LIGHT)
     } else {
-        BRAND_ON_DARK
+        (BRAND_ON_DARK, BRAND_END_ON_DARK)
     }
 }
 
-/// The fade at `along`, from 0 at the host's accent to 1 at [`brand`].
+/// The fade's near end, the orange. A thing too small to fade, a node's
+/// border, takes this: the far end sits too near the selection's hue.
+pub fn brand(theme: &Theme) -> ratatui::style::Color {
+    brand_ends(theme).0
+}
+
+/// The fade at `along`, from 0 at [`brand`] to 1 at its far end.
 pub fn fade(theme: &Theme, along: f64) -> ratatui::style::Color {
     use ratatui::style::Color::Rgb;
-    let (Rgb(r0, g0, b0), Rgb(r1, g1, b1)) = (theme.palette().accent, brand(theme)) else {
+    let (Rgb(r0, g0, b0), Rgb(r1, g1, b1)) = brand_ends(theme) else {
         return brand(theme);
     };
     let along = along.clamp(0.0, 1.0);

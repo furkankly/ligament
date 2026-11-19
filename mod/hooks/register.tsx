@@ -400,7 +400,7 @@ function lookArgs(): string[] {
 /**
  * ligament's own colours for the theme, as the engine names them: a version's
  * label is drawn here, in words, and the colours are the engine's to choose.
- * They are a fade, in steps, from the host's accent to ligament's own.
+ * They are a fade, in steps, from one end of ligament's own colour to the other.
  */
 async function resolveBrand($: EngineInterface) {
   try {
