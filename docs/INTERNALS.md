@@ -1093,7 +1093,8 @@ handling, then to rataflow:
   `edges_as_opened` keeps each edge's ends, label and style from the start),
   and counts what was taken away. `show_pending` sets every node's border and
   every edge's style on each paint, so a change undone loses the colour. A
-  changed link is drawn in a marker colour, one to a link, and a changed
+  changed link's line is drawn in a marker colour, one to a link, its label
+  left in the colour it reads in, and a changed
   node's border in another (`NODE_MARK`); `fade_pending` then colours each
   marked cell on the drawing: a link's by how far it is from the node it
   leaves to the node it lands on, a border's from its node's top left corner

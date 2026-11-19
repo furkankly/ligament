@@ -601,8 +601,9 @@ struct Marked {
 }
 
 /// Draws what is pending in ligament's colour and everything else as the graph
-/// asks, so a change taken back loses the colour with it. A changed link and
-/// a changed node's border are drawn in a marker, which `fade_pending` turns
+/// asks, so a change taken back loses the colour with it. A changed link's
+/// line, its label left as it reads, and a changed node's border are drawn in
+/// a marker, which `fade_pending` turns
 /// into the fade once it is on the drawing: one look for whatever a send will
 /// say, and never one flat colour, which beside Claude Code reads as its own.
 ///
@@ -651,20 +652,12 @@ fn show_pending(
         content.floating.style = match at.and_then(|at| marked.get(at)) {
             Some(link) => {
                 let style = Style::default().fg(link.marker);
-                Some(
-                    asked
-                        .unwrap_or_default()
-                        .with_stroke_style(style)
-                        .with_label_style(style),
-                )
+                // Its line and not its label: words are read, and a fade
+                // across a few letters costs them that.
+                Some(asked.unwrap_or_default().with_stroke_style(style))
             }
-            // Past the markers there are, a changed link is the far end's colour.
-            None if at.is_some() => Some(
-                asked
-                    .unwrap_or_default()
-                    .with_stroke_style(brand)
-                    .with_label_style(brand),
-            ),
+            // Past the markers there are, a changed link is the near end's colour.
+            None if at.is_some() => Some(asked.unwrap_or_default().with_stroke_style(brand)),
             None => asked,
         };
     }
