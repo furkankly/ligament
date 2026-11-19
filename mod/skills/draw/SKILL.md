@@ -187,8 +187,8 @@ flowchart TB
   sees a graph missing what that line said.
 - **A `stateDiagram-v2` is drawn too**, when another skill or habit writes
   one: states, `[*]`, labelled transitions and composite states. Any other
-  diagram type is not drawn at all. Prefer a flowchart: an edit made on the
-  canvas comes back as one.
+  diagram type is not drawn at all. An edit to one made on the canvas comes
+  back as a state diagram.
 
 ## Labels are labels, not sentences
 

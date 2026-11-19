@@ -1378,6 +1378,7 @@ fn harvest(flow: &Flow, opened: &Graph, titles: &Titles, classes: &Classes) -> G
         nodes,
         classes: opened.classes.clone(),
         title: opened.title.clone(),
+        diagram: opened.diagram,
     }
 }
 

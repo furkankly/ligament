@@ -895,6 +895,11 @@ fn metadata(token: &str) -> Option<Result<Token, Error>> {
     }))
 }
 
+/// The graph as a state diagram, if a state diagram can say all of it.
+pub(crate) fn write_state(graph: &Graph) -> Option<String> {
+    state::write(graph)
+}
+
 /// Writes a node declaration back out, shape and all.
 ///
 /// The delimiter form when the shape has one, because it renders in any
@@ -1736,6 +1741,7 @@ mod tests {
                             )
                             .collect();
                         Graph {
+                            diagram: Default::default(),
                             classes,
                             direction,
                             title,
@@ -1757,7 +1763,83 @@ mod tests {
             })
         }
 
+        /// A graph a state diagram can say: plain directed transitions, a
+        /// choice or a fork for a shape, and a `[*]` before some of them.
+        fn state_graph() -> impl Strategy<Value = Graph> {
+            let starts = proptest::collection::vec(any::<bool>(), 8);
+            (graph(), starts).prop_map(|(mut graph, starts)| {
+                graph.diagram = crate::graph::Diagram::State;
+                graph.edges = graph.edges();
+                for node in &mut graph.nodes {
+                    node.depends_on.clear();
+                    let shape = node.shape.take();
+                    node.shape =
+                        shape.map(|s| if s.len() % 2 == 0 { "diam" } else { "fork" }.into());
+                }
+                for (edge, is_start) in graph.edges.iter_mut().zip(starts) {
+                    edge.directed = true;
+                    edge.two_way = false;
+                    edge.stroke = None;
+                    edge.paint.clear();
+                    let label = edge.label.take().map(|l| l.trim().to_string());
+                    edge.label = label.filter(|l| !l.is_empty());
+                    if !is_start {
+                        continue;
+                    }
+                    let scope = graph.nodes.iter().find(|n| n.id == edge.to);
+                    let scope = scope.and_then(|n| n.parent.clone());
+                    edge.from = format!("{}_start", scope.as_deref().unwrap_or("root"));
+                    if graph.nodes.iter().all(|n| n.id != edge.from) {
+                        graph.nodes.push(Node {
+                            id: edge.from.clone(),
+                            title: "●".into(),
+                            detail: None,
+                            class: None,
+                            depends_on: Vec::new(),
+                            shape: Some("start".into()),
+                            paint: Default::default(),
+                            parent: scope,
+                        });
+                    }
+                }
+                // A state given a start has become a composite, which has no
+                // shape but its box.
+                let groups: Vec<String> = graph
+                    .nodes
+                    .iter()
+                    .filter_map(|n| n.parent.clone())
+                    .collect();
+                for node in graph.nodes.iter_mut().filter(|n| groups.contains(&n.id)) {
+                    node.shape = None;
+                }
+                // Two edges made alike above are one.
+                graph.edges = graph.edges();
+                graph
+            })
+        }
+
         proptest! {
+            /// Convention 4 for a state diagram: it is written as one, what
+            /// is written reads back whole as the same text, which the hash
+            /// rests on, and as the same states and transitions.
+            #[test]
+            fn a_state_diagram_goes_out_and_comes_back(graph in state_graph()) {
+                let text = graph.to_mermaid();
+                prop_assert!(text.contains("stateDiagram-v2\n"), "{}", text);
+                let read = parse(&text).map_err(|e| TestCaseError::fail(format!("{e}\n{text}")))?;
+                prop_assert!(read.left.is_empty(), "left out {:?}\n{}", read.left, text);
+                let read = read.graph;
+                prop_assert_eq!(&read.to_mermaid(), &text);
+                // A `[*]` is a node where its first transition is written.
+                let sorted = |graph: &Graph| {
+                    let mut graph = graph.clone();
+                    graph.nodes.sort_by(|a, b| a.id.cmp(&b.id));
+                    graph.edges.sort_by_key(|e| format!("{e:?}"));
+                    graph
+                };
+                prop_assert_eq!(sorted(&read), sorted(&graph), "{}", text);
+            }
+
             /// Convention 4, as a property: what `to_mermaid` writes, `parse`
             /// reads back as the same graph, prerequisites folded into edges.
             #[test]

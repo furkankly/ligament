@@ -10,8 +10,13 @@
 //! for the diagram, shaped `start` and `stop`: a transition from it starts
 //! there and one into it ends there, as mermaid reads the same token by the
 //! side it stands on. `<<choice>>` is a `diam`, and `<<fork>>` and `<<join>>`
-//! a `fork`, all names a flowchart's `@{ shape: }` knows, so the graph a state
-//! diagram makes is written back as a flowchart and read again unchanged.
+//! a `fork`, all names a flowchart's `@{ shape: }` knows.
+//!
+//! [`write`] puts the graph back as a state diagram, so a person's edit goes
+//! to the model in the language the model wrote. A canvas adds only what a
+//! state diagram can say, a state and a transition; a graph that has come to
+//! hold anything else is a flowchart's to write, which is why every shape
+//! here is one a flowchart knows.
 //!
 //! A state's first description, `id: text` or `state "text" as id`, is its
 //! title, as mermaid draws it. Further descriptions and every note on the
@@ -22,12 +27,21 @@
 //! regions that run at once, and a note tied to no state. The states either
 //! side of a `--` are all drawn, each region with a start and end of its own.
 
-use super::{Later, Parsed, Token, declare, finish, read_styling, unquote};
-use crate::graph::{Direction, Edge, Error, Graph};
+use super::{Later, Parsed, Token, declare, encode, finish, read_styling, unquote};
+use crate::graph::{Diagram, Direction, Edge, Error, Graph, Node};
+use crate::paint;
 
 /// Statements that say nothing a graph can hold: how to draw, and what a
 /// screen reader is told.
-const IGNORED: [&str; 5] = ["hide", "scale", "accTitle", "accDescr", "click"];
+const IGNORED: [&str; 7] = [
+    "hide",
+    "scale",
+    "click",
+    "accTitle",
+    "accTitle:",
+    "accDescr",
+    "accDescr:",
+];
 
 /// The pseudo-states' titles, the nearest a cell has to UML's filled dot and
 /// ringed dot.
@@ -55,6 +69,7 @@ pub(super) fn parse<'a>(
 ) -> Result<Parsed, Error> {
     let mut graph = Graph {
         direction: Direction::TopToBottom,
+        diagram: Diagram::State,
         title,
         ..Graph::default()
     };
@@ -164,7 +179,7 @@ fn read_statement(graph: &mut Graph, reader: &mut Reader, line: &str) -> Result<
     if let Some((keyword, rest)) = line.split_once(char::is_whitespace) {
         let rest = rest.trim();
         let is_statement = !rest.starts_with("-->") && !rest.starts_with(':');
-        match keyword.trim_end_matches(':') {
+        match keyword {
             "state" if is_statement => return read_state(graph, reader, rest),
             "class" | "classDef" | "style" if is_statement => {
                 return read_styling(graph, &mut reader.later, keyword, rest);
@@ -258,14 +273,20 @@ fn read_state(graph: &mut Graph, reader: &mut Reader, rest: &str) -> Result<(), 
         Some(rest) => (rest.trim(), true),
         None => (rest, false),
     };
-    let (id, title) = match rest.strip_prefix('"').and_then(|r| r.split_once('"')) {
-        Some((title, after)) => {
-            let id = after.trim().strip_prefix("as").ok_or_else(|| {
+    // Its quotes go to `unquote` with it, which keeps what is inside them as
+    // written, a space at either end included.
+    let closing = rest
+        .strip_prefix('"')
+        .and_then(|inner| inner.find('"'))
+        .map(|at| at + 1);
+    let (id, title) = match closing {
+        Some(end) => {
+            let id = rest[end + 1..].trim().strip_prefix("as").ok_or_else(|| {
                 Error::Parse(format!(
                     "`state {rest}`: a title is followed by `as` and an id"
                 ))
             })?;
-            (id.trim(), Some(unquote(title)))
+            (id.trim(), Some(unquote(&rest[..=end])))
         }
         None => (rest, None),
     };
@@ -347,6 +368,178 @@ fn describe(graph: &mut Graph, reader: &mut Reader, id: &str, text: String) {
     if let Some(node) = graph.nodes.iter_mut().find(|n| n.id == id) {
         node.title = text;
     }
+}
+
+/// Whether a node is the `[*]` the reader makes for its composite, and which:
+/// the id, title and shape it gives one, and nothing a `[*]` cannot carry.
+fn pseudo_of(graph: &Graph, node: &Node) -> Option<&'static str> {
+    let scope = node.parent.as_deref().unwrap_or("root");
+    let side = match (node.shape.as_deref(), node.title.as_str()) {
+        (Some("start"), START) if node.id == format!("{scope}_start") => START,
+        (Some("stop"), END) if node.id == format!("{scope}_end") => END,
+        _ => return None,
+    };
+    let is_bare = node.class.is_none()
+        && node.detail.is_none()
+        && node.paint.is_empty()
+        && !graph.is_group(&node.id);
+    is_bare.then_some(side)
+}
+
+/// Writes `graph` as a state diagram, or nothing when a state diagram cannot
+/// say all of it: then it is a flowchart's to write.
+///
+/// In the one spelling [`parse`] reads back as the text it came from, which
+/// the graph's hash rests on: states declared in nesting order, each
+/// composite closing on the transitions that touch its `[*]`, then every
+/// other transition, classes, styles and notes.
+///
+/// What a state diagram cannot say: an edge that is undirected, two-way,
+/// dotted, thick or coloured; a shape other than a choice or a fork; a start
+/// with nothing leaving it or an end with nothing entering; and a `[*]` tied
+/// to a state outside its composite, which mermaid would move inside.
+pub(super) fn write(graph: &Graph) -> Option<String> {
+    let edges = graph.edges();
+    let node = |id: &str| graph.nodes.iter().find(|n| n.id == id);
+    let pseudo = |id: &str| node(id).and_then(|n| pseudo_of(graph, n));
+    let is_within = |id: &str, group: &str| {
+        let mut at = node(id).and_then(|n| n.parent.as_deref());
+        // A walk longer than the graph has met a cycle, which `check` refuses.
+        for _ in 0..graph.nodes.len() {
+            match at {
+                Some(up) if up == group => return true,
+                Some(up) => at = node(up).and_then(|n| n.parent.as_deref()),
+                None => break,
+            }
+        }
+        false
+    };
+
+    for n in &graph.nodes {
+        let is_sayable = match n.shape.as_deref() {
+            None | Some("diam" | "fork") => true,
+            Some(_) => pseudo_of(graph, n).is_some(),
+        };
+        let is_tied = edges.iter().any(|e| e.from == n.id || e.to == n.id);
+        if !is_sayable || (pseudo_of(graph, n).is_some() && !is_tied) {
+            return None;
+        }
+    }
+    // The composite each transition is written in: the one whose `[*]` it
+    // touches, since a `[*]` means the composite it stands in.
+    let mut scopes: Vec<Option<&str>> = Vec::with_capacity(edges.len());
+    for e in &edges {
+        let is_plain = e.directed && !e.two_way && e.stroke.is_none() && e.paint.is_empty();
+        let is_labelled = e
+            .label
+            .as_deref()
+            .is_none_or(|l| !l.is_empty() && l.trim() == l && !l.contains('\n'));
+        if !is_plain || !is_labelled || pseudo(&e.from) == Some(END) || pseudo(&e.to) == Some(START)
+        {
+            return None;
+        }
+        let scope_of = |id: &str| pseudo(id).map(|_| node(id).and_then(|n| n.parent.as_deref()));
+        let scope = match (scope_of(&e.from), scope_of(&e.to)) {
+            (Some(from), Some(to)) if from != to => return None,
+            (Some(scope), _) | (None, Some(scope)) => scope,
+            (None, None) => None,
+        };
+        if let Some(group) = scope {
+            let is_inside = |id: &str| pseudo(id).is_some() || is_within(id, group);
+            if !is_inside(&e.from) || !is_inside(&e.to) {
+                return None;
+            }
+        }
+        scopes.push(scope);
+    }
+
+    let end = |id: &str| if pseudo(id).is_some() { "[*]" } else { id }.to_string();
+    let transitions = |out: &mut String, scope: Option<&str>, pad: &str| {
+        for (e, _) in edges.iter().zip(&scopes).filter(|(_, s)| **s == scope) {
+            let label = e.label.as_deref().map(|l| format!(": {}", encode(l)));
+            out.push_str(&format!(
+                "{pad}{} --> {}{}\n",
+                end(&e.from),
+                end(&e.to),
+                label.unwrap_or_default()
+            ));
+        }
+    };
+
+    let mut out = String::new();
+    if let Some(title) = &graph.title {
+        out.push_str(&format!("---\ntitle: {}\n---\n", super::write_title(title)));
+    }
+    out.push_str("stateDiagram-v2\n");
+    out.push_str(&format!("    direction {}\n", graph.direction.mermaid()));
+
+    let nested = graph.nesting();
+    // The composites open where the writer is, innermost last.
+    let mut open: Vec<&str> = Vec::new();
+    let close = |out: &mut String, open: &mut Vec<&str>, to: usize| {
+        while open.len() > to {
+            let pad = "    ".repeat(open.len());
+            if let Some(group) = open.pop() {
+                transitions(out, Some(group), &format!("{pad}    "));
+            }
+            out.push_str(&format!("{pad}}}\n"));
+        }
+    };
+    for &(n, depth) in &nested {
+        close(&mut out, &mut open, depth);
+        if pseudo_of(graph, n).is_some() {
+            continue;
+        }
+        let pad = "    ".repeat(depth + 1);
+        let is_group = graph.is_group(&n.id);
+        let named = if n.title == n.id {
+            n.id.clone()
+        } else {
+            format!(
+                "state \"{}\" as {}",
+                encode(&n.title.replace('\n', " ")),
+                n.id
+            )
+        };
+        match (is_group, n.title == n.id) {
+            (true, true) => out.push_str(&format!("{pad}state {named} {{\n")),
+            (true, false) => out.push_str(&format!("{pad}{named} {{\n")),
+            (false, _) => out.push_str(&format!("{pad}{named}\n")),
+        }
+        if is_group {
+            open.push(&n.id);
+        }
+        match n.shape.as_deref() {
+            Some("diam") => out.push_str(&format!("{pad}state {} <<choice>>\n", n.id)),
+            Some("fork") => out.push_str(&format!("{pad}state {} <<fork>>\n", n.id)),
+            _ => {}
+        }
+    }
+    close(&mut out, &mut open, 0);
+    transitions(&mut out, None, "    ");
+
+    for (name, declared) in graph.classes.iter().filter(|(_, p)| !p.is_empty()) {
+        out.push_str(&format!("    classDef {name} {}\n", paint::write(declared)));
+    }
+    for (n, _) in &nested {
+        if let Some(class) = &n.class {
+            out.push_str(&format!("    class {} {class}\n", n.id));
+        }
+    }
+    for (n, _) in nested.iter().filter(|(n, _)| !n.paint.is_empty()) {
+        out.push_str(&format!("    style {} {}\n", n.id, paint::write(&n.paint)));
+    }
+    // Over several lines, the one form of a note whose text may hold a `:`.
+    for (n, _) in &nested {
+        if let Some(detail) = n.detail.as_deref().filter(|d| !d.trim().is_empty()) {
+            out.push_str(&format!(
+                "    note right of {}\n        {}\n    end note\n",
+                n.id,
+                encode(&detail.replace('\n', " "))
+            ));
+        }
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -502,17 +695,82 @@ mod tests {
         assert!(parsed.left[2].contains("`}` for state `Open`"));
     }
 
+    const DOOR: &str = "---\ntitle: Door\n---\nstateDiagram-v2\n  [*] --> closed\n  \
+        state Moving {\n    [*] --> opening\n    opening --> closing: reverse\n  }\n  \
+        closed --> Moving: push\n  state ok <<choice>>\n  Moving --> ok\n  \
+        ok --> [*]: jammed #quot;hard#quot;\n  closed: Closed, at rest\n  \
+        note right of closed: the resting state; locked: no\n  class closed quiet\n  \
+        classDef quiet stroke:#888\n";
+
     #[test]
-    fn a_state_diagram_goes_out_as_a_flowchart_that_reads_back_the_same() {
-        let graph = whole(
-            "---\ntitle: Door\n---\nstateDiagram-v2\n  [*] --> closed\n  state Moving {\n    \
-             [*] --> opening\n    opening --> closing: reverse\n  }\n  closed --> Moving: push\n  \
-             state ok <<choice>>\n  Moving --> ok\n  ok --> [*]: jammed\n  \
-             note right of closed: the resting state\n",
-        )
-        .unwrap();
+    fn a_state_diagram_goes_out_as_one_and_reads_back_the_same() {
+        let graph = whole(DOOR).unwrap();
         let written = graph.to_mermaid();
-        assert!(written.contains("flowchart TB"), "{written}");
+        assert_eq!(
+            written,
+            "---\ntitle: Door\n---\nstateDiagram-v2\n    direction TB\n    \
+             state \"Closed, at rest\" as closed\n    state Moving {\n        opening\n        \
+             closing\n        [*] --> opening\n    }\n    ok\n    state ok <<choice>>\n    \
+             [*] --> closed\n    opening --> closing: reverse\n    closed --> Moving: push\n    \
+             Moving --> ok\n    ok --> [*]: jammed #quot;hard#quot;\n    \
+             classDef quiet stroke:#888\n    class closed quiet\n    \
+             note right of closed\n        the resting state; locked: no\n    end note\n"
+        );
+        let back = whole(&written).unwrap();
+        assert_eq!(back.to_mermaid(), written);
+        assert_eq!(back.hash_of(), graph.hash_of());
+    }
+
+    #[test]
+    fn what_a_state_diagram_cannot_say_goes_out_as_a_flowchart() {
+        let graph = whole(DOOR).unwrap();
+        let flowchart = |change: &dyn Fn(&mut crate::Graph)| {
+            let mut now = graph.clone();
+            change(&mut now);
+            let written = now.to_mermaid();
+            assert_eq!(whole(&written).unwrap().to_mermaid(), written);
+            written.contains("flowchart TB")
+        };
+        assert!(!flowchart(&|_| {}));
+        assert!(!flowchart(&|g| g.nodes[1].title = "  \"spaced\" ".into()));
+        assert!(flowchart(&|g| g.edges[1].directed = false));
+        assert!(flowchart(&|g| g.edges[1].stroke = Some("dotted".into())));
+        assert!(flowchart(&|g| g.nodes[1].shape = Some("cyl".into())));
+        // A start renamed is a state like any other; one left with no
+        // transition could not be written at all; one outside its composite
+        // would not mean it.
+        assert!(flowchart(&|g| g.nodes[0].title = "begin".into()));
+        assert!(flowchart(&|g| {
+            g.edges.remove(0);
+        }));
+        assert!(flowchart(&|g| {
+            let start = g.nodes.iter_mut().find(|n| n.id == "Moving_start");
+            start.unwrap().parent = None;
+        }));
+        // Tied to a state outside the composite, which mermaid would move in.
+        assert!(flowchart(&|g| {
+            let edge = g.edges.iter_mut().find(|e| e.from == "Moving_start");
+            edge.unwrap().to = "closed".into();
+        }));
+    }
+
+    #[test]
+    fn a_change_line_says_when_the_diagram_is_no_longer_a_state_diagram() {
+        let was = whole(DOOR).unwrap();
+        let mut now = was.clone();
+        now.diagram = crate::graph::Diagram::Flowchart;
+        assert_eq!(now.changes_since(&was), "redrawn as a flowchart");
+        assert_eq!(was.changes_since(&now), "redrawn as a state diagram");
+        assert_ne!(now.hash_of(), was.hash_of());
+    }
+
+    #[test]
+    fn a_state_named_like_a_keyword_can_be_described() {
+        let graph =
+            whole("stateDiagram-v2\n  state: Resting\n  hide: Hidden\n  state --> hide\n").unwrap();
+        assert_eq!(node(&graph, "state").title, "Resting");
+        assert_eq!(node(&graph, "hide").title, "Hidden");
+        let written = graph.to_mermaid();
         assert_eq!(whole(&written).unwrap().to_mermaid(), written);
     }
 

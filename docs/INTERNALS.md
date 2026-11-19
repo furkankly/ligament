@@ -55,6 +55,7 @@ The drawing pipeline, from text to a picture:
 | `nodes` | `Vec<Node>` | in the graph's own order |
 | `edges` | `Vec<Edge>` | explicit edges; `depends_on` adds more (see `edges()`) |
 | `classes` | `BTreeMap<String, Paint>` | `classDef` colours by class name; `default` applies to every node; omitted when empty |
+| `diagram` | `Diagram` | `flowchart` (default, omitted) or `state`: which of mermaid's diagrams `to_mermaid` writes, when the graph can be written as it |
 | `title` | `Option<String>` | a label across versions, mermaid's frontmatter `title:`; one line; identifies nothing; written by `to_mermaid` before `flowchart`, bare when YAML reads it back as itself, JSON-quoted otherwise |
 
 | `Node` field | Type | Meaning |
@@ -155,7 +156,9 @@ Titles and labels are never refused: they are written quoted.
 ### `to_mermaid()`: the one spelling
 
 `to_mermaid` writes the graph in one canonical order, which is what makes the
-content hash a name for the graph rather than for a spelling:
+content hash a name for the graph rather than for a spelling. A graph whose
+`diagram` is `state` is written by `mermaid::write_state` when a state diagram
+can say all of it (section 2); every other graph is a flowchart:
 
 1. With a title, frontmatter: `---`, `title: <title>` (`mermaid::write_title`:
    bare when YAML reads it back as itself, else JSON-quoted), `---`.
@@ -226,7 +229,8 @@ in this order; names within a clause are joined by `, `:
 | 11 | `edited the detail of X` | detail, one line, end-trimmed | |
 | 12 | `recoloured …` | node paint by title, then ``class `x` `` per changed `classDef`, then edge paint | ``recoloured `db`, class `x`, `api` to `db` `` |
 | 13 | `turned <words>` | direction (`Direction::words`) | `turned left to right` |
-| 14 | `reordered` | only when nothing above fired and the nesting order or edge order differ; classes, styles and details follow the nesting in the text, so they have no order of their own | |
+| 13a | `redrawn as a state diagram`, `redrawn as a flowchart` | `to_mermaid` writes the two as different diagrams | `redrawn as a flowchart` |
+| 14 | `reordered` | only when nothing above fired and the two texts differ, which is the nesting order or edge order; classes, styles and details follow the nesting in the text, so they have no order of their own | |
 
 Edges are matched by their ends. `by_ends` groups each graph's edges into
 `(from, to) → Vec<&Edge>`, and `more()` reports each pair once per extra edge,
@@ -411,9 +415,38 @@ joined with `; ` into the one line a detail is. A state named in more than one
 them, later over earlier, as its own paint beneath any `style`: mermaid draws
 every class and a node holds one.
 
-Every shape used is one a flowchart's `@{ shape: }` knows, so `to_mermaid`
-writes a state diagram's graph as a flowchart that reads back the same. A
-canvas send of an edited state diagram is therefore a flowchart.
+`state::parse` sets `Graph::diagram` to `state`, and `state::write` is how
+`to_mermaid` writes such a graph, so a canvas send of an edited state diagram
+is a state diagram. Its one spelling:
+
+1. Frontmatter as a flowchart's, then `stateDiagram-v2` and `direction XX`.
+2. Every state in `nesting()` order: `id` alone when its title is its id, else
+   `state "title" as id`; a composite adds ` {`; a `diam` or `fork` adds a
+   line `state id <<choice>>` or `<<fork>>`. A `[*]` is not declared.
+3. Before a composite's `}`, the transitions that touch its `[*]`, since `[*]`
+   means the composite it is written in.
+4. Every other transition, `from --> to: label`, in the graph's order.
+5. `classDef`, then `class id name`, `style id …`, and each detail as a note
+   over three lines (`note right of id`, the text, `end note`), the one form
+   whose text may hold a `:`.
+
+`write` answers nothing, and `to_mermaid` writes a flowchart, when the graph
+holds what a state diagram cannot say: an edge that is undirected, two-way,
+dotted, thick or coloured; a shape other than `diam`, `fork` or a `[*]`'s; a
+label with a space at either end; a start with nothing leaving it or an end
+with nothing entering; a node shaped `start` or `stop` that is not the `[*]`
+the reader would make (id `<scope>_start`, title `●`, in that scope, no class,
+detail or colour); or a `[*]` tied to a state outside its composite, which
+mermaid would move inside. Every shape is one a flowchart's `@{ shape: }`
+knows, so the flowchart reads back too. A canvas makes plain states and
+directed transitions, so an edit falls back only by touching a `[*]`:
+renaming it, removing its last transition, or dissolving its composite.
+
+`round_trip::a_state_diagram_goes_out_and_comes_back` holds this to what the
+hash needs: a generated state graph is written as a state diagram, reads back
+with nothing left out, writes the same text again, and holds the same nodes
+and edges (in another order: a `[*]` is a node where its first transition is
+written).
 
 ### The round-trip property
 

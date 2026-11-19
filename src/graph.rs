@@ -507,6 +507,19 @@ fn is_no(b: &bool) -> bool {
     !*b
 }
 
+/// Which of mermaid's diagrams a graph is written as.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Diagram {
+    #[default]
+    Flowchart,
+    State,
+}
+
+fn is_flowchart(diagram: &Diagram) -> bool {
+    *diagram == Diagram::Flowchart
+}
+
 /// A whole graph, as it crosses between a model, a person and this engine.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Graph {
@@ -526,6 +539,12 @@ pub struct Graph {
     /// hash is computed from, so a new title is a new version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The diagram this graph asks to be written as. One read from a
+    /// `stateDiagram` goes back out as one, so whoever wrote it reads their
+    /// own language back, for as long as a state diagram can say all the
+    /// graph holds; past that it is written as a flowchart, which can.
+    #[serde(default, skip_serializing_if = "is_flowchart")]
+    pub diagram: Diagram,
 }
 
 impl Graph {
@@ -1066,7 +1085,7 @@ pub(crate) fn wrap(text: &str, max: usize) -> String {
 }
 
 impl Direction {
-    fn mermaid(self) -> &'static str {
+    pub(crate) fn mermaid(self) -> &'static str {
         match self {
             Self::TopToBottom => "TB",
             Self::BottomToTop => "BT",
@@ -1174,6 +1193,9 @@ impl Graph {
     ///
     /// [`hash_of`]: Graph::hash_of
     pub fn to_mermaid(&self) -> String {
+        if let Some(state) = self.as_state() {
+            return state;
+        }
         let mut out = String::new();
         if let Some(title) = &self.title {
             out.push_str(&format!(
@@ -1271,6 +1293,13 @@ impl Graph {
         out
     }
 
+    /// The graph as a state diagram, when it asks to be one and can be.
+    fn as_state(&self) -> Option<String> {
+        (self.diagram == Diagram::State)
+            .then(|| crate::mermaid::write_state(self))
+            .flatten()
+    }
+
     /// What changed between this graph and `then`, in one line.
     ///
     /// The state says what the graph is; this says what someone did to it, and
@@ -1287,7 +1316,8 @@ impl Graph {
     /// are connected, disconnected, relabelled and restyled A to B, named up
     /// to three and counted past that (`4 new edges`, `2 edges gone`, `5 edges
     /// relabelled`). Colours are recoloured: nodes, `class x`, links. Then
-    /// `turned left to right`, and `reordered` when only the order differs.
+    /// `turned left to right`, `redrawn as a state diagram` (or `as a
+    /// flowchart`), and `reordered` when only the order differs.
     /// A title is quoted in backticks and cut past 24 characters.
     ///
     /// It says something whenever the two hashes differ, and [`UNCHANGED`] only
@@ -1544,17 +1574,15 @@ impl Graph {
         if then.direction != self.direction {
             parts.push(format!("turned {}", self.direction.words()));
         }
+        match (then.as_state().is_some(), self.as_state().is_some()) {
+            (false, true) => parts.push("redrawn as a state diagram".to_string()),
+            (true, false) => parts.push("redrawn as a flowchart".to_string()),
+            _ => {}
+        }
         // Everything above the same, the text can still differ by the order
         // it lists nodes and edges in, which its hash is computed from; saying
-        // so keeps a line from calling two hashes the same graph. Every other
-        // line follows the nodes (`to_mermaid`), so these two orders are all.
-        let order = |graph: &Graph| -> [Vec<String>; 2] {
-            [
-                graph.nesting().iter().map(|(n, _)| n.id.clone()).collect(),
-                graph.edges().iter().map(|e| format!("{e:?}")).collect(),
-            ]
-        };
-        if parts.is_empty() && order(then) != order(self) {
+        // so keeps a line from calling two hashes the same graph.
+        if parts.is_empty() && then.to_mermaid() != self.to_mermaid() {
             parts.push("reordered".to_string());
         }
         if parts.is_empty() {
@@ -1724,6 +1752,7 @@ mod tests {
             edges: vec![before.edges[1].clone()],
             classes: BTreeMap::new(),
             title: None,
+            diagram: Diagram::Flowchart,
         };
         assert_eq!(
             gone.changes_since(&before),
