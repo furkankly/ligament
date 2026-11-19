@@ -222,6 +222,7 @@ in this order; names within a clause are joined by `, `:
 | 4 | `marked X <class>` / `X unmarked` | class | ``marked `layout` done`` |
 | 5 | `connected A to B` | edges gained, by `(from,to)` multiplicity | ``connected `parse` to `cache` `` |
 | 6 | `disconnected A to B` | edges lost between nodes that both remain | |
+| 6a | `reversed A to B` | an edge lost one way and gained the other, named by the ends it had | ``reversed `parse` to `ship` `` |
 | 7 | `relabelled A to B` | label, among same-count pairs | |
 | 8 | `restyled A to B` | `directed`, `two_way`, `stroke` | |
 | 9 | `reshaped X` | shape (a group has none; an ordinary node is `rect`) | |
@@ -1112,8 +1113,39 @@ handling, then to rataflow:
   selected. A press on a handle starts a link pulled by hand, which replaces
   it. While one is under way the strip is `connecting_strip`: its ends, and
   `enter to connect`, `already connected` or `select where it goes`.
+- `r` (`REVERSE_KEY`) turns the one selected edge round (`reverse_selected`):
+  its ends swapped in place through `set_edges`, under the id it has and in
+  the place it has among the edges, so an edge turned back is the edge the
+  canvas opened with and nothing is pending. `harvest` carries an edge's
+  kind, stroke and colour by its ends, and for one turned round takes them
+  from the opened edge the other way, unless that edge still stands. The send
+  says `reversed A to B`, by the ends it had.
+- A drag that ends (`NodeDragEnded`) is handed to `regroup`, with the flow as
+  the last step holds it. What the drag moved is every node in another place
+  and the size it was (a group that only grew is another size), less those
+  carried inside a moved group. Each is in the innermost group whose box, as
+  it stood before the drag, holds the node's middle, or in none. If that is
+  the group it was in, nothing more happens. Otherwise the flow starts again
+  from the last step, where no group has grown to follow the drag, the node
+  is given its new parent (`set_node_parent`) and put where it was dropped,
+  and its `expand_parent` is set to whether it has one. The camera and the
+  selection are kept. A node in another group than it opened in is pending,
+  and the send says `regrouped X`. A group left with nothing in it is an
+  ordinary node from the next version on.
+- `g` (`GROUP_KEY`) draws a group round the selected nodes (`group`), less
+  any carried inside a selected group. They must sit side by side, all in
+  one group or all in none, and the new group sits there with them; else
+  nothing happens. The box is `Graph::group_node`'s, as the layout draws
+  one, placed round the nodes' boxes with `GROUP_PAD` of room: three cells
+  beside and above, for the border, the name and a row under it, and two
+  below. `set_node_parent` puts the box in the nodes' group and the nodes in
+  the box without moving either. Its name opens as a new node's does, and
+  `named` treats it the same: a step once named, and never named it is gone,
+  the flow put back from the last step. `show` widens a group whose name
+  has outgrown it. The send says `added X; regrouped A, B`.
 - `a` (`ADD_KEY`) adds a node with its name open, connected from the selected
-  node if exactly one is selected, else alone in the middle of the view. It goes
+  node if exactly one is selected, and in the group that one is in, else
+  alone in the middle of the view. It goes
   `ADD_GAP` past that node the way the drawing runs, which is the direction
   written unless the canvas turned it to fit, then along the other axis until its room is clear, and
   the camera moves if that is off screen. Its id is the first free `n<k>`, never

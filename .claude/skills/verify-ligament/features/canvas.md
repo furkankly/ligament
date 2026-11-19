@@ -14,6 +14,9 @@ which is stored with the next version number when sent.
 - `canvas-rename` `enter` on a selected node edits its name, `enter` again keeps the edit.
 - `canvas-delete` `delete` removes the selected node.
 - `canvas-connect-key` `e` starts a link from the selected node, and the strip says its ends and what to press; selecting another node aims it, by arrows, `tab` or a click; a click makes it, as does `enter`; `e` again gives it up.
+- `canvas-reverse` `r` turns the selected edge round, the strip saying its ends the other way; `r` again puts it back and nothing is pending.
+- `canvas-regroup` a node dropped with its middle outside its group leaves it, and one dropped in a group joins it; the group is the size it was before the drag.
+- `canvas-group` `g` draws a group round the selected nodes with its name open, as `a` adds a node; `enter` on no name takes it away again. `m` selects several.
 - `canvas-type` a name, a label or a detail is typed as a line is in a shell: the arrows, `home` and `end` move the caret, `ctrl+w` and `ctrl+u` take a word or the line away, and every space typed shows. `enter` or a click elsewhere keeps it; `ctrl+r` gives it up, as does typing in the prompt after Escape.
 - `canvas-pending` what has changed since the canvas opened and is not yet sent is counted on the bar, `2 changes · s sends`, and gone from it when undone.
 - `canvas-add` `a` adds a node connected from the selected one, with its name open; `enter` on no name takes it away again.
@@ -27,7 +30,8 @@ which is stored with the next version number when sent.
 
 Checked by `scripts/journeys/canvas.sh`: each edit on the pane as it happens,
 then again in the line the send stores (`canvas-send-connect`,
-`canvas-send-rename`, `canvas-send-delete`), and
+`canvas-send-rename`, `canvas-send-delete`, `canvas-send-reverse`,
+`canvas-send-regroup`, `canvas-send-group`), and
 `canvas-open-newest` for the person's version opening as the newest,
 `canvas-send-after-agent` for a send landing after a version the agent drew
 while the canvas was open, and `canvas-send-burst` for an edit and `s` pressed

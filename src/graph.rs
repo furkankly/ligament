@@ -753,7 +753,7 @@ impl Graph {
     /// edges inside it and across it, drawn first, still show: a background
     /// counts as drawing every cell, and would blank them. That is how
     /// rataflow's own hierarchy example builds a group.
-    fn group_node(&self, n: &Node) -> FlowNode<TextContent> {
+    pub(crate) fn group_node(&self, n: &Node) -> FlowNode<TextContent> {
         let title = format!(
             "{}{}",
             prefix_of(n.class.as_deref()),
@@ -1313,7 +1313,8 @@ impl Graph {
     ///
     /// Nodes are added, removed, renamed X to Y, marked X done (or X
     /// unmarked), reshaped, regrouped, and have their detail edited. Links
-    /// are connected, disconnected, relabelled and restyled A to B, named up
+    /// are connected, disconnected, reversed (named by the ends they had),
+    /// relabelled and restyled A to B, named up
     /// to three and counted past that (`4 new edges`, `2 edges gone`, `5 edges
     /// relabelled`). Colours are recoloured: nodes, `class x`, links. Then
     /// `turned left to right`, `redrawn as a state diagram` (or `as a
@@ -1380,10 +1381,22 @@ impl Graph {
         let linked = more(&ends_now, &held_now, &held_then);
         // An edge that went with its node is said by the node's removal. One
         // to an added node stays: it says where the node was put.
-        let unlinked: Vec<Ends> = more(&ends_then, &held_then, &held_now)
+        let mut unlinked: Vec<Ends> = more(&ends_then, &held_then, &held_now)
             .into_iter()
             .filter(|(from, to)| after.contains_key(from) && after.contains_key(to))
             .collect();
+        // A link gone one way and new the other is one act, a reversal, and
+        // is said as one, by the ends it had.
+        let mut linked = linked;
+        let mut reversed: Vec<Ends> = Vec::new();
+        unlinked.retain(|&(from, to)| {
+            let Some(back) = linked.iter().position(|&(f, t)| f == to && t == from) else {
+                return true;
+            };
+            linked.remove(back);
+            reversed.push((from, to));
+            false
+        });
         // The links between the same two nodes as before, changed in what
         // they say, how they are drawn or what colour: each looked at on its
         // own, so a link relabelled and recoloured says both.
@@ -1539,6 +1552,9 @@ impl Graph {
         }
         if !unlinked.is_empty() {
             parts.push(edges("disconnected", &unlinked, &before, "edges gone"));
+        }
+        if !reversed.is_empty() {
+            parts.push(edges("reversed", &reversed, &after, "edges reversed"));
         }
         if !relabelled.is_empty() {
             parts.push(edges("relabelled", &relabelled, &after, "edges relabelled"));

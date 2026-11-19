@@ -202,4 +202,39 @@ clickOn ship
 "$V" key delete s
 check canvas-send-burst "$V" expect-screen '^❯.{1,2}graph verify-one — .*removed `ship`'
 
+# An edge turned round, a node dragged out of its group and a group drawn
+# round two nodes, on a graph with a group. `r` twice is the edge as it was,
+# with nothing to send.
+"$V" ask 'Reply with only one mermaid fence and no other text. Frontmatter title: Verify group. Body: flowchart LR, then these statements each on its own line: alpha[alpha] -->|first| beta[beta] ; subgraph grp [Group] ; beta --> gamma[gamma] ; end ; gamma --> delta[delta]. Use no tools.' grouped >/dev/null
+need 'verify-group@1 stored' "$V" expect-label '^assistant: ```mermaid version=verify-group@1$'
+"$V" ask '/graph verify-group' open-grouped >/dev/null
+clickOn first
+"$V" type r
+check canvas-reverse "$V" expect-pane 'beta → alpha'
+check canvas-reverse-pending "$V" expect-pane '1 change · s sends'
+"$V" type r
+check canvas-reverse-back "$V" expect-pane 'alpha → beta'
+check canvas-reverse-back-clean "$V" expect-pane --absent 's sends'
+"$V" type r
+read -r grow gcol < <(at gamma)
+"$V" drag "$((gcol + 1))" "$grow" "$((gcol + 1))" "$((grow + 9))"
+check canvas-regroup "$V" expect-pane '2 changes · s sends'
+# Fitted, since a node cut by the pane's edge is found in the transcript.
+# `m` holds the selection while a second node is clicked, then lets go.
+"$V" type f
+"$V" type m
+clickOn delta
+"$V" type m
+"$V" type g
+check canvas-group-names "$V" expect-pane 'enter  save'
+"$V" type Tail
+"$V" key enter
+check canvas-group "$V" expect-pane '│ Tail'
+"$V" type s
+"$V" key enter
+"$V" wait regrouped >/dev/null
+check canvas-send-reverse "$V" expect-label '^user: graph verify-group@2 — .*reversed `alpha` to `beta`'
+check canvas-send-regroup "$V" expect-label '^user: graph verify-group@2 — .*regrouped `gamma`'
+check canvas-send-group "$V" expect-label '^user: graph verify-group@2 — .*added `Tail`.*regrouped .*`delta`'
+
 finish

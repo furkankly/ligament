@@ -161,15 +161,29 @@ const CONNECT_KEY: &str = "e";
 /// name is being typed.
 const KEYMAP_KEY: &str = "?";
 
+/// Draws a group round the selected nodes, its name open, as `a` adds a node.
+const GROUP_KEY: &str = "g";
+
+/// The room a group keeps round what it holds, as the layout draws one: its
+/// border, then its name and a row under it above, and two cells beside.
+const GROUP_PAD: (f64, f64, f64) = (3.0, 3.0, 2.0);
+
+/// Turns the selected edge to point the other way. An arrow drawn backwards is
+/// the commonest thing wrong with a link, and costs a delete and a new link
+/// without a key.
+const REVERSE_KEY: &str = "r";
+
 /// What [`KEYMAP_KEY`] lists, with what a person edits by first, since a pane too
 /// short for all of it cuts from the end. `s` and `q` are the host's, and listed
 /// here because a person does not care whose they are.
 const KEYMAP: &[(&str, &str)] = &[
     ("a", "add a node, from the selected one"),
     ("click", "select a node or an edge"),
-    ("drag", "move a node"),
+    ("drag", "move a node, into a group or out"),
     ("handle", "drag from one to connect"),
     ("e", "connect from the selected node"),
+    ("r", "reverse the selected edge"),
+    ("g", "group the selected nodes"),
     ("enter", "rename a node, label an edge"),
     ("ctrl+r", "while typing: give it up"),
     ("d", "read or edit a node's detail"),
@@ -435,8 +449,8 @@ impl History {
     }
 }
 
-/// Typing was just committed: a step if it changed anything. A node added and
-/// never named was a change of mind, so it goes, with its edge, and the selection
+/// Typing was just committed: a step if it changed anything. A node or a group
+/// added and never named was a change of mind, so it goes, with its edge, and the selection
 /// goes back to what it was. Only that: the last step would bring back an older
 /// selection, since a selection is no step.
 fn named(history: &mut History, renamed: &Editing, flow: &mut Flow, titles: &mut Titles) {
@@ -451,7 +465,15 @@ fn named(history: &mut History, renamed: &Editing, flow: &mut Flow, titles: &mut
             if !history.now.titles.contains_key(id)
                 && titles.get(id).is_none_or(String::is_empty) =>
         {
-            flow.remove_node(id);
+            // A group never named lets go of what it was drawn round, which
+            // the step before it still has as it was.
+            if flow.nodes().any(|n| n.parent_id.as_deref() == Some(id)) {
+                let viewport = flow.viewport;
+                *flow = history.now.flow.clone();
+                flow.viewport = viewport;
+            } else {
+                flow.remove_node(id);
+            }
             titles.remove(id);
             flow.clear_selection();
             for was in &renamed.selected_before {
@@ -494,7 +516,7 @@ fn edges_as_opened(flow: &Flow) -> HashMap<String, Was> {
 /// What the person has changed since the canvas opened and not yet sent.
 #[derive(Debug, Default, PartialEq)]
 struct Pending {
-    /// Nodes added, renamed, or given another detail.
+    /// Nodes added, renamed, given another detail, or put in another group.
     nodes: HashSet<String>,
     /// Edges added, moved to another node, or given another label.
     edges: HashSet<String>,
@@ -519,6 +541,7 @@ fn pending(flow: &Flow, opened: &Graph, titles: &Titles, was: &HashMap<String, W
             Some(o) => {
                 titles.get(&n.id).is_some_and(|title| *title != o.title)
                     || titles.details.get(&n.id) != o.detail.as_ref()
+                    || regrouped(flow, opened, n, o)
             }
         })
         .map(|n| n.id.clone())
@@ -543,6 +566,16 @@ fn pending(flow: &Flow, opened: &Graph, titles: &Titles, was: &HashMap<String, W
         edges,
         gone: nodes_gone + edges_gone,
     }
+}
+
+/// Whether a node sits in another group than it opened in. One let out by its
+/// group's removal is not: the removal is the change, and is counted.
+fn regrouped(flow: &Flow, opened: &Graph, now: &rataflow::Node<TextContent>, was: &Node) -> bool {
+    let is_let_out = was.parent.as_deref().is_some_and(|group| {
+        let above = opened.nodes.iter().find(|n| n.id == group);
+        flow.node(group).is_none() && above.map(|g| &g.parent) == Some(&now.parent_id)
+    });
+    now.parent_id != was.parent && !is_let_out
 }
 
 /// A colour that stands for a link until its cells are known: the flow draws a
@@ -973,7 +1006,8 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
                                 is_dirty = true;
                                 continue;
                             }
-                            ADD_KEY | DETAIL_KEY | UNDO_KEY | REDO_KEY | "delete" | "backspace" => {
+                            ADD_KEY | GROUP_KEY | DETAIL_KEY | UNDO_KEY | REDO_KEY | "delete"
+                            | "backspace" => {
                                 flow.clear_edge_preview();
                                 connecting = None;
                             }
@@ -1048,6 +1082,24 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
                         is_dirty = true;
                         continue;
                     }
+                    if typed(&event).as_deref() == Some(GROUP_KEY) {
+                        is_dirty |= group(
+                            &mut flow,
+                            &mut editing,
+                            &mut titles,
+                            &classes,
+                            graph,
+                            &options.look,
+                        );
+                        continue;
+                    }
+                    if typed(&event).as_deref() == Some(REVERSE_KEY) {
+                        if reverse_selected(&mut flow) {
+                            history.record(&flow, &titles);
+                            is_dirty = true;
+                        }
+                        continue;
+                    }
                     if typed(&event).as_deref() == Some(KEYMAP_KEY) {
                         screen.shows_keymap = true;
                         is_dirty = true;
@@ -1066,6 +1118,13 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
                     }
                     let response = event.apply_to(&mut flow);
                     crate::input::settle(&mut flow, &response);
+                    let is_dropped = response
+                        .events()
+                        .iter()
+                        .any(|e| matches!(e, rataflow::FlowEvent::NodeDragEnded { .. }));
+                    if is_dropped {
+                        regroup(&mut flow, &history.now.flow);
+                    }
                     let mut is_linked = false;
                     if let Some(from) = connecting.clone() {
                         is_linked = follow(&mut flow, &from, &event, &response);
@@ -1308,6 +1367,127 @@ fn paint(
     let _ = out.flush();
 }
 
+/// Turns the one selected edge to point the other way, and says whether it
+/// did. In place, under the id it has: turned back, it is the edge the canvas
+/// opened with again, and nothing is pending.
+fn reverse_selected(flow: &mut Flow) -> bool {
+    let mut edges = flow.edges().to_vec();
+    let mut selected = edges.iter_mut().filter(|e| e.selected);
+    let (Some(edge), None) = (selected.next(), selected.next()) else {
+        return false;
+    };
+    std::mem::swap(&mut edge.source, &mut edge.target);
+    // A handle is a source or a target, so neither end can keep the one it
+    // had; unnamed, each takes its node's own.
+    edge.source_handle = None;
+    edge.target_handle = None;
+    flow.set_edges(edges).is_ok()
+}
+
+/// Puts what a drag dropped into the group it was dropped in, and takes it
+/// out of one it was dropped outside, and says whether it did either.
+///
+/// By the node's middle and the groups as they stood before the drag, in
+/// `before`: a group grows to hold a node dragged across its border, so by the
+/// time of the drop the node is inside whatever it left. A node that changes
+/// group therefore starts again from `before`, where no group has grown, and
+/// is put where it was dropped.
+fn regroup(flow: &mut Flow, before: &Flow) -> bool {
+    let parent = |id: &str| before.node(id).and_then(|n| n.parent_id.clone());
+    let is_within = |id: &str, group: &str| {
+        let mut at = parent(id);
+        while let Some(up) = at {
+            if up == group {
+                return true;
+            }
+            at = parent(&up);
+        }
+        false
+    };
+    // What the drag moved: in another place and the size it was, where a
+    // group that only grew is another size.
+    let moved: Vec<String> = before
+        .nodes()
+        .filter(|n| {
+            let (Some(was), Some(now)) = (before.node_bounds(&n.id), flow.node_bounds(&n.id))
+            else {
+                return false;
+            };
+            let is_same_size = was.width() == now.width() && was.height() == now.height();
+            is_same_size && (was.x() != now.x() || was.y() != now.y())
+        })
+        .map(|n| n.id.clone())
+        .collect();
+    let is_group = |id: &str| before.nodes().any(|n| n.parent_id.as_deref() == Some(id));
+    let depth = |id: &str| std::iter::successors(parent(id), |up| parent(up)).count();
+    // Each node the drag held, not one carried inside a group that was: where
+    // it was dropped, and the innermost group there.
+    let mut dropped = Vec::new();
+    for id in moved
+        .iter()
+        .filter(|id| !moved.iter().any(|m| is_within(id, m)))
+    {
+        let Some(at) = flow.node_bounds(id) else {
+            continue;
+        };
+        let into = before
+            .nodes()
+            .map(|n| n.id.as_str())
+            .filter(|g| is_group(g) && !moved.iter().any(|m| m == g || is_within(g, m)))
+            .filter(|g| {
+                before
+                    .node_bounds(g)
+                    .is_some_and(|b| b.contains_point(&at.center()))
+            })
+            .max_by_key(|g| depth(g))
+            .map(str::to_string);
+        dropped.push((id.clone(), at, into));
+    }
+    if dropped.iter().all(|(id, _, into)| *into == parent(id)) {
+        return false;
+    }
+
+    let viewport = flow.viewport;
+    let selected_nodes: Vec<String> = flow.selected_nodes().map(|n| n.id.clone()).collect();
+    let selected_edges: Vec<String> = flow.selected_edges().map(|e| e.id.clone()).collect();
+    *flow = before.clone();
+    flow.viewport = viewport;
+    flow.clear_selection();
+    for id in &selected_nodes {
+        flow.select_node(id);
+    }
+    for id in &selected_edges {
+        flow.select_edge(id);
+    }
+    for (id, at, into) in &dropped {
+        // A refusal names a node that is gone or a group inside the node,
+        // and neither is among these.
+        let _ = flow.set_node_parent(id, into.as_deref());
+        let (Some(node), Some(now)) = (flow.node(id), flow.node_bounds(id)) else {
+            continue;
+        };
+        let place = (
+            node.position.x + at.x() - now.x(),
+            node.position.y + at.y() - now.y(),
+        );
+        flow.set_node_position(id, place);
+    }
+    // A node in a group stretches it when dragged past its border, and one in
+    // none has nothing to stretch.
+    let nodes: Vec<_> = flow
+        .nodes()
+        .cloned()
+        .map(|mut n| {
+            if dropped.iter().any(|(id, ..)| *id == n.id) {
+                n.expand_parent = n.parent_id.is_some();
+            }
+            n
+        })
+        .collect();
+    let _ = flow.set_nodes(nodes);
+    true
+}
+
 /// What the strip says of a selected edge: its ends, and its label or how to
 /// give it one, since nothing else says an edge can be labelled.
 fn edge_strip(flow: &Flow, titles: &Titles) -> Option<(String, String)> {
@@ -1355,8 +1535,20 @@ fn harvest(flow: &Flow, opened: &Graph, titles: &Titles, classes: &Classes) -> G
         .rev()
         .map(|e| ((e.from.as_str(), e.to.as_str()), e))
         .collect();
+    let stands = |from: &str, to: &str| {
+        flow.edges()
+            .iter()
+            .any(|e| e.source == from && e.target == to)
+    };
     let drawn = flow.edges().iter().map(|e| {
-        let was = was_edge.get(&(e.source.as_str(), e.target.as_str()));
+        // One turned round keeps what it was drawn with, unless the link it
+        // would take that from still stands and is another.
+        let turned = was_edge
+            .get(&(e.target.as_str(), e.source.as_str()))
+            .filter(|_| !stands(&e.target, &e.source));
+        let was = was_edge
+            .get(&(e.source.as_str(), e.target.as_str()))
+            .or(turned);
         Edge {
             from: e.source.clone(),
             to: e.target.clone(),
@@ -1638,18 +1830,22 @@ fn add(
         _ => None,
     };
     let selected_before = selected.clone();
-    let is_taken = |id: &str| flow.node(id).is_some() || opened.nodes.iter().any(|n| n.id == id);
-    let id = (1..)
-        .map(|i| format!("n{i}"))
-        .find(|id| !is_taken(id))
-        .expect("the numbers do not run out");
+    let id = fresh_id(flow, opened);
     let (x, y) = free_place(flow, from.as_deref(), runs, look);
 
+    // Beside the node it is added from, so in the group that one is in.
+    let group = from
+        .as_deref()
+        .and_then(|id| flow.node(id))
+        .and_then(|n| n.parent_id.clone());
     let mut node = rataflow::Node::from_text(id.as_str(), (x, y), "");
     node.content.border_type = crate::graph::border_of(None);
+    node.expand_parent = group.is_some();
     if flow.add_node(node).is_err() {
         return;
     }
+    // After it is added where it shows, which keeps it there.
+    let _ = flow.set_node_parent(&id, group.as_deref());
     if let Some(source) = from {
         flow.add_edge_from_connection(
             rataflow::Connection {
@@ -1669,6 +1865,100 @@ fn add(
     if let Some(open) = editing {
         open.selected_before = selected_before;
     }
+}
+
+/// An id for a new node. One the graph opened with is not reused, even after
+/// a delete: the send would read the new node as the old one changed.
+fn fresh_id(flow: &Flow, opened: &Graph) -> String {
+    let is_taken = |id: &str| flow.node(id).is_some() || opened.nodes.iter().any(|n| n.id == id);
+    (1..)
+        .map(|i| format!("n{i}"))
+        .find(|id| !is_taken(id))
+        .expect("the numbers do not run out")
+}
+
+/// Draws a group round the selected nodes, with its name open to type, and
+/// says whether it did.
+///
+/// Round nodes that sit side by side, in one group or in none, and the new
+/// group sits there with them: a box round nodes of two groups would have to
+/// take them out of one. Like a node from `a`, it stays out of the history
+/// until it is named, and never named it is gone.
+fn group(
+    flow: &mut Flow,
+    editing: &mut Option<Editing>,
+    titles: &mut Titles,
+    classes: &Classes,
+    opened: &Graph,
+    look: &Look,
+) -> bool {
+    let selected: Vec<String> = flow.selected_nodes().map(|n| n.id.clone()).collect();
+    let parent = |id: &str| flow.node(id).and_then(|n| n.parent_id.clone());
+    let is_carried = |id: &str| {
+        std::iter::successors(parent(id), |up| parent(up)).any(|up| selected.contains(&up))
+    };
+    // What the box is drawn round: not a node inside a group that is too.
+    let held: Vec<String> = selected
+        .iter()
+        .filter(|id| !is_carried(id))
+        .cloned()
+        .collect();
+    let Some(first) = held.first() else {
+        return false;
+    };
+    let around = parent(first);
+    if held.iter().any(|id| parent(id) != around) {
+        return false;
+    }
+    let boxes: Vec<rataflow::Rect> = held.iter().filter_map(|id| flow.node_bounds(id)).collect();
+    let least = |of: &dyn Fn(&rataflow::Rect) -> f64| boxes.iter().map(of).fold(f64::MAX, f64::min);
+    let most = |of: &dyn Fn(&rataflow::Rect) -> f64| boxes.iter().map(of).fold(f64::MIN, f64::max);
+    let (left, top) = (least(&|b| b.x()), least(&|b| b.y()));
+    let (right, bottom) = (most(&|b| b.x() + b.width()), most(&|b| b.y() + b.height()));
+    let (beside, above, below) = GROUP_PAD;
+
+    let id = fresh_id(flow, opened);
+    let mut node = opened.group_node(&Node {
+        id: id.clone(),
+        title: String::new(),
+        detail: None,
+        class: None,
+        depends_on: Vec::new(),
+        shape: None,
+        paint: Default::default(),
+        parent: None,
+    });
+    node.position = rataflow::Position::new(left - beside, top - above);
+    node.width = right - left + 2.0 * beside;
+    node.height = bottom - top + above + below;
+    node.expand_parent = around.is_some();
+    if flow.add_node(node).is_err() {
+        return false;
+    }
+    // Each where it shows, which `set_node_parent` keeps: the box into the
+    // group its nodes were in, then the nodes into the box.
+    let _ = flow.set_node_parent(&id, around.as_deref());
+    for held in &held {
+        let _ = flow.set_node_parent(held, Some(&id));
+    }
+    let nodes: Vec<_> = flow
+        .nodes()
+        .cloned()
+        .map(|mut n| {
+            n.expand_parent |= held.contains(&n.id);
+            n
+        })
+        .collect();
+    let _ = flow.set_nodes(nodes);
+
+    flow.clear_selection();
+    flow.select_node(&id);
+    titles.insert(id, String::new());
+    edit(flow, editing, titles, classes, EDIT_KEY, look);
+    if let Some(open) = editing {
+        open.selected_before = selected;
+    }
+    true
 }
 
 /// The room a new node may come to fill: as wide as a name can wrap at.
@@ -1759,14 +2049,21 @@ fn bring_into_view(flow: &mut Flow, x: f64, y: f64, look: &Look) {
 /// that grew past its border stays clipped until someone says otherwise.
 fn show(flow: &mut Flow, node_id: &str, text: &str, prefix: &str, look: &Look) {
     // A group's size is what it holds, so a rename or a mark changes its
-    // name, one line at its top-left, and leaves the box alone.
+    // name, one line at its top-left, and only widens the box to fit it.
     if flow
         .nodes()
         .any(|n| n.parent_id.as_deref() == Some(node_id))
     {
+        let name = format!("{prefix}{}", text.replace('\n', " "));
+        // At least as wide as its name with a cell either side, inside the
+        // border, as the layout makes one.
+        let room = (name.chars().count() + 4) as f64;
         if let Some(content) = flow.node_content_mut(node_id) {
-            let name = format!("{prefix}{}", text.replace('\n', " "));
             content.text = TextContent::from(name).text;
+        }
+        if let Some(now) = flow.node(node_id).filter(|n| n.width < room) {
+            let height = now.height;
+            flow.set_node_dimensions(node_id, room, height);
         }
         return;
     }
@@ -3171,6 +3468,297 @@ mod tests {
             ci.x() + ci.width() >= lint.x() + lint.width(),
             "{lint:?} is outside {ci:?}"
         );
+    }
+
+    /// A canvas on `GROUPED`, drawn, and the flow as a step would hold it.
+    fn grouped() -> (Graph, Flow, Flow, Titles) {
+        let (graph, mut flow, titles, _) = opened(GROUPED, "missing");
+        render::center(&mut flow);
+        let _ = render::in_area(&mut flow, 70, 40);
+        (graph, flow.clone(), flow, titles)
+    }
+
+    /// Drags a node by its middle, by `(columns, rows)`.
+    fn drag_by(flow: &mut Flow, id: &str, by: (i32, i32)) {
+        let b = flow.node_bounds(id).unwrap();
+        let on = cell(flow, b.x() + b.width() / 2.0, b.y() + b.height() / 2.0);
+        drag(flow, on, (on.0 + by.0, on.1 + by.1));
+    }
+
+    /// Dropped with its middle outside the group as it stood, a node leaves
+    /// it: the group is the size it was, and the node where it was dropped.
+    #[test]
+    fn a_node_dropped_outside_its_group_leaves_it() {
+        let (graph, before, mut flow, titles) = grouped();
+        let ci = before.node_bounds("ci").unwrap();
+        drag_by(&mut flow, "test", (ci.width() as i32 + 6, 0));
+        let dropped = flow.node_bounds("test").unwrap();
+        assert!(flow.node_bounds("ci").unwrap().width() > ci.width());
+
+        assert!(regroup(&mut flow, &before));
+        assert_eq!(flow.node("test").unwrap().parent_id, None);
+        assert_eq!(flow.node_bounds("ci").unwrap(), ci);
+        assert_eq!(flow.node_bounds("test").unwrap(), dropped);
+        assert_eq!(flow.node_bounds("lint"), before.node_bounds("lint"));
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.changes_since(&graph), "regrouped `test`");
+        let changed = pending(&flow, &graph, &titles, &edges_as_opened(&before));
+        assert_eq!(changed.nodes, HashSet::from(["test".to_string()]));
+        assert_eq!(changed.count(), 1);
+    }
+
+    /// Dropped with its middle in a group, a node joins it, and from then on
+    /// stretches it as the nodes it opened with do.
+    #[test]
+    fn a_node_dropped_in_a_group_joins_it() {
+        let (graph, before, mut flow, titles) = grouped();
+        let (ci, ship) = (
+            before.node_bounds("ci").unwrap(),
+            before.node_bounds("ship").unwrap(),
+        );
+        let to = cell(&flow, ci.x() + ci.width() / 2.0, ci.y() + ci.height() / 2.0);
+        let from = cell(
+            &flow,
+            ship.x() + ship.width() / 2.0,
+            ship.y() + ship.height() / 2.0,
+        );
+        drag(&mut flow, from, to);
+        assert!(regroup(&mut flow, &before));
+        let ship = flow.node("ship").unwrap();
+        assert_eq!(ship.parent_id.as_deref(), Some("ci"));
+        assert!(ship.expand_parent);
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.changes_since(&graph), "regrouped `ship`");
+        let text = now.to_mermaid();
+        assert_eq!(crate::read(&text).unwrap().graph.to_mermaid(), text);
+    }
+
+    /// Moved about inside its group, or stretching it a little, a node stays
+    /// in it, and so does a group dragged whole with what it holds.
+    #[test]
+    fn a_node_moved_within_its_group_stays_in_it() {
+        let (graph, before, mut flow, titles) = grouped();
+        drag_by(&mut flow, "test", (2, 0));
+        assert!(!regroup(&mut flow, &before));
+        assert_eq!(flow.node("test").unwrap().parent_id.as_deref(), Some("ci"));
+
+        let (_, before, mut flow, _) = grouped();
+        let ci = before.node_bounds("ci").unwrap();
+        // By its title, the one cell of a group that is not something it holds.
+        let on = cell(&flow, ci.x() + 2.0, ci.y() + 1.0);
+        drag(&mut flow, on, (on.0 + 9, on.1 + 3));
+        assert_ne!(flow.node_bounds("ci"), Some(ci), "the group moved");
+        assert!(!regroup(&mut flow, &before));
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.changes_since(&graph), UNCHANGED);
+    }
+
+    /// A node added from one in a group is beside it, in the group.
+    #[test]
+    fn a_node_added_from_one_in_a_group_is_in_the_group() {
+        let (graph, mut flow, mut titles, look) = opened(GROUPED, "lint");
+        let mut history = History::new(&flow, &titles);
+        let classes = classes_of(&graph);
+        let id = add_named(
+            &mut history,
+            &mut flow,
+            &mut titles,
+            &classes,
+            &graph,
+            &look,
+            "cover",
+        );
+        assert_eq!(flow.node(&id).unwrap().parent_id.as_deref(), Some("ci"));
+        let (ci, new) = (
+            flow.node_bounds("ci").unwrap(),
+            flow.node_bounds(&id).unwrap(),
+        );
+        assert!(ci.contains(&new), "{new:?} is outside {ci:?}");
+        let now = harvest(&flow, &graph, &titles, &classes);
+        assert!(
+            now.to_mermaid().contains("lint --> n1"),
+            "{}",
+            now.to_mermaid()
+        );
+        let text = now.to_mermaid();
+        assert_eq!(crate::read(&text).unwrap().graph.to_mermaid(), text);
+    }
+
+    /// Presses `g` on the selection and types the group's name, as the loop
+    /// does. Answers the group's id, or nothing when no group was drawn.
+    fn group_named(
+        history: &mut History,
+        flow: &mut Flow,
+        titles: &mut Titles,
+        graph: &Graph,
+        name: &str,
+    ) -> Option<String> {
+        let (classes, look) = (classes_of(graph), Look::default());
+        let mut editing = None;
+        if !group(flow, &mut editing, titles, &classes, graph, &look) {
+            return None;
+        }
+        let Some(Typing::Title(id)) = editing.as_ref().map(|e: &Editing| e.target.clone()) else {
+            panic!("a new group opens at its name");
+        };
+        for c in name.chars() {
+            assert!(edit(
+                flow,
+                &mut editing,
+                titles,
+                &classes,
+                &c.to_string(),
+                &look
+            ));
+        }
+        let renamed = editing.clone().unwrap();
+        assert!(edit(flow, &mut editing, titles, &classes, EDIT_KEY, &look));
+        named(history, &renamed, flow, titles);
+        Some(id)
+    }
+
+    /// `g` draws a group round the selected nodes where they stand, named as
+    /// it is made, and it goes out as a subgraph: one step to undo.
+    #[test]
+    fn g_draws_a_named_group_round_the_selected_nodes() {
+        let (graph, mut flow, mut titles, _) = opened(CHAIN, "b");
+        flow.toggle_node_selection("c");
+        let mut history = History::new(&flow, &titles);
+        let stood = [flow.node_bounds("b"), flow.node_bounds("c")];
+
+        let id = group_named(&mut history, &mut flow, &mut titles, &graph, "Build").unwrap();
+        assert_eq!(
+            flow.node("b").unwrap().parent_id.as_deref(),
+            Some(id.as_str())
+        );
+        assert_eq!(
+            flow.node("c").unwrap().parent_id.as_deref(),
+            Some(id.as_str())
+        );
+        assert_eq!(flow.node("a").unwrap().parent_id, None);
+        assert_eq!([flow.node_bounds("b"), flow.node_bounds("c")], stood);
+        let frame = flow.node_bounds(&id).unwrap();
+        for held in stood.iter().flatten() {
+            assert!(frame.contains(held), "{held:?} is outside {frame:?}");
+            assert!(held.y() - frame.y() >= 3.0, "room for its name above");
+        }
+
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        let text = now.to_mermaid();
+        assert!(text.contains("subgraph n1[Build]"), "{text}");
+        assert_eq!(
+            now.changes_since(&graph),
+            "added `Build`; regrouped `b`, `c`"
+        );
+        assert_eq!(crate::read(&text).unwrap().graph.to_mermaid(), text);
+
+        assert!(history.undo(&mut flow, &mut titles));
+        assert!(flow.node(&id).is_none());
+        assert_eq!(flow.node("b").unwrap().parent_id, None);
+        assert!(!history.undo(&mut flow, &mut titles), "it was one step");
+    }
+
+    /// A group never named is gone, and what it was drawn round is as it was,
+    /// selected as it was, with no step to undo.
+    #[test]
+    fn a_group_never_named_leaves_its_nodes_as_they_were() {
+        let (graph, mut flow, mut titles, _) = opened(CHAIN, "b");
+        flow.toggle_node_selection("c");
+        let mut history = History::new(&flow, &titles);
+        let classes = classes_of(&graph);
+        let before = sent(&flow, &graph, &titles, &classes);
+
+        let id = group_named(&mut history, &mut flow, &mut titles, &graph, "").unwrap();
+        assert!(flow.node(&id).is_none());
+        assert_eq!(flow.node("b").unwrap().parent_id, None);
+        assert_eq!(sent(&flow, &graph, &titles, &classes), before);
+        let selected: Vec<&str> = flow.selected_nodes().map(|n| n.id.as_str()).collect();
+        assert_eq!(selected, ["b", "c"]);
+        assert!(!history.undo(&mut flow, &mut titles));
+    }
+
+    /// Round nodes in a group, the new group is in that group; round nodes
+    /// of two groups, or nothing, there is none.
+    #[test]
+    fn g_groups_nodes_that_sit_together_and_no_others() {
+        let (graph, mut flow, mut titles, _) = opened(GROUPED, "lint");
+        flow.toggle_node_selection("test");
+        let mut history = History::new(&flow, &titles);
+        let id = group_named(&mut history, &mut flow, &mut titles, &graph, "Checks").unwrap();
+        assert_eq!(flow.node(&id).unwrap().parent_id.as_deref(), Some("ci"));
+        assert_eq!(
+            flow.node("lint").unwrap().parent_id.as_deref(),
+            Some(id.as_str())
+        );
+        let (ci, frame) = (
+            flow.node_bounds("ci").unwrap(),
+            flow.node_bounds(&id).unwrap(),
+        );
+        assert!(ci.contains(&frame), "{frame:?} is outside {ci:?}");
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(
+            now.changes_since(&graph),
+            "added `Checks`; regrouped `lint`, `test`"
+        );
+
+        let (graph, mut flow, mut titles, _) = opened(GROUPED, "lint");
+        flow.toggle_node_selection("ship");
+        let mut history = History::new(&flow, &titles);
+        assert_eq!(
+            group_named(&mut history, &mut flow, &mut titles, &graph, "x"),
+            None
+        );
+        flow.clear_selection();
+        assert_eq!(
+            group_named(&mut history, &mut flow, &mut titles, &graph, "x"),
+            None
+        );
+    }
+
+    /// A group's name longer than its box widens the box.
+    #[test]
+    fn a_group_is_as_wide_as_its_name() {
+        let (graph, mut flow, mut titles, _) = opened(CHAIN, "b");
+        let mut history = History::new(&flow, &titles);
+        let name = "everything after the parse";
+        let id = group_named(&mut history, &mut flow, &mut titles, &graph, name).unwrap();
+        let frame = flow.node_bounds(&id).unwrap();
+        assert!(frame.width() >= (name.len() + 4) as f64, "{frame:?}");
+    }
+
+    /// `r` turns the selected edge round, with its label and how it is drawn;
+    /// turned back it is the edge it was, and nothing is pending.
+    #[test]
+    fn r_reverses_the_selected_edge_and_again_puts_it_back() {
+        let source = "flowchart LR\n a[a] --> b[b]\n b -.->|then| c[c]\n c --> d[d]\n";
+        let (graph, mut flow, titles, _) = opened(source, "missing");
+        let was = edges_as_opened(&flow);
+        assert!(!reverse_selected(&mut flow), "nothing is selected");
+        let id = flow
+            .edges()
+            .iter()
+            .find(|e| e.source == "b")
+            .unwrap()
+            .id
+            .clone();
+        flow.select_edge(&id);
+
+        assert!(reverse_selected(&mut flow));
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert!(
+            now.to_mermaid().contains("c -.->|then| b"),
+            "{}",
+            now.to_mermaid()
+        );
+        assert_eq!(now.changes_since(&graph), "reversed `b` to `c`");
+        let changed = pending(&flow, &graph, &titles, &was);
+        assert_eq!((changed.edges.len(), changed.count()), (1, 1));
+        assert!(flow.edges().iter().any(|e| e.selected), "still selected");
+
+        assert!(reverse_selected(&mut flow));
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.to_mermaid(), graph.to_mermaid());
+        assert_eq!(pending(&flow, &graph, &titles, &was).count(), 0);
     }
 
     /// Deleting a group removes the box, not what it held: those stay where
