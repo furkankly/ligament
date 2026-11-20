@@ -119,6 +119,8 @@ pub(super) fn parse<'a>(
         let said: Vec<&str> = said.map(|(_, text)| text.as_str()).collect();
         later.details.push((id.clone(), said.join("; ")));
     }
+    // The one place a tool's convention is let in: see `statechart`.
+    super::statechart::supply(&mut graph, &later.classes);
     // Mermaid draws a state in every class it is given, later over earlier,
     // and a node here has one class. So the colours of all of them become the
     // node's own, under any `style` it has, and the last is the class it keeps.

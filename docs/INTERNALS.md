@@ -449,6 +449,33 @@ with nothing left out, writes the same text again, and holds the same nodes
 and edges (in another order: a `[*]` is a node where its first transition is
 written).
 
+### `/statechart`'s colours (`src/mermaid/statechart.rs`)
+
+The one place a tool's convention is read, kept in a file of its own with one
+call into it, from `state::parse` before classes fold. `/statechart` (pstack)
+says what a state is with classes and writes a `classDef` only for `breaks`
+and `mayBreak`; the group colours, `bugPath` and `repeats` are in a
+stylesheet its own renderer's SVG is given, so in the file they are names
+with no colour.
+
+`is_one` recognises its chart by the legend it writes whenever a class is in
+use: a top-level composite `legend` titled `Legend`, holding states named
+`lg0`, `lg1`… and nothing else. For such a chart `supply` defines each class
+of `CLASSES` that is used and not defined, and the rest is the reader's
+ordinary work: the definitions fold into each state, draw, and are written
+back as `classDef` and `style` lines. Any other diagram's `class a teal` is
+left uncoloured.
+
+| Class | Drawn as | Why |
+| :- | :- | :- |
+| `blue` `orange` `purple` `yellow` `teal` `tan` `pink` | the state's text, in that hue at a mid tone | the stylesheet fills the box, and a terminal has no fill; a mid tone reads on a dark ground and a light one |
+| `bugPath` | a blue border (`#1680f3`) | the stylesheet's stroke |
+| `repeats` | a purple border (`#9b35d6`) | the stylesheet's stroke; its dashes have no border here |
+
+A group is `color` alone, never with `fill`: written back and drawn by
+mermaid, text over a fill of its own colour is gone. A state in a group and
+on the bug path keeps both, text and border, as the SVG shows both.
+
 ### The round-trip property
 
 `mermaid::tests::round_trip::what_goes_out_comes_back` generates graphs with

@@ -26,6 +26,7 @@
 //! nobody who can fix it, and what remains still says most of what was meant.
 
 mod state;
+mod statechart;
 
 use crate::graph::{Direction, Edge, Error, Graph, Node};
 use crate::paint::{self, Paint};
