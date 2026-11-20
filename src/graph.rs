@@ -309,6 +309,11 @@ pub(crate) fn border_of(shape: Option<&str>) -> BorderType {
 /// What a node draws like when nothing says otherwise.
 const ORDINARY: BorderType = BorderType::Rounded;
 
+/// The narrowest a node with an edge back to itself is drawn: a top of three
+/// cells between its corners, so the loop lands a cell away from the middle,
+/// where an edge from the rank above does.
+pub(crate) const LOOP_WIDTH: f64 = 7.0;
+
 /// The strokes an edge can be drawn with, and the characters for each:
 /// horizontal, vertical, and corners clockwise from the top left. Dashed lines
 /// have no corner glyphs of their own, so a dotted edge turns on rounded ones.
@@ -795,10 +800,6 @@ impl Graph {
 
     /// Builds a laid-out [`Flow`], with the choices this renderer has settled on.
     ///
-    /// A self-loop is left out of the drawing and kept in the graph: rataflow
-    /// refuses one outright, and `idle --> idle` in a state machine should cost
-    /// its edge, not the drawing.
-    ///
     /// Four choices were measured rather than chosen, and each looks arbitrary
     /// without the comparison that produced it:
     ///
@@ -830,6 +831,12 @@ impl Graph {
     ///   five plans with a label 11 to 12% shorter at three), with no defect,
     ///   bend or crossing more; two let a fan leave its node by the sides.
     pub fn to_flow(&self, look: &Look) -> Result<Flow, Error> {
+        let loops: HashSet<String> = self
+            .edges()
+            .into_iter()
+            .filter(|e| e.from == e.to)
+            .map(|e| e.from)
+            .collect();
         let nodes: Vec<FlowNode<TextContent>> = self
             .nodes
             .iter()
@@ -840,6 +847,10 @@ impl Graph {
                 let mut node = FlowNode::from_text(n.id.as_str(), (0.0, 0.0), Self::label(n, look));
                 node.content.border_type = border_of(n.shape.as_deref());
                 paint_node(&mut node.content, &self.paint_of(n));
+                // A loop's two ends need a top with room for both.
+                if loops.contains(&n.id) {
+                    node.width = node.width.max(LOOP_WIDTH);
+                }
                 if self.direction.is_vertical() && node.width % 2.0 == 0.0 {
                     node.width += 1.0;
                 }
@@ -850,7 +861,6 @@ impl Graph {
         let edges: Vec<FlowEdge<Line>> = self
             .edges()
             .iter()
-            .filter(|e| e.from != e.to)
             .enumerate()
             .map(|(i, e)| {
                 let edge = FlowEdge::new(format!("e{i}"), e.from.as_str(), e.to.as_str());
@@ -1970,8 +1980,6 @@ mod tests {
         assert!(!graph.to_mermaid().contains("nope"));
     }
 
-    /// rataflow refuses a self-loop; the drawing goes on without it and the
-    /// graph keeps it, so it still reaches the model and the next drawing.
     #[test]
     fn an_edge_said_twice_is_one_edge() {
         let graph: Graph = serde_json::from_str(
@@ -1988,14 +1996,18 @@ mod tests {
         );
     }
 
+    /// `idle --> idle` is half of what a state machine says, so it is an edge
+    /// like any other, and its node is wide enough for both its ends.
     #[test]
-    fn a_self_loop_is_kept_but_not_drawn() {
-        let graph = crate::read("flowchart TB\n idle --> idle\n idle --> busy")
+    fn a_self_loop_is_drawn() {
+        let graph = crate::read("flowchart TB\n a --> a\n a --> b")
             .unwrap()
             .graph;
         let flow = graph.to_flow(&Look::default()).expect("draws");
-        assert_eq!(flow.edges().len(), 1);
-        assert!(graph.to_mermaid().contains("idle --> idle"));
+        assert_eq!(flow.edges().len(), 2);
+        assert_eq!(flow.node("a").unwrap().width, LOOP_WIDTH);
+        assert!(flow.node("b").unwrap().width < LOOP_WIDTH);
+        assert!(graph.to_mermaid().contains("a --> a"));
     }
 
     /// A group the graph links takes connections like any node; one whose

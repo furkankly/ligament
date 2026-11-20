@@ -14,6 +14,7 @@ which is stored with the next version number when sent.
 - `canvas-rename` `enter` on a selected node edits its name, `enter` again keeps the edit.
 - `canvas-delete` `delete` removes the selected node.
 - `canvas-connect-key` `e` starts a link from the selected node, and the strip says its ends and what to press; selecting another node aims it, by arrows, `tab` or a click; a click makes it, as does `enter`; `e` again gives it up.
+- `canvas-loop` a link started with `e` and aimed back at its own start, by a click on it or `enter`, is a loop: drawn over its node with ends of its own, and sent as `connected X to X`.
 - `canvas-reverse` `r` turns the selected edge round, the strip saying its ends the other way; `r` again puts it back and nothing is pending.
 - `canvas-regroup` a node dropped with its middle outside its group leaves it, and one dropped in a group joins it. The group's border stays put during the drag, and the strip says `drop to move it out of X` or `drop to move it into X`; a node dropped inside and sticking out grows the group.
 - `canvas-group` `g` draws a group round the selected nodes with its name open, as `a` adds a node; `enter` on no name takes it away again.

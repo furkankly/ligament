@@ -220,9 +220,17 @@ check canvas-reverse-pending "$V" expect-pane '1 change · s sends'
 check canvas-reverse-back "$V" expect-pane 'alpha → beta'
 check canvas-reverse-back-clean "$V" expect-pane --absent 's sends'
 "$V" type r
+# A link aimed back at its own start is a loop: one more change, and the
+# link no longer under way. On `beta`, which the pane shows whole.
+clickOn beta
+"$V" type e
+check canvas-loop-aiming "$V" expect-pane 'beta → …'
+clickOn beta
+check canvas-loop "$V" expect-pane '2 changes · s sends'
+check canvas-loop-made "$V" expect-pane --absent 'to cancel'
 read -r grow gcol < <(at gamma)
 "$V" drag "$((gcol + 1))" "$grow" "$((gcol + 1))" "$((grow + 9))"
-check canvas-regroup "$V" expect-pane '2 changes · s sends'
+check canvas-regroup "$V" expect-pane '3 changes · s sends'
 # Fitted, since a node cut by the pane's edge is found in the transcript.
 # `m` holds the selection while a second node is clicked, and says so; `g`
 # lets go of it, so a node can be dragged again.
@@ -242,5 +250,6 @@ check canvas-group "$V" expect-pane '│ Tail'
 check canvas-send-reverse "$V" expect-label '^user: graph verify-group@2 — .*reversed `alpha` to `beta`'
 check canvas-send-regroup "$V" expect-label '^user: graph verify-group@2 — .*regrouped `gamma`'
 check canvas-send-group "$V" expect-label '^user: graph verify-group@2 — .*added `Tail`.*regrouped .*`delta`'
+check canvas-send-loop "$V" expect-label '^user: graph verify-group@2 — .*connected .*`beta` to `beta`'
 
 finish

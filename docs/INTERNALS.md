@@ -133,8 +133,8 @@ nodes into nesting order.
 2. Then, per node, each `depends_on` id that names a node and whose
    `(from, to)` pair no explicit edge already covers, as a plain directed edge.
 
-A bad id costs its own edge and nothing else. Self-loops survive here; only
-`to_flow` drops them (rataflow refuses them).
+A bad id costs its own edge and nothing else. A self-loop is an edge like any
+other.
 
 ### `check()`: what text could not carry back
 
@@ -518,7 +518,11 @@ as spaces, `TextAnchor::TopLeft`, no background (selected or not),
 of the title plus four. A group that no edge names gets hidden handles (it is
 only a frame); one that edges name takes connections like any node.
 
-**Edges.** Each edge of `edges()` that is not a self-loop becomes
+A node with an edge back to itself is at least `LOOP_WIDTH` (7) wide, so the
+loop lands on its top a cell away from the middle, where an edge from the rank
+above does.
+
+**Edges.** Each edge of `edges()` becomes
 `FlowEdge::new("e{i}", from, to)` with its label and a `route::Line` content.
 A plain directed edge with no stroke and no colour gets `Line::new(None)`.
 Otherwise an `EdgeStyle` is built: stroke colour from `paint::line`, label
@@ -617,6 +621,35 @@ perimeter. So a drag in flight draws plain lines until the next `refresh`.
    obstacles, their borders are laid down as lines (cheap to cross, dear to run
    along), and their name row (`x+2, y+1`, the text width) is an obstacle.
 4. `route_all` searches every edge and places labels.
+
+### Loops (`around`, `beside_loop`)
+
+An edge from a node back to itself is not searched for. It joins nothing and
+goes around nothing, and a search runs it out and back along the lines its
+node's other edges use, where it reads as part of them. `around` gives it one
+shape, on the sides the flow leaves free:
+
+```text
+ running down           running across
+      ╭──╮                 ╭───╮
+      ▼  │ again           ▼   │
+  ╭─────╮ │               ╭─────╮
+  │  A  │─╯               │  A  │
+  ╰─────╯                 ╰─────╯
+```
+
+Running down, it leaves by the right and comes back in at the far end of the
+top. Running across, it leaves and returns by the top, four cells apart. A
+node too narrow for two ends on its top (one a canvas has not widened yet)
+takes the first shape either way.
+
+Loops are laid down before any search. Their cells are closed like a node's,
+and no other edge may begin or end on one, so a loop never shares a run or an
+arrowhead. `beside_loop` places the label beside the loop so its whole line
+stays drawn: right of one that leaves by the side, else above it, ending at
+its far corner, a cell short of that, or centred. When a node, a label or a
+line is in each of those places, the label goes through `place` like any
+other.
 
 ### The search
 
@@ -1139,7 +1172,10 @@ handling, then to rataflow:
   (`preview_to_node`), so the arrows and `tab` are how its end is found.
   `enter` makes it (`finish_connecting`: `complete_edge_preview`, then the
   edge, one undo step), and so does a click on a node, which is the whole
-  answer and needs no `enter`. `e` again gives it up, since Claude Code keeps
+  answer and needs no `enter`. Aimed at its own start, by a click on it or
+  `enter` after `tab` comes back round, it makes a loop, and
+  `widen_for_loop` gives the node the width a drawing gives one with a loop
+  (as `show` does after a rename). `e` again gives it up, since Claude Code keeps
   `esc`; `a`, `d`, `u`, `U` and `delete` end it and then act on the node shown
   selected. A press on a handle starts a link pulled by hand, which replaces
   it. While one is under way the strip is `connecting_strip`: its ends, and
@@ -1260,7 +1296,6 @@ no control line can name a path for the child to write.
 | `Classes` | classes (a flow holds only the glyph and colour) |
 | the opened graph, by id | `detail`, `shape`, node `paint`, `direction`, `classes` |
 | the opened graph, by `(from, to)` | `directed`, `two_way`, `stroke`, edge `paint`; a new edge is a plain arrow |
-| the opened graph | self-loops whose node still stands (never drawn) |
 
 So opening a graph and sending it untouched gives the same `to_mermaid`, the
 same hash and `UNCHANGED` (`an_untouched_graph_comes_back_unchanged`, which
@@ -1544,7 +1579,8 @@ default).
 | normalising is idempotent | `one_graph_has_one_spelling` |
 | `changes_since` is `UNCHANGED` exactly when the hashes agree | `a_change_line_is_silent_only_for_the_same_graph` proptest |
 | a statement mermaid cannot read costs itself and is named in `left` | `parse`'s snapshot-and-restore |
-| a bad edge costs that edge; a self-loop is kept and not drawn | `Graph::edges`, `to_flow` filter, `harvest` loops |
+| a bad edge costs that edge | `Graph::edges` |
+| a loop has ends and cells no other edge uses | `around`, `route_all`'s `looped`; `a_loop_has_its_own_ends_down_and_across` |
 | routes are a function of node places only | `refresh`'s scene hash; `a_node_moved_away_and_back_leaves_its_edges_as_they_were` |
 | an untouched canvas emits the same graph | `Titles`/`Classes` beside the flow; `an_untouched_graph_comes_back_unchanged` |
 | the pane opens on the transcript's drawing | `--fit`; `the_pane_opens_on_the_drawing_the_transcript_showed` |

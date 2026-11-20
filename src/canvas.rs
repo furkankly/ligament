@@ -784,8 +784,8 @@ fn begin_connecting(flow: &mut Flow) -> Option<String> {
         .then(|| from.clone())
 }
 
-/// Points the link at the node now selected, or at nothing when that is its own
-/// start, several nodes or none.
+/// Points the link at the node now selected, its own start included, which
+/// makes a loop, or at nothing when that is several nodes or none.
 ///
 /// The selection is what aims it, so every way of selecting a node, the arrows,
 /// `tab` or a click, is a way of saying where the link goes.
@@ -810,6 +810,7 @@ fn finish_connecting(flow: &mut Flow, from: &str) -> bool {
         return false;
     };
     flow.add_edge_from_connection(connection, crate::route::Line::default());
+    widen_for_loop(flow, from);
     flow.clear_selection();
     flow.select_node(from);
     true
@@ -1654,8 +1655,6 @@ fn edge_strip(flow: &Flow, titles: &Titles) -> Option<(String, String)> {
 /// Topology comes off the flow, because that is where it was edited, and
 /// titles and classes from beside it. `detail` and `shape` do not live in a
 /// flow, so they come from the graph this canvas opened with, matched by id.
-/// Self-loops were never drawn, so they come from there too, for as long as
-/// their node stands.
 fn harvest(flow: &Flow, opened: &Graph, titles: &Titles, classes: &Classes) -> Graph {
     let was: HashMap<&str, &Node> = opened.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
     let nodes = flow
@@ -1707,14 +1706,9 @@ fn harvest(flow: &Flow, opened: &Graph, titles: &Titles, classes: &Classes) -> G
             paint: was.map(|o| o.paint.clone()).unwrap_or_default(),
         }
     });
-    let kept: HashSet<&str> = nodes.iter().map(|n| n.id.as_str()).collect();
-    let loops = opened_edges
-        .iter()
-        .filter(|e| e.from == e.to && kept.contains(e.from.as_str()))
-        .cloned();
     Graph {
         direction: opened.direction,
-        edges: drawn.chain(loops).collect(),
+        edges: drawn.collect(),
         nodes,
         classes: opened.classes.clone(),
         title: opened.title.clone(),
@@ -2214,6 +2208,23 @@ fn show(flow: &mut Flow, node_id: &str, text: &str, prefix: &str, look: &Look) {
     let width = label.lines().map(|l| l.chars().count()).max().unwrap_or(1) as f64 + 2.0;
     let height = label.lines().count().max(1) as f64 + 2.0;
     flow.set_node_dimensions(node_id, width.max(3.0), height);
+    widen_for_loop(flow, node_id);
+}
+
+/// Widens a node with an edge back to itself to the least a drawing gives
+/// one, so a loop made or kept here has the two ends it is sent back with.
+fn widen_for_loop(flow: &mut Flow, node_id: &str) {
+    let loops = flow
+        .edges()
+        .iter()
+        .any(|e| e.source == node_id && e.target == node_id);
+    let narrow = flow
+        .node(node_id)
+        .filter(|n| loops && n.width < crate::graph::LOOP_WIDTH)
+        .map(|n| n.height);
+    if let Some(height) = narrow {
+        flow.set_node_dimensions(node_id, crate::graph::LOOP_WIDTH, height);
+    }
 }
 
 /// The glyph a node is drawn with, from the class it has now.
@@ -2505,6 +2516,29 @@ mod tests {
         assert!(flow.nodes().any(|n| n.id == "a" && n.selected));
         let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
         assert_eq!(now.changes_since(&graph), "connected `a` to `c`");
+    }
+
+    /// A link aimed back at its own start is a loop: half of what a state
+    /// machine says, and until rataflow took one, nothing the canvas could
+    /// make. Its node widens to hold both of the loop's ends.
+    #[test]
+    fn a_link_aimed_at_its_own_start_is_a_loop() {
+        let (graph, mut flow, titles, _) = opened(CHAIN, "a");
+        begin_connecting(&mut flow).expect("a is selected");
+        aim(&mut flow, "a");
+        let said = connecting_strip(&flow, &titles, "a");
+        assert_eq!(said.0, "a → a");
+        assert!(said.1.starts_with("enter to connect"), "{}", said.1);
+
+        assert!(finish_connecting(&mut flow, "a"));
+        assert_eq!(flow.node("a").unwrap().width, crate::graph::LOOP_WIDTH);
+        let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
+        assert_eq!(now.changes_since(&graph), "connected `a` to `a`");
+
+        // And only one: a second is the link that is already there.
+        begin_connecting(&mut flow).expect("a is selected");
+        aim(&mut flow, "a");
+        assert!(!finish_connecting(&mut flow, "a"));
     }
 
     /// A click on a node is where the link goes, with no `enter` after it.
@@ -4394,6 +4428,8 @@ mod tests {
             graph.hash_of(),
             "the same graph keeps its name"
         );
+        let loops = now.edges().iter().filter(|e| e.from == e.to).count();
+        assert_eq!(loops, 1, "a loop is on the drawing, and read off it once");
     }
 
     /// Neither a shape nor an undirected link is in the flow in a form the

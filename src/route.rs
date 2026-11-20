@@ -210,6 +210,7 @@ pub fn refresh(flow: &mut Flow) {
         .iter()
         .filter(|e| !e.hidden)
         .filter_map(|e| {
+            let is_loop = e.source == e.target;
             Some(Wanted {
                 id: e.id.clone(),
                 source: flow.node_bounds(&e.source)?,
@@ -217,9 +218,13 @@ pub fn refresh(flow: &mut Flow) {
                 leave: flow.node(&e.source)?.source_position,
                 land: flow.node(&e.target)?.target_position,
                 label: e.label.clone(),
+                is_loop,
+                // A loop has one shape, so nothing the layout planned moves it.
                 planned: kept(flow, e)
+                    .filter(|_| !is_loop)
                     .and_then(|p| p.at.map(|at| (at.x.floor() as i32, at.y.floor() as i32))),
                 pull: kept(flow, e)
+                    .filter(|_| !is_loop)
                     .map(|p| p.points.iter().map(|q| (q.x, q.y)).collect())
                     .unwrap_or_default(),
             })
@@ -240,6 +245,7 @@ pub fn refresh(flow: &mut Flow) {
         for e in &edges {
             let sides = (outward(e.leave), outward(e.land));
             (&e.id, bits(&e.source), bits(&e.target), sides, &e.label).hash(&mut hasher);
+            e.is_loop.hash(&mut hasher);
             e.planned.hash(&mut hasher);
             for (x, y) in &e.pull {
                 (x.to_bits(), y.to_bits()).hash(&mut hasher);
@@ -309,6 +315,8 @@ struct Wanted {
     leave: HandlePosition,
     land: HandlePosition,
     label: Option<String>,
+    /// From a node back to itself: drawn as [`around`], not searched for.
+    is_loop: bool,
     /// The cell the layout kept for the label, while its nodes are where it
     /// was planned for.
     planned: Option<(i32, i32)>,
@@ -845,14 +853,43 @@ fn route_all(
     // Each with whether it runs through the room the layout kept for its
     // label, which is then where the label goes.
     let mut routes: Vec<Option<(Found, bool)>> = (0..edges.len()).map(|_| None).collect();
+    // Loops first, so every searched route goes around one as it does a node,
+    // and none begins or ends on a cell of one: two edges out of one cell
+    // read as one edge that forks.
+    let mut looped: HashSet<(i32, i32)> = HashSet::new();
+    for (i, e) in edges.iter().enumerate().filter(|(_, e)| e.is_loop) {
+        let route = around(&Cells::of(&e.source), e.leave.is_vertical());
+        grid.draw(&route.cells);
+        for end in [route.cells.first(), route.cells.last()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(c) = grid.index(*end) {
+                grid.ends[c] = true;
+            }
+        }
+        // Closed like a node: a line through a loop this small reads as the
+        // loop going on somewhere.
+        for &cell in &route.cells {
+            if let Some(c) = grid.index(cell) {
+                grid.blocked[c] = true;
+            }
+        }
+        looped.extend(route.cells.iter().copied());
+        routes[i] = Some((route, false));
+    }
     for &i in &order {
         let e = &edges[i];
+        if e.is_loop {
+            continue;
+        }
         // Not into another edge's label room, where an arrowhead would land
         // on a letter, unless every end is in one.
         let mine: HashSet<&(i32, i32)> = rooms[i].iter().collect();
         let clear = |all: Vec<End>| {
             let kept: Vec<End> = all
                 .iter()
+                .filter(|end| !looped.contains(&end.cell))
                 .filter(|end| {
                     mine.contains(&end.cell) || grid.index(end.cell).is_none_or(|c| !grid.rooms[c])
                 })
@@ -914,7 +951,10 @@ fn route_all(
             match e.label.as_deref().and_then(|l| {
                 // The kept room, which the route was found through.
                 let planned = e.planned.filter(|_| *is_through);
-                place(l, cells, planned, &nodes, &labels, &grid)
+                e.is_loop
+                    .then(|| beside_loop(l, cells, route.leave, &nodes, &labels, &grid))
+                    .flatten()
+                    .or_else(|| place(l, cells, planned, &nodes, &labels, &grid))
             }) {
                 Some((at, room, step)) => {
                     labels.push(room);
@@ -931,6 +971,96 @@ fn route_all(
         found.insert(e.id.clone(), (e.source, e.target, path, label_step));
     }
     found
+}
+
+/// The one shape an edge from a node back to itself is drawn in.
+///
+/// A loop joins nothing and goes around nothing, so there is nothing to
+/// search for, and a search runs it out and back along the lines its node's
+/// other edges use, where it reads as part of them. A fixed shape has an end
+/// of its own each way, on the sides the flow leaves free.
+///
+/// Running down, the flow uses the top and bottom: the loop leaves by the
+/// right and comes back in at the top's far end, a cell out from the node.
+/// Running across, it uses the left and right: the loop leaves and returns by
+/// the top, four cells apart. A node too narrow for two ends on its top takes
+/// the first shape either way.
+///
+/// ```text
+///      ╭──╮       ╭───╮
+///      ▼  │       ▼   │
+///  ╭─────╮ │     ╭─────╮
+///  │  A  │─╯     │  A  │
+///  ╰─────╯       ╰─────╯
+/// ```
+fn around(node: &Cells, down: bool) -> Found {
+    let far = (node.x1 - 2).max(node.x0 + 1);
+    let near = (far - 4).max(node.x0 + 1);
+    let (above, top) = (node.y0 - 2, node.y0 - 1);
+    if !down && far - near >= 2 {
+        let mut cells = vec![(far, top)];
+        cells.extend((near..=far).rev().map(|x| (x, above)));
+        cells.push((near, top));
+        return Found {
+            cells,
+            leave: HandlePosition::Top,
+            land: HandlePosition::Top,
+        };
+    }
+    let middle = (node.y0 + node.y1 - 1) / 2;
+    let out = node.x1 + 1;
+    let mut cells = vec![(node.x1, middle)];
+    cells.extend((above..=middle).rev().map(|y| (out, y)));
+    cells.extend((far..out).rev().map(|x| (x, above)));
+    cells.push((far, top));
+    Found {
+        cells,
+        leave: HandlePosition::Right,
+        land: HandlePosition::Top,
+    }
+}
+
+/// Where a loop's label goes: beside the loop, so the whole of its short
+/// line stays drawn. Right of one that leaves by the side, and above any,
+/// ending at its far corner or centred on it; `None` when a node, a label or
+/// a line is in each of those places, and the label is then placed as any
+/// other edge's is.
+fn beside_loop(
+    label: &str,
+    cells: &[(i32, i32)],
+    leave: HandlePosition,
+    nodes: &[Cells],
+    labels: &[Cells],
+    grid: &Grid,
+) -> Option<((i32, i32), Cells, usize)> {
+    let width = label.lines().map(|l| l.chars().count()).max()? as i32;
+    let height = label.lines().count().max(1) as i32;
+    let right = cells.iter().map(|c| c.0).max()?;
+    let left = cells.iter().map(|c| c.0).min()?;
+    let top = cells.iter().map(|c| c.1).min()?;
+    let beside = (leave != HandlePosition::Top).then_some((right + 2, top + 1 - height / 2));
+    let above = [
+        (right + 1 - width, top - height),
+        (right - width, top - height),
+        ((left + right) / 2 - width / 2, top - height),
+    ];
+    let own: HashSet<(i32, i32)> = cells.iter().copied().collect();
+    beside.into_iter().chain(above).find_map(|(x0, y0)| {
+        let room = Cells {
+            x0,
+            y0,
+            x1: x0 + width,
+            y1: y0 + height,
+        };
+        // A cell clear at each end as well: a line against a label's end
+        // reads as part of it.
+        let is_taken = nodes.iter().chain(labels).any(|n| n.overlaps(&room))
+            || (room.y0..room.y1)
+                .flat_map(|y| (room.x0 - 1..room.x1 + 1).map(move |x| (x, y)))
+                .any(|c| !own.contains(&c) && grid.index(c).is_some_and(|i| grid.lines[i] != 0));
+        // rataflow centres each line on the point, and the block of lines on it.
+        (!is_taken).then_some(((x0 + width / 2, y0 + height / 2), room, 1))
+    })
 }
 
 /// Where on its route a label goes: by a cell of the route where the label
@@ -1143,6 +1273,27 @@ mod tests {
         let mut flow = graph.to_flow(&Look::default()).unwrap();
         let drawing = crate::render::natural(&mut flow, &Look::default()).unwrap();
         crate::render::text::emit(&drawing)
+    }
+
+    /// A searched loop ran out and back along its node's other edges, and
+    /// read as the start leading to "again". The fixed shape has an end of
+    /// its own each way, its label beside it, and no other edge on its cells.
+    #[test]
+    fn a_loop_has_its_own_ends_down_and_across() {
+        let trim = |s: String| s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
+        assert_eq!(
+            trim(drawn("flowchart TB\n a --> a\n a -->|again| a2[b]\n")),
+            trim(drawn("flowchart TB\n a -->|again| a2[b]\n a --> a\n")),
+            "the same wherever the loop is said"
+        );
+        let down = trim(drawn("flowchart TB\n s --> a\n a -->|again| a\n a --> b"));
+        for row in ["│ ╭──╮", "▼ ▼  │ again", "│  a  │─╯"] {
+            assert!(down.contains(row), "{row:?} in\n{down}");
+        }
+        let across = trim(drawn("flowchart LR\n s --> a\n a -->|again| a\n a --> b"));
+        for row in ["again", "╭───╮", "▼   │", "▶│  a  │─"] {
+            assert!(across.contains(row), "{row:?} in\n{across}");
+        }
     }
 
     /// A dragged node's edges are routed for where it is mid-drag: rataflow

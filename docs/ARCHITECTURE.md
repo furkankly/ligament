@@ -272,8 +272,8 @@ difference shows in `depends_on`: asked for edges, a model narrates them in
 reading order and emits a chain where the truth is a fan. Asked instead what
 each step waits for, it answers each on its own terms and genuine parallelism
 survives. `Graph::edges()` folds those into the edge list, and a bad id costs
-its own edge and nothing else. A self-loop, which rataflow refuses, is kept in
-the graph and left out of the drawing.
+its own edge and nothing else. An edge from a node back to itself is drawn in
+one fixed shape, with ends no other edge shares.
 
 A mermaid statement the reader cannot read costs itself the same way. Mermaid
 reaches the engine unprompted, in a reply, where a refused drawing's error
