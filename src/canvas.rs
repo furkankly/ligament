@@ -58,7 +58,9 @@ use crate::graph::Flow;
 use rataflow::TextContent;
 use ratatui::style::{Color, Style};
 
-use crate::graph::{Direction, Edge, Error, Graph, Look, Node, UNCHANGED, prefix_of, quoted};
+use crate::graph::{
+    Direction, Edge, Error, Graph, Look, Node, UNCHANGED, fold, prefix_of, quoted, unfold,
+};
 use crate::input::Event;
 use crate::render;
 
@@ -1645,7 +1647,8 @@ fn edge_strip(flow: &Flow, titles: &Titles) -> Option<(String, String)> {
     let ends = format!("{} → {}", named(&edge.source), named(&edge.target));
     let label = edge
         .label
-        .clone()
+        .as_deref()
+        .map(unfold)
         .unwrap_or_else(|| "no label — enter to label".to_string());
     Some((ends, label))
 }
@@ -1699,7 +1702,7 @@ fn harvest(flow: &Flow, opened: &Graph, titles: &Titles, classes: &Classes) -> G
         Edge {
             from: e.source.clone(),
             to: e.target.clone(),
-            label: e.label.clone(),
+            label: e.label.as_deref().map(unfold),
             directed: was.is_none_or(|o| o.directed),
             two_way: was.is_some_and(|o| o.two_way),
             stroke: was.and_then(|o| o.stroke.clone()),
@@ -1867,7 +1870,7 @@ fn edit(
             ([], [edge_id]) => (
                 Typing::Label(edge_id.clone()),
                 flow.edge(edge_id)
-                    .and_then(|e| e.label.clone())
+                    .and_then(|e| e.label.as_deref().map(unfold))
                     .unwrap_or_default(),
             ),
             _ => return false,
@@ -1893,7 +1896,8 @@ fn edit(
                 }
                 // An edge with nothing to say has no label at all.
                 Typing::Label(id) => {
-                    flow.set_edge_label(id, (!typed.is_empty()).then_some(typed));
+                    let drawn = (!typed.is_empty()).then(|| fold(&typed, look.max_label));
+                    flow.set_edge_label(id, drawn);
                 }
                 Typing::Detail(id) if typed.is_empty() => {
                     titles.details.remove(id);
@@ -1922,7 +1926,7 @@ fn show_typing(flow: &mut Flow, open: &Editing, classes: &Classes, look: &Look) 
     let shown = open.shown();
     match &open.target {
         Typing::Title(id) => show(flow, id, &shown, &prefix_for(classes, id), look),
-        Typing::Label(id) => flow.set_edge_label(id, Some(shown)),
+        Typing::Label(id) => flow.set_edge_label(id, Some(fold(&shown, look.max_label))),
         // Typed in a box over the frame, in `paint`: nothing in the flow holds it.
         Typing::Detail(_) => {}
     }
@@ -4419,7 +4423,7 @@ mod tests {
     /// so opening a graph and sending it untouched reported a rename.
     #[test]
     fn an_untouched_graph_comes_back_unchanged() {
-        let source = "flowchart TB\n a[supercalifragilisticexpialidocious] --> b[two  spaces]\n b:::done\n a --> a";
+        let source = "flowchart TB\n a[supercalifragilisticexpialidocious] --> b[two  spaces]\n b:::done\n a --> a\n b -->|the host sends lines or  a write lands| a";
         let (graph, flow, titles, _) = opened(source, "a");
         let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
         assert_eq!(now.changes_since(&graph), UNCHANGED);
@@ -4430,6 +4434,11 @@ mod tests {
         );
         let loops = now.edges().iter().filter(|e| e.from == e.to).count();
         assert_eq!(loops, 1, "a loop is on the drawing, and read off it once");
+        let drawn = flow.edges().iter().find_map(|e| e.label.clone()).unwrap();
+        assert!(
+            drawn.contains('\n'),
+            "the label is drawn wrapped: {drawn:?}"
+        );
     }
 
     /// Neither a shape nor an undirected link is in the flow in a form the

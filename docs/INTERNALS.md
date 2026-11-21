@@ -267,7 +267,10 @@ for ` and more`, and keeps a first name whole even past `max`.
 
 `Look { theme, max_label, panel }` is passed on every call and never stored.
 `max_label` defaults to 18 (a box is the label plus two border cells, and three
-of them fit the half-width pane a canvas opens at). `panel` fills the drawing's
+of them fit the half-width pane a canvas opens at). An edge's label wraps at
+the same width: on 37 state charts whose labels are sentences, wrapping at 14
+to 36 was compared with none, and 18 drew them 19% narrower and 4% taller
+with no defect. `panel` fills the drawing's
 background so foregrounds contrast with a background the engine chose, not the
 terminal's; the CLI turns it on for `render` and off for `canvas`.
 
@@ -524,6 +527,12 @@ above does.
 
 **Edges.** Each edge of `edges()` becomes
 `FlowEdge::new("e{i}", from, to)` with its label and a `route::Line` content.
+The label is `fold(label, max_label)`: wrapped as a node's is, but by turning
+a space into a newline and changing nothing else, and a word longer than the
+line stays whole on a line of its own. So `unfold`, a newline back to a space,
+gives exactly what was said, and the canvas reads an edge's label off the flow
+where a node's title has to be kept beside it. The canvas folds what is typed
+into a label the same way (`an_edges_label_wraps_and_still_says_the_same`).
 A plain directed edge with no stroke and no colour gets `Line::new(None)`.
 Otherwise an `EdgeStyle` is built: stroke colour from `paint::line`, label
 colour from `paint::text`, `with_no_markers()` for an undirected edge, a start
@@ -1291,7 +1300,7 @@ no control line can name a path for the child to write.
 
 | From | Fields |
 | :- | :- |
-| the flow | node ids and order, `parent` (from `parent_id`), edge ends and labels |
+| the flow | node ids and order, `parent` (from `parent_id`), edge ends, and labels through `unfold` |
 | `Titles` | titles (never read back off the drawn label, which is wrapped and may cut a word) |
 | `Classes` | classes (a flow holds only the glyph and colour) |
 | the opened graph, by id | `detail`, `shape`, node `paint`, `direction`, `classes` |

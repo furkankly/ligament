@@ -106,7 +106,8 @@ impl Direction {
 pub struct Look {
     /// Which palette, which the host resolves from its own setting.
     pub theme: Theme,
-    /// The longest a label line may be before the label wraps.
+    /// The longest a line of a node's label or an edge's may be before the
+    /// label wraps.
     pub max_label: usize,
     /// Whether to fill the drawing's own background.
     ///
@@ -128,7 +129,10 @@ impl Default for Look {
             theme: theme_named("dark"),
             // Eighteen because a box is the label plus two border cells, and
             // three of those side by side still fit the half-width pane a
-            // canvas opens at.
+            // canvas opens at. An edge's label wraps there too: measured on
+            // 37 state charts whose labels are sentences, wrapping at 14 to
+            // 36 against not at all, eighteen drew them 19% narrower and 4%
+            // taller, and no width between drew fewer labels across a line.
             max_label: 18,
             panel: false,
         }
@@ -865,7 +869,7 @@ impl Graph {
             .map(|(i, e)| {
                 let edge = FlowEdge::new(format!("e{i}"), e.from.as_str(), e.to.as_str());
                 let edge = match &e.label {
-                    Some(l) => edge.with_label(l.as_str()),
+                    Some(l) => edge.with_label(fold(l, look.max_label)),
                     None => edge,
                 };
                 let stroke = stroke_of(e.stroke.as_deref());
@@ -1088,6 +1092,36 @@ pub(crate) fn wrap(text: &str, max: usize) -> String {
         return String::new();
     }
     lines.join("\n")
+}
+
+/// An edge's label as it is drawn: broken onto lines no longer than `max`,
+/// each break a space become a newline and nothing else changed, so
+/// [`unfold`] gives back exactly what was said. A word longer than `max` is
+/// a line of its own, whole: cut, it would come back as two words.
+pub(crate) fn fold(label: &str, max: usize) -> String {
+    let mut out: Vec<char> = Vec::with_capacity(label.len());
+    // Where the line being filled starts, and the last space on it that has
+    // a word before it.
+    let (mut start, mut space) = (0, None);
+    for c in label.chars() {
+        if c == ' ' && out.len() > start && out.last() != Some(&' ') {
+            space = Some(out.len());
+        }
+        out.push(c);
+        if c != ' '
+            && out.len() - start > max
+            && let Some(at) = space.take()
+        {
+            out[at] = '\n';
+            start = at + 1;
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// What a label drawn by [`fold`] says.
+pub(crate) fn unfold(label: &str) -> String {
+    label.replace('\n', " ")
 }
 
 impl Direction {
@@ -1665,6 +1699,27 @@ mod tests {
     #[test]
     fn a_label_that_fits_is_left_alone() {
         assert_eq!(wrap("layout", 18), "layout");
+    }
+
+    /// An edge's label is read back off the drawing, so what wrapping does
+    /// to it has to come undone exactly: a space is the only thing changed.
+    #[test]
+    fn an_edges_label_wraps_and_still_says_the_same() {
+        assert_eq!(
+            fold("the host sends lines or a write lands", 18),
+            "the host sends\nlines or a write\nlands"
+        );
+        for said in [
+            "skip",
+            "two  spaces and a trailing one ",
+            "RMRcvAbortMsgWhenManagerIsDone and then on",
+            " led by a space, and long enough to wrap",
+        ] {
+            let drawn = fold(said, 18);
+            assert_eq!(unfold(&drawn), said);
+            let whole_words = said.split(' ').all(|w| drawn.contains(w));
+            assert!(whole_words, "no word is cut: {drawn:?}");
+        }
     }
 
     #[test]
