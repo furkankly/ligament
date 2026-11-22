@@ -14,7 +14,8 @@ const LEAST: usize = 24;
 /// The graph as rows no wider than `room`, and the widest of them.
 ///
 /// `drawn` is how wide the narrower drawing came out, which the first row
-/// says: a list in place of a picture needs its reason beside it.
+/// says, with what to do about it: a host asks again when its room changes,
+/// so a window made that wide shows the drawing in the list's place.
 pub fn emit(graph: &Graph, drawn: u16, room: u16) -> (String, u16) {
     let room = usize::from(room).max(LEAST);
     let edges = graph.edges();
@@ -43,7 +44,9 @@ pub fn emit(graph: &Graph, drawn: u16, room: u16) -> (String, u16) {
     say(
         0,
         "",
-        &format!("too wide to draw: {drawn} columns, and {room} here. Listed instead."),
+        &format!(
+            "needs {drawn} columns to draw and has {room}: widen the window and it is drawn. Listed until then."
+        ),
     );
     for (node, depth) in graph.nesting() {
         let indent = depth * 2;
@@ -92,9 +95,9 @@ mod tests {
     #[test]
     fn every_node_is_a_row_with_its_links_under_it() {
         let source = "flowchart LR\n  a[Sign in] -->|ok| b[Issue token]\n  a -.-> c[Ask again]\n  c --> c\n  b <--> d[(Store)]\n  b --- e[Log]\n  b ==> e\n  subgraph Session\n    b\n    d\n  end";
-        let rows = listed(source, 80);
+        let rows = listed(source, 100);
         let expected = "\
-too wide to draw: 200 columns, and 80 here. Listed instead.
+needs 200 columns to draw and has 100: widen the window and it is drawn. Listed until then.
 Sign in
   → Issue token: ok
   ⇢ Ask again

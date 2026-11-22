@@ -28,6 +28,14 @@ grid() {
 }
 "$V" paste "$(grid)" listed >/dev/null
 check draw-listed-links "$V" expect-screen '→ step 6 of chain 7'
-check draw-listed "$V" expect-screen --scroll 4 'too wide to draw: [0-9]+ columns, and 120 here'
+check draw-listed "$V" expect-screen --scroll 4 'needs [0-9]+ columns to draw and has 120'
+
+# The same message in a wider window is the drawing, and the list again in
+# the window it began in: the hook draws for the room there is.
+. "$VERIFY_RUN/run.env"
+rex block call -s "$SESSION" -b "$BLOCK" resize '{"columns":170,"rows":48}' >/dev/null
+check draw-listed-widened "$V" expect-screen '│step 6 of chain 1│ +│step 6 of chain 2│'
+rex block call -s "$SESSION" -b "$BLOCK" resize '{"columns":120,"rows":48}' >/dev/null
+check draw-listed-narrowed "$V" expect-screen '→ step 6 of chain 7'
 
 finish

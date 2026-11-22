@@ -14,6 +14,8 @@ line under the message instead of failing silently.
 - `draw-wide` draws labels in characters two cells wide, as text, with the boxes' borders in line.
 - `draw-listed` a graph too wide to draw both ways round is listed under a line saying so.
 - `draw-listed-links` the list has a row for each link, by the names a drawing shows.
+- `draw-listed-widened` the same message is the drawing once the window is wide enough, 170 columns.
+- `draw-listed-narrowed` and the list again when it is narrowed back.
 - `draw-skill-fires` the model draws, unasked, when an answer turns on several related things.
 
 Checked by `scripts/journeys/drawing.sh`, except `draw-skill-fires`, which is
@@ -45,8 +47,11 @@ Preconditions:
 - **Too wide to draw (`draw-listed`, `draw-listed-links`).** `$V paste` seven
   chains of six steps (`grid` in `scripts/journeys/drawing.sh`), then
   `$V expect-screen '→ step 6 of chain 7'` and
-  `$V expect-screen --scroll 4 'too wide to draw: [0-9]+ columns, and 120 here'`:
+  `$V expect-screen --scroll 4 'needs [0-9]+ columns to draw and has 120'`:
   the list is 78 rows, so its first is pages up.
+  Then resize to 170 columns (`rex block call … resize`) and
+  `$V expect-screen '│step 6 of chain 1│ +│step 6 of chain 2│'`, back to 120 and
+  `$V expect-screen '→ step 6 of chain 7'`.
 - **The skill fires (`draw-skill-fires`).** Launch with
   `$V launch --model default`, then
   `$V ask 'In a typical web app, how do the request handler, the auth check, the cache and the database call each other on a read? Keep it short.' skill`.

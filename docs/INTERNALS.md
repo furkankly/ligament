@@ -897,7 +897,9 @@ and for a terminal's canvas when a frame holds a wide character.
 under each node a row for each link that leaves it: `→` (`⇢` dotted, `⇒`
 thick, `↔` two-way, `─` undirected), the other end by its title, `itself` for
 a loop, then `: label`. A row past the room goes on beneath where its text
-began. The first row says why it is a list, with both widths.
+began. The first row says why it is a list, with both widths, and to widen
+the window: the mod's hook draws for the room it is given each time, so the
+same message is the drawing once there is room, and the list again without.
 
 **`svg::emit(drawing, default_fg, default_bg, fit)`**: one line of SVG
 projected from the cell grid, not from rataflow's geometry, because the host it
