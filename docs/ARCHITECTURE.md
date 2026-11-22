@@ -451,7 +451,8 @@ So `ligament canvas` holds a live `Flow` for as long as the pane is open. Two
 channels, because a child's stdin is written once and closed:
 
 - **In: a Unix socket**, in a directory `mktemp -d` makes private to the
-  user and the host removes when the child exits. The child listens there and
+  user and the host removes when the child exits; a child whose host ended
+  first takes both with it. The child listens there and
   the host posts to it with `$.http.fetch` and a `socketPath`, the one way a
   mod has to reach a running child and be told the message arrived. A post's
   body is lines, `<seq> <verb> [args]`, and its answer says the child's loop

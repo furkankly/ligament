@@ -1230,6 +1230,20 @@ pub fn listen(_: &Path) -> std::io::Result<Receiver<String>> {
     Err(std::io::Error::other("the canvas needs a Unix socket"))
 }
 
+/// Takes away the socket a canvas listened on, and the directory it was in
+/// when that leaves it empty.
+///
+/// The host removes both once the canvas ends, but a host that ended first
+/// removes nothing: a session closed with a canvas open leaves the canvas to
+/// notice and go, and what it listened on with it. The directory goes only
+/// empty, so one made for this socket alone goes and any other stays.
+pub fn forget(path: &Path) {
+    let _ = std::fs::remove_file(path);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir(dir);
+    }
+}
+
 /// Answers every request on one connection until it closes.
 #[cfg(unix)]
 fn serve(stream: std::os::unix::net::UnixStream, heard: &std::sync::mpsc::Sender<String>) {
@@ -4598,6 +4612,38 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A session closed with a canvas open removes nothing, so the canvas
+    /// takes what it listened on with it: the socket, and its directory when
+    /// that was all it held.
+    #[cfg(unix)]
+    #[test]
+    fn a_canvas_that_ends_takes_its_socket_and_its_empty_directory() {
+        let made = |name: &str| {
+            let dir = std::env::temp_dir().join(format!("ligament-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir(&dir).unwrap();
+            dir
+        };
+        let alone = made("alone");
+        let _ = listen(&alone.join("s")).unwrap();
+        forget(&alone.join("s"));
+        assert!(
+            !alone.exists(),
+            "a directory made for the socket goes with it"
+        );
+
+        let shared = made("shared");
+        std::fs::write(shared.join("kept"), "theirs").unwrap();
+        let _ = listen(&shared.join("s")).unwrap();
+        forget(&shared.join("s"));
+        assert!(!shared.join("s").exists());
+        assert!(shared.join("kept").exists(), "anything else there stays");
+        std::fs::remove_dir_all(&shared).unwrap();
+
+        // Called again, or on what was never there, it does nothing.
+        forget(&alone.join("s"));
     }
 
     #[test]

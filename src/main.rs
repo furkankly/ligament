@@ -345,9 +345,11 @@ fn canvas_command(
 ) -> Result<String, String> {
     let path = listen.ok_or("canvas needs --listen PATH")?;
     let graph = read(source).map_err(|e| e.to_string())?.graph;
-    let lines = canvas::listen(std::path::Path::new(path))
-        .map_err(|e| format!("cannot listen at {path}: {e}"))?;
-    canvas::run(&graph, options, &lines).map_err(|e| e.to_string())?;
+    let socket = std::path::Path::new(path);
+    let lines = canvas::listen(socket).map_err(|e| format!("cannot listen at {path}: {e}"))?;
+    let ran = canvas::run(&graph, options, &lines);
+    canvas::forget(socket);
+    ran.map_err(|e| e.to_string())?;
     Ok(String::new())
 }
 
