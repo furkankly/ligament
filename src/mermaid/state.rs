@@ -81,7 +81,8 @@ pub(super) fn parse<'a>(
     // A note written over several lines, and the state it is on.
     let mut note: Option<(String, Vec<&str>)> = None;
 
-    for line in lines {
+    let rows = rows(lines);
+    for line in rows.iter().map(String::as_str) {
         if let Some((id, text)) = note.as_mut() {
             if line == "end note" {
                 reader.details.push((id.clone(), unquote(&text.join(" "))));
@@ -134,6 +135,47 @@ pub(super) fn parse<'a>(
     styles.append(&mut later.styles);
     later.styles = styles;
     finish(graph, later, left)
+}
+
+/// The lines as statements, one a row: a composite's `{` on a line of its
+/// own goes back on the `state` line it opens, and a composite written on one
+/// line, `state P { a --> b }`, is opened, read and closed as three.
+fn rows<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut rows: Vec<String> = Vec::new();
+    for line in lines {
+        // A transition's label and a state's description run to the end of
+        // their line, `%%` and all; only a line with neither ends in a comment.
+        let line = match cut_at_colon(line) {
+            (_, Some(_)) => line,
+            _ => super::uncommented(line),
+        };
+        if line.is_empty() {
+            continue;
+        }
+        let opens = |row: &String| row.starts_with("state ") && !row.ends_with('{');
+        if line == "{" && rows.last().is_some_and(opens) {
+            if let Some(row) = rows.last_mut() {
+                row.push_str(" {");
+            }
+            continue;
+        }
+        let whole = line
+            .strip_suffix('}')
+            .filter(|_| line.starts_with("state "))
+            .and_then(|open| open.split_once('{'))
+            // A brace inside a title's quotes opens nothing.
+            .filter(|(head, _)| head.matches('"').count() % 2 == 0);
+        match whole {
+            Some((head, inside)) => {
+                rows.push(format!("{} {{", head.trim_end()));
+                let said = inside.split(';').map(str::trim).filter(|s| !s.is_empty());
+                rows.extend(said.map(str::to_string));
+                rows.push("}".to_string());
+            }
+            None => rows.push(line.to_string()),
+        }
+    }
+    rows
 }
 
 /// The state a line opens a several-line note on: `note left of id`, with no
@@ -558,6 +600,69 @@ mod tests {
             .iter()
             .map(|e| (e.from.as_str(), e.to.as_str(), e.label.as_deref()))
             .collect()
+    }
+
+    #[test]
+    fn a_composite_opens_on_the_next_line_or_holds_all_on_one() {
+        let usual = whole("stateDiagram-v2\n  state P {\n    a --> b\n  }\n  P --> c").unwrap();
+        for source in [
+            "stateDiagram-v2\n  state P\n  {\n    a --> b\n  }\n  P --> c",
+            "stateDiagram-v2\n  state P { a --> b }\n  P --> c",
+        ] {
+            assert_eq!(whole(source).as_ref(), Some(&usual), "{source}");
+        }
+        let titled = whole("stateDiagram-v2\n  state \"a {b}\" as P").unwrap();
+        assert_eq!(
+            node(&titled, "P").title,
+            "a {b}",
+            "a brace in a title opens nothing"
+        );
+    }
+
+    /// A transition's label runs to the end of its line, so only a line
+    /// without one ends in a comment.
+    #[test]
+    fn a_comment_ends_a_line_that_has_no_label() {
+        let graph = whole("stateDiagram-v2\n  A --> B %% why\n  B --> C: half %% done").unwrap();
+        assert_eq!(
+            edges(&graph),
+            [("A", "B", None), ("B", "C", Some("half %% done"))]
+        );
+        assert_eq!(whole(&graph.to_mermaid()).as_ref(), Some(&graph));
+    }
+
+    /// `end` closes a subgraph in a flowchart and names a state like any
+    /// other here. Written as a flowchart, which a dotted link makes it, the
+    /// state takes an id a flowchart can hold and keeps its name.
+    #[test]
+    fn a_state_may_be_named_end() {
+        let graph = whole("stateDiagram-v2\n  A --> end\n  end --> B\n  class end done").unwrap();
+        assert_eq!(edges(&graph), [("A", "end", None), ("end", "B", None)]);
+        assert_eq!(node(&graph, "end").class.as_deref(), Some("done"));
+        let written = graph.to_mermaid();
+        assert!(written.contains("A --> end\n"), "{written}");
+        assert_eq!(whole(&written).as_ref(), Some(&graph));
+
+        let mut dotted = graph.clone();
+        dotted.edges[0].stroke = Some("dotted".into());
+        let flowchart = whole(&dotted.to_mermaid()).unwrap();
+        assert_eq!(node(&flowchart, "end_").title, "end");
+        assert_eq!(
+            edges(&flowchart),
+            [("A", "end_", None), ("end_", "B", None)],
+            "every mention goes with it"
+        );
+
+        let taken = whole("stateDiagram-v2\n  end_ --> end").unwrap();
+        let mut taken = taken.clone();
+        taken.edges[0].stroke = Some("dotted".into());
+        let ids: Vec<String> = whole(&taken.to_mermaid())
+            .unwrap()
+            .nodes
+            .into_iter()
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(ids, ["end_", "end__"], "an id already taken is passed over");
     }
 
     #[test]

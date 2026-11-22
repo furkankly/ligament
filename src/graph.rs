@@ -619,8 +619,13 @@ impl Graph {
                 ("class", node.class.as_ref()),
                 ("shape", node.shape.as_ref()),
             ];
+            // `end` closes a subgraph and names a state: an id a state
+            // diagram may hold, which `to_mermaid` renames in a flowchart.
+            let is_end_state = |what: &str, name: &str| {
+                what == "node id" && name == "end" && self.diagram == Diagram::State
+            };
             for (what, name) in names {
-                if let Some(name) = name.filter(|n| !is_name(n)) {
+                if let Some(name) = name.filter(|n| !is_name(n) && !is_end_state(what, n)) {
                     return Err(Error::Parse(format!(
                         "`{name}` is not a {what}: use letters, digits, `_` and `-`"
                     )));
@@ -1235,6 +1240,31 @@ impl Graph {
     pub fn to_mermaid(&self) -> String {
         if let Some(state) = self.as_state() {
             return state;
+        }
+        // A state named `end`, in a graph a state diagram can no longer say:
+        // a flowchart reads that word as the close of a subgraph, so the node
+        // goes under the nearest id it can hold, with its name as written.
+        if self.nodes.iter().any(|n| n.id == "end") {
+            let mut id = String::from("end_");
+            while self.nodes.iter().any(|n| n.id == id) {
+                id.push('_');
+            }
+            let renamed = |name: &mut String| {
+                if name == "end" {
+                    name.clone_from(&id);
+                }
+            };
+            let mut graph = self.clone();
+            for node in &mut graph.nodes {
+                renamed(&mut node.id);
+                node.parent.iter_mut().for_each(&renamed);
+                node.depends_on.iter_mut().for_each(&renamed);
+            }
+            for edge in &mut graph.edges {
+                renamed(&mut edge.from);
+                renamed(&mut edge.to);
+            }
+            return graph.to_mermaid();
         }
         let mut out = String::new();
         if let Some(title) = &self.title {

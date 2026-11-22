@@ -45,15 +45,36 @@ pub struct Parsed {
 /// graph, or no node read.
 pub fn parse(src: &str) -> Result<Parsed, Error> {
     let (src, title) = frontmatter(src);
-    let mut lines = src.lines().map(str::trim).filter(|l| !l.is_empty());
+    let mut lines = src
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .peekable();
 
-    let header = lines
-        .next()
-        .ok_or_else(|| Error::Parse("empty input".into()))?;
+    // What stands before the header says nothing of the kind of diagram: a
+    // comment, or an `%%{init: …}%%` directive, which sets a theme. They are
+    // read after it, where a comment may be a node's detail.
+    let mut before = Vec::new();
+    while let Some(comment) = lines.next_if(|l| l.starts_with("%%")) {
+        before.push(comment);
+    }
+    // `graph TD;A-->B;` is a whole diagram on its header's line.
+    let (header, on_its_line) = match lines.next().map(uncommented) {
+        Some(line) => match line.split_once(';') {
+            Some((header, rest)) => (header.trim(), Some(rest.trim())),
+            None => (line, None),
+        },
+        None => return Err(Error::Parse("empty input".into())),
+    };
+    let lines = before
+        .into_iter()
+        .chain(on_its_line.filter(|rest| !rest.is_empty()))
+        .chain(lines);
     let mut words = header.split_whitespace();
     let kind = words.next().unwrap_or("");
     match kind {
-        "flowchart" | "graph" => {}
+        // `-elk` asks mermaid for another layout of the same flowchart.
+        "flowchart" | "graph" | "flowchart-elk" => {}
         // One language under two names: both lex to one token in mermaid's
         // grammar, and `-v2` only ever chose a renderer.
         "stateDiagram" | "stateDiagram-v2" => return state::parse(lines, title),
@@ -82,7 +103,7 @@ pub fn parse(src: &str) -> Result<Parsed, Error> {
     // comment or a `class` statement may come before the node it names.
     let mut later = Later::default();
 
-    for line in lines {
+    for line in lines.map(uncommented) {
         if let Some(rest) = line.strip_prefix("%%") {
             if let Some((id, detail)) = rest.split_once(':') {
                 later
@@ -487,6 +508,36 @@ fn links_in(line: &str) -> Result<Vec<Link>, Error> {
         out.push(link);
     }
     Ok(out)
+}
+
+/// A line without the comment that ends it: `A --> B %% why`. A line that is
+/// all comment is kept, since `%% id: text` is a node's detail. Only a `%%`
+/// after a space, outside a string, a link's `|label|` and any bracket,
+/// starts one, so a label may hold `%%`.
+///
+/// Mermaid reads this in a state diagram and refuses the whole flowchart for
+/// it; here the statement before it is read in either.
+pub(super) fn uncommented(line: &str) -> &str {
+    if line.starts_with("%%") {
+        return line;
+    }
+    let mut is_quoted = false;
+    let mut depth = 0usize;
+    let mut was_space = false;
+    for (at, c) in line.char_indices() {
+        match c {
+            '"' | '|' => is_quoted = !is_quoted,
+            _ if is_quoted => {}
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' => depth = depth.saturating_sub(1),
+            '%' if was_space && depth == 0 && line[at..].starts_with("%%") => {
+                return line[..at].trim_end();
+            }
+            _ => {}
+        }
+        was_space = c.is_whitespace();
+    }
+    line
 }
 
 /// Where `pattern` first occurs in `text` outside a `"…"` string.
@@ -1237,6 +1288,56 @@ mod tests {
     fn a_diagram_that_is_not_a_node_graph_is_refused_by_name() {
         let err = parse("sequenceDiagram\nA->B: hi").unwrap_err();
         assert!(format!("{err}").contains("sequenceDiagram"), "{err}");
+    }
+
+    /// What stands before the header is no diagram type: a comment, or the
+    /// directive that sets a theme. Each cost the whole drawing.
+    #[test]
+    fn a_comment_or_a_directive_may_come_before_the_header() {
+        let plain = whole("flowchart LR\n a --> b").unwrap();
+        for before in [
+            "%% the login flow",
+            "%%{init: {\"theme\": \"dark\"}}%%",
+            "%% one\n%%{init: {'theme':'base'}}%%",
+        ] {
+            let read = whole(&format!("{before}\nflowchart LR\n a --> b"));
+            assert_eq!(read.as_ref(), Some(&plain), "after {before:?}");
+        }
+        let detailed = whole("%% a: said before the header\nflowchart LR\n a --> b").unwrap();
+        assert_eq!(
+            detailed.nodes[0].detail.as_deref(),
+            Some("said before the header"),
+            "a detail is a detail wherever its comment stands"
+        );
+    }
+
+    #[test]
+    fn a_whole_diagram_reads_from_its_headers_line() {
+        let graph = whole("graph TD;A-->B;B-->C;").unwrap();
+        assert_eq!(graph.direction, Direction::TopToBottom);
+        assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
+        assert!(whole("flowchart LR;\n a --> b").is_some());
+    }
+
+    #[test]
+    fn another_layout_asked_for_is_the_same_flowchart() {
+        assert_eq!(
+            whole("flowchart-elk LR\n a --> b"),
+            whole("flowchart LR\n a --> b")
+        );
+    }
+
+    /// Mermaid refuses a flowchart for this, whole; the statement before the
+    /// comment is read, and a `%%` inside a label is the label's.
+    #[test]
+    fn a_comment_after_a_statement_costs_nothing() {
+        let graph = whole("flowchart LR %% across\n a --> b %% first\n b --> c").unwrap();
+        assert_eq!(graph.direction, Direction::LeftToRight);
+        assert_eq!(graph.edges.len(), 2);
+        let kept = whole("flowchart LR\n a[50 %% done] -->|x %% y| b[\"q %% r\"]").unwrap();
+        assert_eq!(kept.nodes[0].title, "50 %% done");
+        assert_eq!(kept.nodes[1].title, "q %% r");
+        assert_eq!(kept.edges[0].label.as_deref(), Some("x %% y"));
     }
 
     #[test]

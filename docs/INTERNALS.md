@@ -283,12 +283,21 @@ JSON (deserialized, then `check`ed, `left` empty); anything else is mermaid.
 ### What it reads
 
 - YAML frontmatter between leading `---` lines is stripped (`strip_frontmatter`).
-- The header is `flowchart` or `graph`, read here, or `stateDiagram` or
+- Lines starting `%%` before the header, a comment or an `%%{init: …}%%`
+  directive, are set aside and read after it, where `%% id: text` is a
+  detail: they say nothing of the diagram's type.
+- The header is `flowchart`, `graph` or `flowchart-elk` (the same flowchart,
+  asking mermaid for another layout), read here, or `stateDiagram` or
   `stateDiagram-v2`, handed to `mermaid/state.rs` (below); any other diagram
-  type is refused by name (`unsupported diagram type`). Direction
+  type is refused by name (`unsupported diagram type`). The header ends at a
+  `;`, and what follows on its line is the first statement, so
+  `graph TD;A-->B;` is a whole diagram. Direction
   `TB`/`TD`/`BT`/`LR`/`RL`; anything else is left out (`drawn top to bottom`).
 - Lines are trimmed and blank ones skipped. A line starting `%%` is a comment;
-  `%% id: text` is recorded as a detail.
+  `%% id: text` is recorded as a detail. A comment after a statement,
+  `A --> B %% why`, is cut from it (`uncommented`): a `%%` after a space,
+  outside a string, a link's `|label|` and any bracket. Mermaid refuses the
+  whole flowchart for one.
 - Each other line is split into statements at top-level `;` (`split_top`,
   which ignores separators inside `"…"` and inside `[]`, `()`, `{}`).
 
@@ -402,7 +411,7 @@ shares `declare`, `read_styling` (`class`, `classDef`, `style`), `unquote` and
 | `a --> b`, `a --> b: label` | a directed edge; the label is everything after the first `:` that is not part of `:::` |
 | `[*]` | before the arrow, the node `<scope>_start` (title `●`, shape `start`); after it, `<scope>_end` (`◉`, `stop`). The scope is the innermost open composite, or `root` |
 | `id: text`, `state "text" as id` | the state's title the first time; detail after that |
-| `state id {` … `}` | a group: the id is pushed on `later.open`, so states first mentioned inside sit in it |
+| `state id {` … `}` | a group: the id is pushed on `later.open`, so states first mentioned inside sit in it. The `{` may stand on the next line, and `state id { a --> b }` on one line is read as its three (`rows`) |
 | `state id <<choice>>`, `<<fork>>`, `<<join>>` (and `[[…]]`) | shape `diam`, `fork`, `fork` |
 | `note left of id: text`, or several lines to `end note` | the state's detail |
 | `--` | counts a region in the open composite: a `[*]` after it is `<scope>_start2`, so regions do not share a start |
@@ -412,6 +421,14 @@ shares `declare`, `read_styling` (`class`, `classDef`, `style`), `unquote` and
 
 `state`, `note`, `class` and the rest are keywords only when a statement
 follows: before `-->` or `:`, or alone, the word is a state's id.
+
+A state may be named `end`: `Graph::check` lets a state diagram's node hold
+the id no flowchart's can, since `end` closes a subgraph there. When such a
+graph has to be written as a flowchart, `to_mermaid` writes that node as
+`end_` (or the next id not taken) with its name as its title, in every edge
+and statement that mentions it. A comment ends only a line
+with no `:` text, since a transition's label and a state's description run to
+the end of their line, `%%` included.
 
 A state's details, further descriptions then notes in the order written, are
 joined with `; ` into the one line a detail is. A state named in more than one
