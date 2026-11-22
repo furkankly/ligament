@@ -18,7 +18,7 @@
     "maxLabel": {
       "type": "number",
       "title": "label width",
-      "description": "Characters a node's label may take before it wraps onto another line",
+      "description": "Cells a label may take before it wraps onto another line; a character drawn two cells wide counts as two",
       "default": 18
     },
     "carry": {

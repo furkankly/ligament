@@ -76,6 +76,18 @@ Then add the mod: point Claude Code at `mod/`, or install the plugin from this
 repo. It needs `ligament` on `PATH`, or the path set in the plugin's `binary`
 option.
 
+### Options
+
+Set them with `/plugin configure ligament` in Claude Code; all four are
+optional.
+
+| Option | Default | What it is for |
+| :- | :- | :- |
+| `binary` | `ligament` | The engine the mod runs: a name on `PATH`, or a path to it. |
+| `theme` | `auto` | The palette drawings use. `auto` follows Claude Code's own theme; `light` or `dark` says which outright. |
+| `maxLabel` | `18` | How many cells wide a label may be before it wraps onto another line, from 6 to 80. A character drawn two cells wide counts as two. |
+| `carry` | on | Whether a compaction adds the message that carries each graph's versions over it (see [Across a compaction](#across-a-compaction)). |
+
 ## Use
 
 ```bash
@@ -156,7 +168,8 @@ else. The usual way to keep something across a compaction is to archive the
 transcript before it runs and inject it back afterwards; that means reading
 the transcript file and keeping a store outside the session, which this
 plugin does neither of. A compaction run by a subagent is left alone. To turn
-this off, set the plugin's `carry` option to false.
+this off, turn off the plugin's `carry` option (`/plugin configure ligament`):
+graphs from before a compaction can then no longer be opened or continued.
 
 ## Testing
 
