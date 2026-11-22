@@ -283,6 +283,7 @@ pub fn refresh(flow: &mut Flow) {
     // A group's name is text on its first row inside, a cell in from the
     // border, and kept clear like any node's: an edge through it would run
     // over the letters.
+    let named = boxes.len();
     for n in flow.nodes().filter(|n| groups.contains(n.id.as_str())) {
         let Some(b) = flow.node_bounds(&n.id) else {
             continue;
@@ -293,7 +294,7 @@ pub fn refresh(flow: &mut Flow) {
             Dimensions::new(width, 1.0),
         ));
     }
-    let mut found = route_all(&boxes, &frames, &edges);
+    let mut found = route_all(&boxes, &boxes[named..], &frames, &edges);
     for (id, content) in flow.edges_content_mut() {
         content.route = found
             .remove(id)
@@ -774,8 +775,12 @@ impl Pull {
 }
 
 /// A route for every edge, by id, with the two boxes it was searched between.
+///
+/// `names` are the boxes that are a group's name: in the way like the rest,
+/// and text besides, which a label keeps its air from.
 fn route_all(
     boxes: &[Rect],
+    names: &[Rect],
     frames: &[Rect],
     edges: &[Wanted],
 ) -> HashMap<String, (Rect, Rect, Option<Path>, usize)> {
@@ -931,7 +936,9 @@ fn route_all(
         routes[i] = route;
     }
 
-    let mut labels: Vec<Cells> = Vec::new();
+    // A group's name counts among the labels placed so far: beside it with
+    // no air, a label reads as part of the name, `CIfirst`.
+    let mut labels: Vec<Cells> = names.iter().map(Cells::of).collect();
     for (i, e) in edges.iter().enumerate() {
         let path = routes[i].as_ref().map(|(route, is_through)| {
             let cells = &route.cells;
@@ -1294,6 +1301,30 @@ mod tests {
         let across = trim(drawn("flowchart LR\n s --> a\n a -->|again| a\n a --> b"));
         for row in ["again", "╭───╮", "▼   │", "▶│  a  │─"] {
             assert!(across.contains(row), "{row:?} in\n{across}");
+        }
+    }
+
+    /// A group's name is text, and a label against it reads as part of it:
+    /// `CIfirst`. With the node above moved down until the edge's middle is
+    /// on the name's row, the label keeps its air from the name as it does
+    /// from another label.
+    #[test]
+    fn a_label_keeps_clear_of_a_groups_name() {
+        let source =
+            "flowchart TB\n a[start] -->|first| b\n subgraph CI\n b[build] --> c[test]\n end";
+        let graph = crate::read(source).unwrap().graph;
+        let look = Look::default();
+        for (dx, dy) in (-8..=8).flat_map(|dx| (0..=5).map(move |dy| (dx, dy))) {
+            let mut flow = graph.to_flow(&look).unwrap();
+            let at = flow.node_bounds("a").unwrap();
+            flow.set_node_position("a", (at.x() + f64::from(dx), at.y() + f64::from(dy)));
+            let drawing = crate::render::natural(&mut flow, &look).unwrap();
+            let text = crate::render::text::emit(&drawing);
+            let row = text.lines().find(|l| l.contains("CI")).unwrap();
+            assert!(
+                !row.contains("CIfirst") && !row.contains("CI first"),
+                "moved by {dx},{dy}:\n{text}"
+            );
         }
     }
 

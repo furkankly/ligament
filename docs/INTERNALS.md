@@ -739,7 +739,8 @@ where `lost` counts its own line's cells covered beyond the straight run it sits
 on, `cut` counts other lines under it, `touching` counts other lines against its
 ends (`╭──rcv ACK┼╯` reads as one), and `unclear` counts other lines in the gap
 beside a side-placed label. Two columns of air keep `via uses` from reading as a
-phrase. A label always lands on or beside its own line, never where rataflow
+phrase, and a group's name counts among the labels for it: with none, `first`
+beside `CI` reads `CIfirst`. A label always lands on or beside its own line, never where rataflow
 would put it unasked. The step that placed it is recorded on `Route::label_step`
 for the corpus measure.
 
