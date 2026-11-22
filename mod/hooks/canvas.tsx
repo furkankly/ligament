@@ -189,7 +189,7 @@ const Canvas: ClientModule<CanvasProps, CanvasState> = (props, surface) => {
     // a grid of box drawing comes apart.
     return Box({
       flexDirection: 'column',
-      width: '100%',
+      width: props.fills ? '100%' : props.columns,
       height: props.rows,
       overflow: 'hidden',
       children: rows.map(row =>

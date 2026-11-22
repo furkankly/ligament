@@ -5,9 +5,10 @@
 //! A colour is `0x00RRGGBB`, or [`DEFAULT_COLOR`] where the terminal decides.
 //!
 //! The host refuses a frame whole if any cell is not a printable, single-width
-//! BMP character, so anything else becomes a space. Only what this renderer
-//! draws is expected — box drawing, braille, blocks, ASCII — and a wide glyph in
-//! a node's label is replaced rather than measured.
+//! BMP character. What this renderer draws of its own is all that: box
+//! drawing, braille, blocks. A label can hold anything, so a caller asks
+//! [`holds`] first, and a drawing with a wide character in it, Chinese or an
+//! emoji, goes out as text instead.
 
 use ratatui::style::Color;
 
@@ -31,7 +32,26 @@ impl std::fmt::Display for Cells {
     }
 }
 
-/// Packs the drawing's cells.
+/// Whether the encoding can say this drawing: every cell a glyph one cell
+/// wide, of one character, in the BMP.
+pub fn holds(drawing: &Drawing) -> bool {
+    let area = drawing.area;
+    let fits = |symbol: &str| {
+        let mut chars = symbol.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => (c as u32) <= 0xFFFF && crate::graph::columns(symbol) == 1,
+            (None, _) => true,
+            _ => false,
+        }
+    };
+    (area.y..area.y + area.height).all(|y| {
+        (area.x..area.x + area.width)
+            .all(|x| drawing.buffer.cell((x, y)).is_none_or(|c| fits(c.symbol())))
+    })
+}
+
+/// Packs the drawing's cells. A glyph the encoding cannot say is a space:
+/// [`holds`] is how a caller knows there is none.
 pub fn emit(drawing: &Drawing) -> Cells {
     let area = drawing.area;
     let count = area.width as usize * area.height as usize;

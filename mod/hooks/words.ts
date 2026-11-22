@@ -7,12 +7,21 @@
  * sources are told apart and never shown, its title, one line about it, and
  * what of the mermaid it left out of the drawing, if anything.
  */
-export type Described = { hash: string; about: string; title?: string; left?: string }
+export type Described = {
+  hash: string
+  about: string
+  title?: string
+  left?: string
+  /** How wide the picture's rows are, when the picture is text. */
+  columns?: number
+}
 
 /**
  * Reads the engine's answer: `hash <g…>` first, then `title <text>` when the
  * graph has one, `about <line>`, and `left <what>` when something was left
- * out; then, from `render --hash`, the picture.
+ * out; then, from `render --hash`, the picture, with `columns <n>` before it
+ * when it is text. The engine counts those, since a character can be two
+ * cells wide and only it knows which.
  */
 export function readDescribed(stdout: string): { said?: Described; body: string } {
   const lines = stdout.split('\n')
@@ -20,13 +29,17 @@ export function readDescribed(stdout: string): { said?: Described; body: string 
   const said: Record<string, string> = {}
   let read = 0
   for (const line of lines) {
-    const key = ['hash', 'title', 'about', 'left'].find(k => line.startsWith(`${k} `))
+    const key = ['hash', 'title', 'about', 'left', 'columns'].find(k => line.startsWith(`${k} `))
     if (key === undefined || said[key] !== undefined) break
     said[key] = line.slice(key.length + 1).trim()
     read += 1
   }
   const { hash, title, about, left } = said
-  return { said: { hash: hash ?? '', title, about: about ?? '', left }, body: lines.slice(read).join('\n') }
+  const columns = Number(said.columns)
+  return {
+    said: { hash: hash ?? '', title, about: about ?? '', left, ...(Number.isInteger(columns) ? { columns } : {}) },
+    body: lines.slice(read).join('\n'),
+  }
 }
 
 /**

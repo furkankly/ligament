@@ -586,7 +586,7 @@ async function frameFor(
     if (exitCode !== 0) {
       error = `exit ${exitCode}: ${(stderr || stdout).trim().slice(0, 80)}`
     } else {
-      const read = readFrame(kind, body)
+      const read = readFrame(kind, body, said?.columns)
       frame = read.frame
       error = read.error ?? error
     }
@@ -617,7 +617,9 @@ async function send($: EngineInterface, lines: readonly string[]) {
 
 /** What the overlay is handed for a frame: its grid, and the frame itself when it draws one. */
 function overlayProps(shown: NonNullable<typeof frame>): CanvasProps {
-  const fills = shown.kind !== 'cells'
+  // The desktop's cells are measured, so a picture there fills the pane's
+  // width; a terminal's are the cells the frame was drawn in.
+  const fills = canvasSurface === 'desktop'
   return shown.kind === 'runs'
     ? { columns: shown.columns, rows: shown.rows, fills, runs: shown.picture, seq: shown.seq }
     : { columns: shown.columns, rows: shown.rows, fills }
@@ -1403,8 +1405,10 @@ export const register: Register = (on, options) => {
       // as wide as the slot and as tall as its proportions make it there.
       const { Svg } = $.ui.resolve(e)
       picture = <Svg key="graph" source={shown.picture} alt="graph canvas" />
-    } else if (e.surface === 'desktop' && shown.kind === 'runs') {
-      // The overlay draws it, in the cells it takes the pointer in.
+    } else if (shown.kind === 'runs') {
+      // The overlay draws it, in the cells it takes the pointer in: on the
+      // desktop, and in a terminal for a frame a Raster cannot hold, one
+      // with a character two cells wide in it.
       picture = null
     } else {
       return <Text dimColor>this canvas started on another surface — run /graph again here</Text>

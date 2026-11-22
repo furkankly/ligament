@@ -845,28 +845,51 @@ nodes (an edge routed around the outermost node would otherwise be cut off on an
 odd pane). Deferred, because rataflow applies it at render time after
 `set_canvas_area`, so it uses the real pane size.
 
+### Text is measured in cells
+
+`graph::columns(text)` is how many cells a line takes: two for a character a
+terminal draws wide, most of Chinese, Japanese and Korean and many emoji.
+Everything that makes room for text asks it, and nothing counts characters:
+`wrap` and `fold` (a line of eighteen cells is nine wide characters), a
+group's least width, a label's room in the router, a node resized on the
+canvas, and the strip. ratatui measures the same way, so a node sized by
+`Node::from_text` already fits its label.
+
+A wide character holds one cell of the buffer and blanks the next.
+`render::glyphs(drawing, y)` reads a row as its glyphs, passing over the cells
+a wide one covers, and every emitter that writes text reads a row through it:
+read cell by cell, `登录` came out `登 录 ` and pushed the border after it two
+cells right.
+
 ### Emitters
 
 **`text::emit`**: the rows of `area`, each trailing-trimmed, leading and
 trailing blank rows dropped, joined by `\n`. No colour. This is `render --text`
-and the mod's `Code` element.
+and the mod's `Code` element. With `--hash`, `render` writes `columns <n>`
+before the rows, the drawing's width, which a host cannot count without
+knowing which characters are wide.
 
 **`cells::emit`**: Claude Code's `Raster` encoding. For each cell in row-major
 order, three little-endian `u32`s `[codePoint, fg, bg]`; a colour is
 `0x00RRGGBB`, or `DEFAULT_COLOR` (`0x01000000`) for `Reset`, meaning the
 terminal's own. Named and indexed colours are converted through an xterm-256
-table (16 named, the 6×6×6 cube, 24 greys). A code point that is a control
-character or outside the BMP becomes a space, since the host refuses a frame
-whole for one bad cell. The bytes are standard padded base64 (hand-written, to
+table (16 named, the 6×6×6 cube, 24 greys). The host refuses a frame whole
+for a cell that is not one printable, single-width BMP character, so
+`cells::holds(drawing)` says whether the encoding can say a drawing, and one
+with a wide character or one past the BMP is answered as text instead:
+`render --cells` writes `columns <n>` and the rows, and a canvas writes that
+frame as runs. Such a drawing shown in a terminal has no colour in the
+transcript, `Code` having none. The bytes are standard padded base64 (hand-written, to
 keep the dependency count). `Display` gives `<columns> <rows> <base64>`, which
 is `render --cells`.
 
 **`runs::emit`**: one line of JSON, an array of rows, each an array of
 `[text, fg, bg]` runs of cells sharing colours; a colour is `#rrggbb` or `""`
-for the host's own. The empty symbol of a wide glyph's second half is skipped,
-control characters become spaces, and a trailing blank run with no background is
+for the host's own. A row is read through `glyphs`, control characters become
+spaces, and a trailing blank run with no background is
 dropped. For the desktop, whose `Client` draws `mono` text in the face it
-measures cells in, so a text picture lines up with the pointer by construction.
+measures cells in, so a text picture lines up with the pointer by construction;
+and for a terminal's canvas when a frame holds a wide character.
 
 **`svg::emit(drawing, default_fg, default_bg, fit)`**: one line of SVG
 projected from the cell grid, not from rataflow's geometry, because the host it
@@ -888,8 +911,10 @@ for text and cells, so the engine decides whether to turn the graph; SVG gets no
 room because a picture scales to its column. It records the room per source in
 `drawnIn`, and a canvas later opened on that source passes `--fit <room>` so
 the pane lays it out the same way round the transcript drew it, rather than
-judging by the narrower pane. A frame wider than the room after that is not
-drawn; the fence shows as source with a line under it saying
+judging by the narrower pane. `readFrame` takes rows for cells only when the
+engine said `columns`, which is how it says a drawing has a wide character
+in it. A frame wider than the room after that is not drawn; the
+fence shows as source with a line under it saying
 `not drawn — too wide for this terminal`.
 
 ## 6. Fences: what counts as a graph in a message
@@ -1637,7 +1662,7 @@ session. The mod's own calls, as `register.tsx` makes them:
 
 ```bash
 # A fence as the transcript draws it, in a room of 100 columns: the header
-# the mod reads (`hash`, `title`, `about`, `left`), then the rows.
+# the mod reads (`hash`, `title`, `about`, `left`, `columns`), then the rows.
 ligament render --text --hash --columns 100 --theme dark --max-label 18 graph.mmd
 
 # The same as the terminal's cells, and unpacked to see them: each cell is

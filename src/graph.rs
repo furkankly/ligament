@@ -794,7 +794,7 @@ impl Graph {
         }
         // At least as wide as its name with a cell either side, inside the
         // border; the layout takes this as the least a group may be.
-        node.width = (title.chars().count() + 4) as f64;
+        node.width = (columns(&title) + 4) as f64;
         node.parent_id = n.parent.clone();
         node
     }
@@ -1068,7 +1068,18 @@ pub(crate) fn hidden_handle(flow: &Flow, id: &str) -> Option<HandleStyle> {
     )
 }
 
-/// A label broken onto lines no longer than `max`, at spaces where it can be.
+/// How many cells across `text` takes on one line: two for a character a
+/// terminal draws wide, as most of Chinese, Japanese and Korean is and many
+/// emoji are, none for one that joins the character before it.
+///
+/// Everything that makes room for text asks this, and nothing counts
+/// characters: a box sized by the count draws its right border through a
+/// wide label's second half.
+pub(crate) fn columns(text: &str) -> usize {
+    ratatui::text::Line::raw(text).width()
+}
+
+/// A label broken onto lines no wider than `max` cells, at spaces where it can be.
 ///
 /// Greedy and word-aware, with one exception: a single word longer than `max`
 /// is cut, because an unbroken identifier would otherwise widen the box as far
@@ -1081,15 +1092,20 @@ pub(crate) fn wrap(text: &str, max: usize) -> String {
     for word in text.split_whitespace() {
         let mut word = word;
         // A word that cannot fit on any line is cut across lines.
-        while word.chars().count() > max {
+        while columns(word) > max {
             if !line.is_empty() {
                 lines.push(std::mem::take(&mut line));
             }
+            // As many characters as fit, and one at least: a character
+            // wider than a line still has to go somewhere.
+            let mut across = 0;
             let cut = word
                 .char_indices()
-                .nth(max)
-                .map(|(i, _)| i)
-                .unwrap_or(word.len());
+                .find(|(at, c)| {
+                    across += columns(c.encode_utf8(&mut [0; 4]));
+                    across > max && *at > 0
+                })
+                .map_or(word.len(), |(at, _)| at);
             lines.push(word[..cut].to_string());
             word = &word[cut..];
         }
@@ -1097,9 +1113,9 @@ pub(crate) fn wrap(text: &str, max: usize) -> String {
             continue;
         }
         let would_be = if line.is_empty() {
-            word.chars().count()
+            columns(word)
         } else {
-            line.chars().count() + 1 + word.chars().count()
+            columns(&line) + 1 + columns(word)
         };
         if would_be > max && !line.is_empty() {
             lines.push(std::mem::take(&mut line));
@@ -1124,20 +1140,24 @@ pub(crate) fn wrap(text: &str, max: usize) -> String {
 /// a line of its own, whole: cut, it would come back as two words.
 pub(crate) fn fold(label: &str, max: usize) -> String {
     let mut out: Vec<char> = Vec::with_capacity(label.len());
-    // Where the line being filled starts, and the last space on it that has
-    // a word before it.
-    let (mut start, mut space) = (0, None);
+    // How many cells the line being filled takes, and the last space on it
+    // that has a word before it, with the cells up to and past it.
+    let mut across = 0;
+    let mut start = 0;
+    let mut space: Option<(usize, usize)> = None;
     for c in label.chars() {
         if c == ' ' && out.len() > start && out.last() != Some(&' ') {
-            space = Some(out.len());
+            space = Some((out.len(), across + 1));
         }
         out.push(c);
+        across += columns(c.encode_utf8(&mut [0; 4]));
         if c != ' '
-            && out.len() - start > max
-            && let Some(at) = space.take()
+            && across > max
+            && let Some((at, before)) = space.take()
         {
             out[at] = '\n';
             start = at + 1;
+            across -= before;
         }
     }
     out.into_iter().collect()
@@ -1751,6 +1771,45 @@ mod tests {
 
     /// A graph that asks for no colour is drawn in the palette's one grey for
     /// lines, handles included: none shows as a brighter notch in its border.
+    /// Room is made in cells, and a character can take two of them.
+    #[test]
+    fn text_is_measured_in_cells_wherever_room_is_made_for_it() {
+        assert_eq!(columns("login"), 5);
+        assert_eq!(columns("café"), 4);
+        assert_eq!(columns("登录"), 4);
+        assert_eq!(columns("ok ✅"), 5);
+
+        // Eighteen cells a line, which is nine wide characters and not eighteen.
+        let wrapped = wrap("認証グループを確認するステップです", 18);
+        assert!(wrapped.lines().count() > 1, "{wrapped}");
+        assert!(wrapped.lines().all(|l| columns(l) <= 18), "{wrapped}");
+        assert_eq!(
+            wrapped.replace('\n', ""),
+            "認証グループを確認するステップです"
+        );
+        assert_eq!(
+            wrap("登录 用户 验证 完成 发送", 9),
+            "登录 用户\n验证 完成\n发送"
+        );
+        assert_eq!(
+            wrap("a wider than the line 录", 1).lines().last(),
+            Some("录")
+        );
+
+        let folded = fold("検証する 送信する 完了する", 18);
+        assert_eq!(folded, "検証する 送信する\n完了する");
+        assert_eq!(unfold(&folded), "検証する 送信する 完了する");
+
+        let source = "flowchart TB\n subgraph 認証グループ\n  a\n end";
+        let graph = crate::read(source).unwrap().graph;
+        let flow = graph.to_flow(&Look::default()).unwrap();
+        let group = flow.node_bounds("認証グループ").unwrap();
+        assert!(
+            group.width() >= 16.0,
+            "a name of twelve cells and two either side"
+        );
+    }
+
     #[test]
     fn a_plain_graph_is_drawn_in_the_line_grey_and_nothing_else() {
         let cells = lines_of("flowchart LR\n a[parse] --> b{valid?}\n b --> c[(store)]\n");

@@ -792,7 +792,7 @@ fn route_all(
         .iter()
         .map(|e| match (e.planned, e.label.as_deref()) {
             (Some((x, y)), Some(label)) => {
-                let width = label.lines().map(|l| l.chars().count()).max().unwrap_or(0) as i32;
+                let width = label.lines().map(crate::graph::columns).max().unwrap_or(0) as i32;
                 let height = label.lines().count().max(1) as i32;
                 let (x0, y0) = (x - width / 2, y - height / 2);
                 (y0..y0 + height)
@@ -1041,7 +1041,7 @@ fn beside_loop(
     labels: &[Cells],
     grid: &Grid,
 ) -> Option<((i32, i32), Cells, usize)> {
-    let width = label.lines().map(|l| l.chars().count()).max()? as i32;
+    let width = label.lines().map(crate::graph::columns).max()? as i32;
     let height = label.lines().count().max(1) as i32;
     let right = cells.iter().map(|c| c.0).max()?;
     let left = cells.iter().map(|c| c.0).min()?;
@@ -1088,7 +1088,7 @@ fn place(
     grid: &Grid,
 ) -> Option<((i32, i32), Cells, usize)> {
     let lines: Vec<&str> = label.lines().collect();
-    let width = lines.iter().map(|l| l.chars().count()).max()? as i32;
+    let width = lines.iter().map(|l| crate::graph::columns(l)).max()? as i32;
     let height = lines.len() as i32;
     let middle = cells.len() / 2;
     // rataflow centres each line on the point, and the block of lines on it.
@@ -1748,7 +1748,7 @@ mod corpus {
                 }
             }
             if let Some(label) = edge.label.as_deref() {
-                let width = label.lines().map(|l| l.chars().count()).max().unwrap_or(0) as i32;
+                let width = label.lines().map(crate::graph::columns).max().unwrap_or(0) as i32;
                 let height = label.lines().count().max(1) as i32;
                 let (x, y) = (path.label_position.x as i32, path.label_position.y as i32);
                 let (x0, y0) = (x - width / 2, y - height / 2);

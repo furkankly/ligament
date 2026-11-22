@@ -30,13 +30,26 @@ export function kindFor(surface: string): Frame['kind'] {
   return 'rows'
 }
 
-/** The widest row of a drawn graph, in columns. */
+/**
+ * The widest row of a drawn graph, in characters: its columns when no
+ * character in it is wide, and what there is to go by when the engine did
+ * not say.
+ */
 export function widthOf(text: string): number {
   return text.split('\n').reduce((w, line) => Math.max(w, [...line].length), 0)
 }
 
-/** The picture `render` answered, after its header, as a frame of `kind`. */
-export function readFrame(kind: Frame['kind'], body: string): Drawn {
+/** Packed cells as `render --cells` writes them: `<columns> <rows> <base64>`, one line. */
+const CELLS = /^(\d+) (\d+) ([A-Za-z0-9+/]+=*)$/
+
+/**
+ * The picture `render` answered, after its header, as a frame of `kind`.
+ *
+ * Asked for cells, the engine answers rows when a grid of cells cannot say
+ * the drawing, a label in Chinese or an emoji being two cells wide: `columns`
+ * is then the width it counted, and the frame is rows.
+ */
+export function readFrame(kind: Frame['kind'], body: string, columns?: number): Drawn {
   if (kind === 'svg') {
     const svg = body.trim()
     // The viewBox is ten units a column, which is all the width check needs.
@@ -44,17 +57,15 @@ export function readFrame(kind: Frame['kind'], body: string): Drawn {
     if (svg.startsWith('<svg') && Number.isInteger(columns)) return { frame: { kind, columns, svg } }
     return { error: 'the renderer answered no svg' }
   }
-  if (kind === 'cells') {
-    const [c, r, cells] = body.trim().split(' ')
-    const columns = Number(c)
-    const rows = Number(r)
-    if (cells && Number.isInteger(columns) && Number.isInteger(rows)) {
-      return { frame: { kind, columns, rows, cells } }
-    }
-    return { error: 'the renderer answered no cells' }
+  const cells = kind === 'cells' ? body.trim().match(CELLS) : null
+  if (cells) {
+    return { frame: { kind: 'cells', columns: Number(cells[1]), rows: Number(cells[2]), cells: cells[3] ?? '' } }
   }
+  // Rows where cells were asked for only when the engine says so, by saying
+  // how wide they are: anything else there is an answer gone wrong.
+  if (kind === 'cells' && columns === undefined) return { error: 'the renderer answered no cells' }
   const text = body.replace(/\n+$/, '')
-  if (text) return { frame: { kind, columns: widthOf(text), text } }
+  if (text) return { frame: { kind: 'rows', columns: columns ?? widthOf(text), text } }
   return { error: 'the renderer drew nothing' }
 }
 

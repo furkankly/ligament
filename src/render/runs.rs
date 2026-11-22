@@ -24,11 +24,7 @@ pub fn emit(drawing: &Drawing) -> String {
     let rows: Vec<Value> = (area.y..area.y + area.height)
         .map(|y| {
             let mut runs: Vec<(String, String, String)> = Vec::new();
-            for x in area.x..area.x + area.width {
-                let Some(cell) = drawing.buffer.cell((x, y)) else {
-                    continue;
-                };
-                // The second half of a wide glyph has no symbol of its own.
+            for (_, cell) in super::glyphs(drawing, y) {
                 let glyph = cell.symbol();
                 if glyph.is_empty() {
                     continue;

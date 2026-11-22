@@ -36,6 +36,12 @@ test("the engine's answer about a graph is read line by line, and the picture is
   expect(body).toBe('10 3 QUJD\n')
 })
 
+test('a picture in text comes with how wide its rows are', () => {
+  const { said, body } = readDescribed('hash g1a2b3c\nabout 2 nodes\ncolumns 10\n╭────────╮\n')
+  expect(said?.columns).toBe(10)
+  expect(body).toBe('╭────────╮\n')
+})
+
 test('a graph with no title and nothing left out says neither', () => {
   const { said, body } = readDescribed('hash g1a2b3c\nabout 3 nodes\n')
   expect(said).toEqual({ hash: 'g1a2b3c', title: undefined, about: '3 nodes', left: undefined })

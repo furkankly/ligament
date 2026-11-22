@@ -178,6 +178,29 @@ fn draw(flow: &mut Flow, area: Rect, buffer: &mut Buffer) {
     }
 }
 
+/// The glyphs of one row, each with the column it starts in.
+///
+/// A character drawn two cells wide holds one cell of the buffer and leaves
+/// the next blank, so a row read cell by cell says it with a space after it
+/// and comes out a cell too long for each. Every emitter that writes text
+/// reads a row here.
+pub(crate) fn glyphs(
+    drawing: &Drawing,
+    y: u16,
+) -> impl Iterator<Item = (u16, &ratatui::buffer::Cell)> {
+    let area = drawing.area;
+    let mut covered = 0;
+    (area.x..area.x + area.width).filter_map(move |x| {
+        let cell = drawing.buffer.cell((x, y))?;
+        if covered > 0 {
+            covered -= 1;
+            return None;
+        }
+        covered = crate::graph::columns(cell.symbol()).saturating_sub(1);
+        Some((x, cell))
+    })
+}
+
 /// Draws at 1:1 into room enough for anything the edges do, and finds the ink:
 /// the buffer, the room, and the cells inked, or `None` when nothing drew.
 fn inked(flow: &mut Flow) -> Option<(Buffer, Rect, Rect)> {
@@ -190,7 +213,7 @@ fn inked(flow: &mut Flow) -> Option<(Buffer, Rect, Rect)> {
         .iter()
         .filter_map(|e| e.label.as_deref())
         .flat_map(str::lines)
-        .map(|l| l.chars().count())
+        .map(crate::graph::columns)
         .max()
         .unwrap_or(0) as f64;
     let (pad_x, pad_y) = (
@@ -267,8 +290,15 @@ pub fn in_area_with_strip(
                 for (i, line) in lines.iter().take(room).enumerate() {
                     let row = graph_rows + 2 + i as u16;
                     if i + 1 == room && lines.len() > room {
-                        let keep = room_across.saturating_sub(cut.chars().count());
-                        let line: String = line.chars().take(keep).collect();
+                        let keep = room_across.saturating_sub(crate::graph::columns(cut));
+                        let mut across = 0;
+                        let line: String = line
+                            .chars()
+                            .take_while(|c| {
+                                across += crate::graph::columns(c.encode_utf8(&mut [0; 4]));
+                                across <= keep
+                            })
+                            .collect();
                         let line = format!("{}{cut}", line.trim_end());
                         buffer.set_stringn(1, row, line, room_across, text);
                     } else {
@@ -345,7 +375,7 @@ pub fn bar_note(drawing: &mut Drawing, flow: &Flow, words: &str, colour: impl Fn
     let Some(row) = area.height.checked_sub(STRIP_ROWS).filter(|row| *row > 0) else {
         return;
     };
-    let width = words.chars().count() as u16;
+    let width = crate::graph::columns(words) as u16;
     let Some(left) = area.width.checked_sub(width + 1) else {
         return;
     };

@@ -34,6 +34,17 @@ test('cells are read as their size and their packing', () => {
   expect(readFrame('cells', '').error).toBe('the renderer answered no cells')
 })
 
+test('asked for cells, rows are taken when the engine says how wide they are', () => {
+  // A label two cells a character: four characters and two borders, ten columns.
+  const rows = '╭────────╮\n│登录用户│\n╰────────╯'
+  expect(readFrame('cells', `${rows}\n`, 10)).toEqual({ frame: { kind: 'rows', columns: 10, text: rows } })
+  expect(readFrame('rows', rows, 10).frame?.columns).toBe(10)
+  // Unsaid, the width is the characters there are, which is short for these.
+  expect(readFrame('rows', '│登录用户│').frame?.columns).toBe(6)
+  expect(readFrame('cells', rows).error).toBe('the renderer answered no cells')
+  expect(readFrame('cells', '\n', 10).error).toBe('the renderer drew nothing')
+})
+
 test('a picture is read with its width from the viewBox, ten units a column', () => {
   const svg = '<svg viewBox="0 0 420 180" xmlns="http://www.w3.org/2000/svg"></svg>'
   expect(readFrame('svg', `\n${svg}\n`)).toEqual({ frame: { kind: 'svg', columns: 42, svg } })

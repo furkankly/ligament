@@ -1416,8 +1416,11 @@ fn paint(
                 },
             )
         }
-        Picture::Runs => render::runs::emit(&drawing),
-        Picture::Cells => render::cells::emit(&drawing).base64,
+        // A grid of cells cannot say a character two cells wide, so a frame
+        // with one, a label in Chinese or an emoji, goes as text for as long
+        // as it holds one: a host tells the two apart by how a frame starts.
+        Picture::Cells if render::cells::holds(&drawing) => render::cells::emit(&drawing).base64,
+        Picture::Runs | Picture::Cells => render::runs::emit(&drawing),
     };
     let area = drawing.area;
     let frame = format!("{} {} {mode} {picture}", area.width, area.height);
@@ -2209,7 +2212,7 @@ fn show(flow: &mut Flow, node_id: &str, text: &str, prefix: &str, look: &Look) {
         let name = format!("{prefix}{}", text.replace('\n', " "));
         // At least as wide as its name with a cell either side, inside the
         // border, as the layout makes one.
-        let room = (name.chars().count() + 4) as f64;
+        let room = (crate::graph::columns(&name) + 4) as f64;
         if let Some(content) = flow.node_content_mut(node_id) {
             content.text = TextContent::from(name).text;
         }
@@ -2227,7 +2230,7 @@ fn show(flow: &mut Flow, node_id: &str, text: &str, prefix: &str, look: &Look) {
     }
     // Sized as `Node::from_text` sizes one: the widest line plus its borders,
     // and a row per line.
-    let width = label.lines().map(|l| l.chars().count()).max().unwrap_or(1) as f64 + 2.0;
+    let width = label.lines().map(crate::graph::columns).max().unwrap_or(1) as f64 + 2.0;
     let height = label.lines().count().max(1) as f64 + 2.0;
     flow.set_node_dimensions(node_id, width.max(3.0), height);
     widen_for_loop(flow, node_id);

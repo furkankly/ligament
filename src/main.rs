@@ -42,9 +42,12 @@ reads stdin when no file is given.
              and a third, `left <what> · <what>`, when mermaid it could not
              read was left out of the graph
   --hash     prefixes render's output with those lines, so a caller that
-             draws a graph learns what it is without parsing it twice
+             draws a graph learns what it is without parsing it twice,
+             and with `columns <n>` when what follows is text, its width
   --columns  the room the drawing has: one wider than that is drawn the
              other way round as well, and the narrower kept
+  --cells    answers text where cells cannot say the drawing: a label
+             with a character two cells wide
   fences  takes a JSON array of message texts; answers one array per text
           of its pieces in order, { kind: prose, text } or { kind: graph,
           fence, body, version?, parent? }, which join back to the text
@@ -215,7 +218,11 @@ fn render_command(
     let graph = parsed.graph;
     let (flow, drawing) =
         render::natural_within(&graph, look, columns).map_err(|e| e.to_string())?;
-    let picture = if wants_cells {
+    // A grid of cells holds one glyph a cell, so a drawing with a character
+    // two cells wide in it, a label in Chinese or an emoji, is answered as
+    // text whatever was asked for: the rows, and how wide they are, which a
+    // host cannot count without knowing which characters are wide.
+    let picture = if wants_cells && render::cells::holds(&drawing) {
         render::cells::emit(&drawing).to_string()
     } else if wants_svg {
         let palette = flow.theme.palette();
@@ -226,7 +233,11 @@ fn render_command(
             render::svg::Fit::Natural,
         )
     } else {
-        render::text::emit(&drawing)
+        let rows = render::text::emit(&drawing);
+        match wants_hash {
+            true => format!("columns {}\n{rows}", render::text::columns(&drawing)),
+            false => rows,
+        }
     };
     Ok(match name {
         Some(name) => name + &picture,
