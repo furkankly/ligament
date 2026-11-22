@@ -23,7 +23,7 @@ const BEFORE = [
 ]
 const SUMMARY = said('user', 'The conversation so far: a flow was drawn.')
 
-type Asked = { instructions?: string; history?: { text: string; model: boolean; plan: boolean }[] }
+type Asked = { instructions?: string; history?: { text: string; model: boolean}[] }
 
 /** Core summarizing, keeping `kept` of the messages it was given. */
 function compacts(on: On, asked: Asked, kept: string[] = []) {
@@ -53,7 +53,7 @@ test('the carry goes after the summary, from every graph the conversation held',
 
   expect(result.messages?.map(m => m.text)).toEqual([SUMMARY.text, CARRIED])
   expect(result.messages?.[1]?.role).toBe('user')
-  expect(asked.history).toEqual([{ text: V1, model: true, plan: false }])
+  expect(asked.history).toEqual([{ text: V1, model: true }])
   expect(asked.instructions, 'the summarizer is told the graphs are carried').toContain(
     'do not copy a fence',
   )

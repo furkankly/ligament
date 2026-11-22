@@ -73,7 +73,6 @@ type Stored = {
   title?: string
   source: string
   about: string
-  inPlan: boolean
   /** Nothing was built on it yet. */
   end: boolean
   /** The version its graph's name alone names, as `parent=login-flow` does. */
@@ -86,7 +85,6 @@ type Listed = {
   parent?: string
   title?: string
   body: string
-  plan?: boolean
   end: boolean
   newest: boolean
 }
@@ -153,35 +151,6 @@ async function piecesOf($: EngineInterface, texts: string[]): Promise<Piece[][]>
 /** The graph pieces of a text, in order. */
 function graphsOf(pieces: Piece[]): Extract<Piece, { kind: 'graph' }>[] {
   return pieces.filter((p): p is Extract<Piece, { kind: 'graph' }> => p.kind === 'graph')
-}
-
-/**
- * The tool a plan is presented with. Its graphs are versions like any
- * message's, so one can be opened and edited before the plan is approved.
- */
-const PLAN_TOOL = 'ExitPlanMode'
-
-/**
- * What plan mode's reminder gains: a plan's diagram goes in a fence, where it
- * is drawn, rather than drawn by hand.
- *
- * Said where plan mode reads, because the skill does not reach it: offered in
- * ten plans whose steps were not a line, it was loaded in none, while thirteen
- * of twenty such plans drew their steps by hand in box drawing, skill or not.
- * So this says the format, which the model lacked, and leaves *when* to it.
- * `TB` because a plan drawn `LR` measured 140 to 212 columns, and `TD` 41 to 81.
- */
-const PLAN_DIAGRAMS =
-  'When the plan\'s steps are not a straight line (some run in parallel, one waits on others, ' +
-  'a step branches), show them as a ```mermaid block starting `flowchart TB` in the plan, not ' +
-  'drawn by hand with box-drawing characters or ASCII arrows: the block is laid out and drawn ' +
-  'for the user, who can open and edit it before approving. Title each node with the short ' +
-  'name of its step. A plan that is a straight sequence needs no diagram; a numbered list is it.'
-
-/** The plan a plan call presented. */
-function planText(input: unknown): string {
-  const plan = (input as { plan?: unknown } | undefined)?.plan
-  return typeof plan === 'string' ? plan : ''
 }
 
 /** The text a tool result carries, whether it came as a string or as blocks. */
@@ -315,7 +284,6 @@ async function graphsIn($: EngineInterface, mayAsk: boolean): Promise<Stored[]> 
         title: listed.title,
         source: listed.body,
         about: said?.about ?? '',
-        inPlan: listed.plan ?? false,
         end: listed.end,
         newest: listed.newest,
       })
@@ -482,9 +450,6 @@ let filled: { line: string; graph: string } | undefined
  * picture: a send gives back only what the canvas holds.
  */
 let openedLeft: string | undefined
-
-/** Whether that graph is part of a plan, which the agent revises rather than answers. */
-let openedInPlan = false
 
 /** What a version's label looks like, so a path is not mistaken for one. */
 const VERSION_SHAPE = /^[a-z0-9-]+@[1-9][0-9]*$/
@@ -891,9 +856,6 @@ async function fillPrompt($: EngineInterface, payload: string) {
     return
   }
   const changed = typeof emitted.changes === 'string' && emitted.changes ? emitted.changes : 'edited'
-  // A plan's graph is changed by revising the plan, prose and all, and
-  // presenting it again: the agent writes the plan, so it stays one piece.
-  const where = openedInPlan ? ', a graph in your plan' : ''
   // The version that already holds this content, the opened one first, as the
   // engine takes a graph drawn again.
   const kept = await graphsIn($, true)
@@ -901,7 +863,7 @@ async function fillPrompt($: EngineInterface, payload: string) {
   const same = kept.find(g => g.version === openedVersion && holds(g)) ?? [...kept].reverse().find(holds)
   if (same !== undefined) {
     filled = undefined
-    await $.prompt.fill({ text: `graph ${same.version} — ${changed}${where}`, mode: 'replace' })
+    await $.prompt.fill({ text: `graph ${same.version} — ${changed}`, mode: 'replace' })
     $.ui.toast(
       same.version === openedVersion
         ? `ligament: no changes to ${same.version}, so the prompt names it — send it or edit it`
@@ -915,8 +877,8 @@ async function fillPrompt($: EngineInterface, payload: string) {
     // version, and so neither is what it became.
     const name = openedVersion?.slice(0, openedVersion.lastIndexOf('@'))
     const line = name
-      ? `graph ${name} — ${changed} (parent ${openedVersion})${where}`
-      : `graph — ${changed}${where}`
+      ? `graph ${name} — ${changed} (parent ${openedVersion})`
+      : `graph — ${changed}`
     const parent = openedVersion ? ` parent=${openedVersion}` : ''
     filled = { line, graph }
     await $.prompt.fill({
@@ -1245,104 +1207,6 @@ async function draw($: EngineInterface, e: any, next: (input: unknown) => unknow
 }
 
 /**
- * A plan's text with each graph that draws in place of its fence, under its
- * version, and the versions.
- *
- * Text, not elements, because on approval the box is Claude Code's and takes
- * the plan as Markdown; so the drawing is the text kind in a plain block. A
- * graph that will not draw keeps its fence, so the plan still says what it is.
- */
-async function drawnPlan(
-  $: EngineInterface,
-  plan: string,
-  room: number,
-): Promise<{ text: string; versions: string[] }> {
-  const pieces = (await piecesOf($, [plan]))[0] ?? []
-  const answers = await Promise.all(
-    pieces.map(p => (p.kind === 'graph' ? frameFor($, p.body, 'rows', room) : undefined)),
-  )
-  // A plan is not rewritten as it is stored, so its graphs carry no label;
-  // the engine numbers them as it reads the conversation.
-  const kept = await graphsIn($, false)
-  const versions: string[] = []
-  let text = ''
-  pieces.forEach((piece, i) => {
-    if (piece.kind === 'prose') {
-      text += piece.text
-      return
-    }
-    // The titles came back with the frames, from the call that drew them.
-    const said = described.get(piece.body)
-    const frame = answers[i]?.frame
-    const stored = [...kept].reverse().find(g => g.source === piece.body)
-    if (stored !== undefined) versions.push(stored.version)
-    const line = said === undefined ? '' : versionLine(said, stored ?? piece)
-    if (line) text += `\`${line}\`\n`
-    text += frame?.kind === 'rows' && fits(frame, room) ? `\`\`\`\n${frame.text}\n\`\`\`` : piece.fence
-  })
-  return { text, versions }
-}
-
-/** The plan a call presented, from the transcript, which keeps the call's input. */
-async function presented($: EngineInterface, toolUseId: string): Promise<string> {
-  for (const message of await $.session.messages({ as: 'api' })) {
-    for (const block of message.content) {
-      if (block.type === 'tool_use' && block.id === toolUseId) return planText(block.input)
-    }
-  }
-  return ''
-}
-
-/**
- * Draws a plan's graphs in its result box, in place of their fences, each
- * under its version.
- *
- * In the box rather than beside it, so a graph shows once, where the plan put
- * it. Approved, the box is Claude Code's, given the plan with its graphs
- * drawn. Rejected, its output is only the words of the rejection and it finds
- * the plan elsewhere, so this draws the box itself. Either way the stored
- * result, which the model reads, keeps the plan as written. The dialog before
- * it has no render site, so it shows the fences as source.
- */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as `draw`'s.
-async function drawPlan($: EngineInterface, e: any, next: (input: unknown) => unknown) {
-  const output = e.props.output
-  const approved = typeof output?.plan === 'string'
-  const rejected = e.props.isErrored && /reject/i.test(String(output))
-  if (!approved && !rejected) return next(e)
-
-  const plan: string = approved ? output.plan : await presented($, e.props.tool_use_id)
-  if (!mayFence(plan)) return next(e)
-  const room = e.viewport?.columns ?? FALLBACK_COLUMNS
-  let drawn: { text: string; versions: string[] }
-  try {
-    drawn = await drawnPlan($, plan, room)
-  } catch (error) {
-    return withNote($, e, next, `the plan's graphs not drawn — ${String(error)}`)
-  }
-  const { text, versions } = drawn
-  if (versions.length > 0) $.ui.log(`graph: plan ${versions.join(' ')}`, { to: 'debug' })
-  if (approved) return next({ ...e, props: { ...e.props, output: { ...output, plan: text } } })
-  if (text.length > TEXT_MAX) return next(e)
-
-  // Hung off the call's row the way Claude Code hangs its own results.
-  const { Box, Markdown, Text } = $.ui.resolve(e)
-  return (
-    <Box flexDirection="row">
-      <Text key="hang" dimColor>
-        {'  ⎿  '}
-      </Text>
-      <Box key="box" flexDirection="column">
-        <Text key="h" color="red">
-          User rejected Claude's plan:
-        </Text>
-        <Markdown key="m" text={text} />
-      </Box>
-    </Box>
-  )
-}
-
-/**
  * The newest graph that the engine will actually draw.
  *
  * Walks newest first and reports the ones it stepped over, so one block the
@@ -1435,12 +1299,12 @@ async function joining($: EngineInterface, e: any, next: (input: any) => any) {
 }
 
 /**
- * A run of text that can carry a graph: whether the model wrote it, which
- * decides how the engine weighs its graphs, and whether it is a plan. A
- * reply's and a plan's graphs are versions; anything else counts only by a
- * `version=` the conversation would have given it.
+ * A run of text that can carry a graph, and whether the model wrote it, which
+ * decides how the engine weighs its graphs. A reply's graphs are versions;
+ * anything else counts only by a `version=` the conversation would have given
+ * it.
  */
-type Said = { text: string; model: boolean; plan: boolean }
+type Said = { text: string; model: boolean }
 
 /**
  * How long a reply waits for the conversation, which numbers its versions,
@@ -1466,27 +1330,18 @@ function reminders(text: string): string[] {
  * an instruction or a pasted document arrives as the user's, so the role is
  * the one mark the request form carries of who wrote it.
  *
- * A plan is read twice: as the call presented it, and as its result, which is
- * the plan as approved, with whatever the person changed at the dialog. Any
- * other tool result is read for its reminders alone, as the user's.
+ * A tool result is read for its reminders alone, as the user's: what a tool
+ * printed, a plan as approved among it, is no version.
  */
 function requestTexts(messages: ApiMessage[]): Said[] {
-  const plans = new Set<unknown>()
   return messages.flatMap(message => {
     const model = message.role === 'assistant'
     return message.content.flatMap((block): Said[] => {
       if (block.type === 'text' && typeof block.text === 'string') {
-        return [{ text: block.text, model, plan: false }]
-      }
-      if (block.type === 'tool_use' && block.name === PLAN_TOOL) {
-        plans.add(block.id)
-        return [{ text: planText(block.input), model, plan: true }]
-      }
-      if (block.type === 'tool_result' && plans.has(block.tool_use_id)) {
-        return [{ text: resultText(block.content), model, plan: true }]
+        return [{ text: block.text, model }]
       }
       if (block.type === 'tool_result') {
-        return reminders(resultText(block.content)).map(text => ({ text, model: false, plan: false }))
+        return reminders(resultText(block.content)).map(text => ({ text, model: false }))
       }
       return []
     })
@@ -1544,24 +1399,12 @@ const CARRY_LEAD = 'Graphs carried over by ligament from before the compaction.'
 
 /**
  * The transcript a compaction runs over as the engine reads it for lineage:
- * each message's text, and a plan as presented and as approved, as
- * `requestTexts` reads the request form.
+ * each message's text.
  */
 function compactedTexts(messages: readonly SessionMessage[]): Said[] {
-  const plans = new Set<string>()
-  return messages.flatMap(message => {
-    const model = message.role === 'assistant'
-    const said: Said[] = [{ text: message.text, model, plan: false }]
-    for (const use of message.toolUses) {
-      if (use.tool !== PLAN_TOOL) continue
-      plans.add(use.tool_use_id)
-      said.push({ text: planText(use.input), model, plan: true })
-    }
-    for (const result of message.toolResults ?? []) {
-      if (plans.has(result.tool_use_id)) said.push({ text: result.text, model, plan: true })
-    }
-    return said.filter(run => mayFence(run.text))
-  })
+  return messages
+    .map(message => ({ text: message.text, model: message.role === 'assistant' }))
+    .filter(run => mayFence(run.text))
 }
 
 type Carried = { text: string; carried: string[]; dropped: string[] }
@@ -1586,16 +1429,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => draw($, e, next))
 
-  on('prompt.attachment', { type: 'plan_mode' }, async ($, e, next) =>
-    next({ ...e, text: `${e.text}\n\n${PLAN_DIAGRAMS}` }),
-  )
-
-  on('ui.render', { component: 'ToolResult' }, async ($, e, next) =>
-    e.props.tool === PLAN_TOOL ? drawPlan($, e, next) : next(e),
-  )
-
-  // A plan's graph is in a tool call, which this hook cannot rewrite, so it
-  // is not frozen here. A subagent never saw the main conversation's
+  // A subagent never saw the main conversation's
   // versions, so a parent there cannot be one of them.
   // Any row appended changes the conversation the drawings are labelled by.
   on('session.append', async ($, e, next) => {
@@ -1633,7 +1467,7 @@ export const register: Register = (on, options) => {
       }
       const text = String(block.text)
       const frozen = graphs(block) ? await freeze($, history, text).catch(() => text) : text
-      history.push({ text: frozen, model: true, plan: false })
+      history.push({ text: frozen, model: true })
       content.push({ ...block, text: frozen })
     }
     return next({ ...e, message: { ...e.message, content } })
@@ -1797,7 +1631,6 @@ export const register: Register = (on, options) => {
       return { text: 'no graph in this conversation' }
     }
     openedVersion = stored?.version
-    openedInPlan = stored?.inPlan ?? false
     // In the drawing's own words, so a version reads the same everywhere.
     openedLine =
       stored === undefined

@@ -1,6 +1,6 @@
 ---
 name: draw
-description: Draw a node graph in the terminal instead of describing one in prose. Use when an answer turns on several things and the relationships between them — a dependency order, a state machine, a request path, a pipeline, a plan whose steps are not a straight line, which modules call which — when writing a plan in plan mode whose steps are not a straight line, or when the user asks for a diagram, a graph, a flowchart, or asks how the parts fit together. Also use it to read back an edit the user made to a drawing, and to revise a graph or go back to an earlier version.
+description: Draw a node graph in the terminal instead of describing one in prose. Use when an answer turns on several things and the relationships between them — a dependency order, a state machine, a request path, a pipeline, a plan whose steps are not a straight line, which modules call which, or when the user asks for a diagram, a graph, a flowchart, or asks how the parts fit together. Also use it to read back an edit the user made to a drawing, and to revise a graph or go back to an earlier version.
 ---
 
 # Draw a graph
@@ -227,17 +227,8 @@ drawn plain, so `:::blocked` is safe and means whatever you meant.
 Use `class` for a plan you are working through, and draw a new version, with
 `parent=` the graph's name, as the work moves.
 
-## In a plan
-
-When you write a plan in plan mode and its steps are not a straight line —
-two can run in parallel, one waits on two others, a step branches — put a
-`mermaid` block of the steps in the plan, next to the prose. The same tests
-apply: a straight sequence stays a numbered list. The plan's graphs are drawn
-when it is presented, each with its version, so the user can open one and
-change the steps before approving.
-
-Make each node's title the short name of the step the prose describes, so an
-edit to the graph maps onto the text.
+In plan mode, draw the graph in your reply, not in the plan file: a `mermaid`
+block in a plan is shown as source.
 
 ## Colour, when it carries something
 
@@ -308,12 +299,3 @@ it: if they connected two steps, that is a dependency they are telling you
 about. If they renamed a step, use their name. `selected` is what they
 pointed at when they sent it — the answer, if you asked them to choose. Confirm what you understood in a
 sentence rather than redrawing the graph back at them.
-
-When the line ends `a graph in your plan`, the user rejected your plan to
-change that graph. Revise the plan: copy the version they sent into it
-unchanged, replacing its parent, so the plan's graph is the very version
-they sent and they can see their edit is the one in the plan. If you
-think the graph should differ from what they sent, say so rather than
-changing it. Then bring the prose into line with it (a removed step leaves the
-text too, a new edge is a dependency the steps must respect), and present the
-plan again. Don't start the work; approving it is theirs.

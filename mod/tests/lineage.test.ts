@@ -21,7 +21,7 @@ function reply($: Engine, texts: string | string[], uuid = 'r1') {
   })
 }
 
-type Said = { text: string; model: boolean; plan: boolean }
+type Said = { text: string; model: boolean}
 
 /** The engine running `ligament lineage --freeze`, writing a fixed version. */
 function freezes(on: On, seen: Said[][]) {
@@ -56,7 +56,6 @@ test('a reply is numbered against the conversation', async ($, on) => {
   expect(seen[0], 'the engine was asked with the earlier version').toContainEqual({
     text: V1,
     model: true,
-    plan: false,
   })
 })
 
@@ -113,6 +112,5 @@ test('an earlier block of the same row is history for a later one', async ($, on
   expect(seen[1], 'the second block saw the first').toContainEqual({
     text: V1,
     model: true,
-    plan: false,
   })
 })

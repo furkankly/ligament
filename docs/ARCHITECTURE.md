@@ -385,13 +385,11 @@ we chose a text format" answers itself: a renderer never sees the text.
 
 ## The mod
 
-Seventeen hooks in `mod/hooks/register.tsx`, by job:
+Sixteen hooks in `mod/hooks/register.tsx`, by job:
 
 | Hook | Job |
 | :- | :- |
 | `ui.render{UserMessage}`, `ui.render{AssistantMessage}` | draw a fence where it stands; unfurl a message that names a graph |
-| `ui.render{ToolResult}` | draw the graphs of a plan as it is presented |
-| `prompt.attachment{plan_mode}` | tell plan mode a plan's diagram goes in a fence |
 | `session.append` | forget the listing drawings are labelled by, since a row changed the conversation |
 | `session.append{response}` | write each version's label and exact parent into a reply before it is stored |
 | `prompt.submit` | number a canvas send, and its line, as the prompt is sent |
@@ -708,7 +706,7 @@ numbered as it is sent, by `lineage --mend`, so the person's edit is a version
 like any other, and again as it joins the conversation, since a prompt sent
 while the model writes joins after the reply that was being written.
 
-**Which graphs count as versions.** What the model wrote, a plan, and a carried
+**Which graphs count as versions.** What the model wrote and a carried
 version, at the label they hold or, with none, the label they would be given.
 Anything else only by a label the conversation would have given it: an existing
 version with the same content, or its graph's next number with a parent in the

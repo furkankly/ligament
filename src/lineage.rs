@@ -104,14 +104,10 @@ fn name_from(title: Option<&str>) -> String {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Said {
     pub text: String,
-    /// A reply. Anything but a reply or a plan counts only by a `version=`
-    /// the conversation would have given it.
+    /// A reply. Anything but a reply counts only by a `version=` the
+    /// conversation would have given it.
     #[serde(default)]
     pub model: bool,
-    /// A plan, as presented or as approved, which counts as a reply does
-    /// whoever's role it arrives in.
-    #[serde(default)]
-    pub plan: bool,
 }
 
 /// How far a fence's own words are believed.
@@ -380,9 +376,7 @@ impl Ledger {
                 }
             }
         }
-        // A plan as approved arrives as the person's, but is the plan the
-        // model wrote, changed at most at the dialog.
-        let trust = if said.model || said.plan || carried {
+        let trust = if said.model || carried {
             Trust::Stored
         } else {
             Trust::Checked
@@ -619,8 +613,6 @@ pub struct Listed {
     /// The fence's body: the graph's source.
     pub body: String,
     pub by_assistant: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub plan: bool,
     /// Nothing was built on it yet.
     pub end: bool,
     /// The highest-numbered version of its graph here: what the graph's
@@ -650,7 +642,6 @@ pub fn list(history: &[Said]) -> Vec<Listed> {
                 title: title_of(fence.body),
                 body: fence.body.to_string(),
                 by_assistant: said.model,
-                plan: said.plan,
                 end: true,
                 newest: false,
             });
@@ -1198,7 +1189,8 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
         for (label, body) in shown {
             let node = node_of[label];
             // The fence states the parent its row does, exact, which a version
-            // never frozen, such as a plan's, would otherwise leave unsaid.
+            // never frozen, such as one stored late, would otherwise leave
+            // unsaid.
             let parent = version(node).and_then(|v| v.parent.as_deref());
             let info = labelled(&body.info, label, parent);
             text += &format!("\n\n{}{info}\n{}{}", body.opening, body.body, body.mark);
@@ -1329,19 +1321,11 @@ mod tests {
     }
 
     fn reply(text: String) -> Said {
-        Said {
-            text,
-            model: true,
-            plan: false,
-        }
+        Said { text, model: true }
     }
 
     fn sent(text: String) -> Said {
-        Said {
-            text,
-            model: false,
-            plan: false,
-        }
+        Said { text, model: false }
     }
 
     /// The model drawing `texts` one reply at a time, each stored as the
@@ -1665,11 +1649,7 @@ mod tests {
             fence(" parent=flow@1", &titled("Flow", C)),
             fence("", &titled("Flow", A)),
         ]);
-        history.push(Said {
-            text: fence("", &titled("Plan", &chain(3))),
-            model: true,
-            plan: true,
-        });
+        history.push(reply(fence("", &titled("Plan", &chain(3)))));
         let listed = list(&history);
         let summary: Vec<(&str, Option<&str>, bool)> = listed
             .iter()
@@ -1684,7 +1664,6 @@ mod tests {
                 ("plan@1", None, true),
             ]
         );
-        assert!(listed[3].plan, "a plan's graph, numbered as it is read");
         let newest: Vec<&str> = listed
             .iter()
             .filter(|l| l.newest)
@@ -2067,7 +2046,6 @@ mod corpus {
             &[Said {
                 text: carried.text.clone(),
                 model: false,
-                plan: false,
             }],
             CARRY_BYTES,
         );

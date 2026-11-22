@@ -41,7 +41,7 @@ reads stdin when no file is given.
           of its pieces in order, { kind: prose, text } or { kind: graph,
           fence, body, version?, parent? }, which join back to the text
   lineage --freeze takes { history, text }: the conversation, oldest first,
-          as [{ text, model, plan? }] (model: whether the model wrote it), and
+          as [{ text, model }] (model: whether the model wrote it), and
           a reply being stored; answers { text, links }, the reply with each
           graph's `version=` written into its fence and its `parent=` made
           exact; a `parent=` naming no version here is taken out and named in
@@ -53,7 +53,7 @@ reads stdin when no file is given.
           as written, given the version; nothing else changes
   lineage --list takes { history }: answers every version in the
           conversation, in the order first drawn, as { version, parent?,
-          title?, body, by_assistant, plan?, end }
+          title?, body, by_assistant, end }
   lineage --carry takes { history, budget? }: the conversation a compaction
           is about to replace, as for --freeze, and the bytes of message to
           spend; answers { text, carried, dropped }, the message to put after

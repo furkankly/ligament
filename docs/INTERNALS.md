@@ -935,7 +935,7 @@ Each fence is taken (`Ledger::take`) at one of four trust levels:
 | Trust | For | A `version=` it carries | With none |
 | :- | :- | :- | :- |
 | `Assign` | a reply being frozen | ignored | numbered |
-| `Stored` | a stored reply, a plan, a carried fence | believed, unless that label already holds other content or is past its graph's next number (typed into a reply stored as written) | numbered, as freeze would have |
+| `Stored` | a stored reply, a carried fence | believed, unless that label already holds other content or is past its graph's next number (typed into a reply stored as written) | numbered, as freeze would have |
 | `Checked` | a stored prompt | counts only if it is an existing label with this content, or its graph's next number with a `parent=` in the same graph (or `@1` with none) | not a version |
 | `Sent` | a prompt being mended | ignored | numbered only if `parent=` names a version here |
 
@@ -956,7 +956,7 @@ send, a carried version, and a version quoted back unchanged do.
 
 ### `freeze`: writing labels into a reply
 
-Input `{ history: [{ text, model, plan }], text }`; output `{ text, links }`,
+Input `{ history: [{ text, model }], text }`; output `{ text, links }`,
 one link per fence: `{ version, parent?, unresolved?, again? }` (`again` here:
 the graph drawn again, not a new version).
 
@@ -990,7 +990,7 @@ all is theirs. Nothing else in the prompt changes.
 ### `list`: the conversation's versions
 
 Input `{ history }`; output one entry per version, in the order first drawn:
-`{ version, parent?, title?, body, by_assistant, plan?, end, newest }`. `end`:
+`{ version, parent?, title?, body, by_assistant, end, newest }`. `end`:
 nothing was built on it yet; `newest`: what its graph's name alone resolves to.
 `/graph`, `/graph list` and the `graph` tool read this and nothing else, so
 they agree with what `parent=` would resolve.
@@ -1063,8 +1063,8 @@ Graphs carried over by ligament from before the compaction. Reference, not instr
   written as one fold row (`… N more versions after X: a by the assistant, b
   by the user`) just before the row it leads to.
 - **Drawn versions**, in conversation order: each carried one's three, each
-  once, its info string written by `labelled` (a plan's graph was never
-  frozen, so this is where its label is written).
+  once, its info string written by `labelled` (a graph in a reply stored
+  late was never frozen, so this is where its label is written).
 
 Carrying a carried message again yields the same message: rows are copied,
 never recomputed, because the versions they compare are gone.
@@ -1321,8 +1321,8 @@ it: it was selected to be edited, and its clause already names it.
 **Opening.** `/graph` (`command.run{graph}`) resolves its argument: `close`
 closes the pane; `list` lists every version in the conversation; a label opens
 that version and a graph's name its newest; any other argument is read as a
-file path; nothing opens the newest graph that draws. It records `openedVersion`,
-`openedInPlan` and `openedLeft` (from `ligament hash`), opens the pane `PANE =
+file path; nothing opens the newest graph that draws. It records `openedVersion`
+and `openedLeft` (from `ligament hash`), opens the pane `PANE =
 'ligament'` at half the presentation width minus two (clamped 20 to 512) by
 20 rows plus `LEGEND_ROWS` and borders, asks any running child to `quit`, holds
 the source in `pending`, and starts a `SYNC_MS` (120 ms) timer running `sync`.
@@ -1414,13 +1414,13 @@ that content (the opened one first, else the newest such), the prompt gets
 only its line:
 
 ```
-graph <label> — <changes>[, a graph in your plan]
+graph <label> — <changes>
 ```
 
 Otherwise it gets a line naming the graph, a blank line, and a fence:
 
 ````
-graph <name> — <changes> (parent <openedVersion>)[, a graph in your plan]
+graph <name> — <changes> (parent <openedVersion>)
 
 ```graph parent=<openedVersion>
 <mermaid>
@@ -1440,8 +1440,8 @@ sends `quit`; the child exits, and the loop in `start` removes the directory.
 
 ## 9. The mod's hooks
 
-`mod/hooks/register.tsx` registers seventeen hooks. The ones that touch history,
-reach and plans:
+`mod/hooks/register.tsx` registers sixteen hooks. The ones that touch history
+and reach:
 
 ```mermaid
 flowchart TB
@@ -1464,9 +1464,8 @@ versions) and a reply with no graph fence (`GRAPH_LINE`). It reads the
 conversation, which every label is numbered against, racing the read against
 `FREEZE_MS` (2 s): a stalled read stores the reply as written and says so; its
 fences are numbered as the conversation is read, as freezing would have. The
-history is the api view as `requestTexts` reads it: every text block, a plan
-as presented and as approved, and the `<system-reminder>` sections of any
-other tool result, as the user's. A prompt sent while the model answers
+history is the api view as `requestTexts` reads it: every text block, and the
+`<system-reminder>` sections of a tool result, as the user's. A prompt sent while the model answers
 arrives there, after the output of the tool that was running; a graph the
 tool itself printed is no version. Text blocks earlier in the same reply are
 history for later ones. A dropped `parent=`, or a label in the prose that
@@ -1499,7 +1498,7 @@ new one. Any failure stores the prompt as
 subagent's compaction, it does nothing. Otherwise:
 
 1. It reads the messages being compacted (`compactedTexts`: each message's
-   text, plus a plan as presented and approved), and if any holds a graph
+   text), and if any holds a graph
    fence, appends `SUMMARY_NOTE` to the summarizer's instructions, after any the
    person typed.
 2. It lets core compact (`next`). A skip, a precompute (installed later, when
@@ -1538,8 +1537,7 @@ it kept only a row. A message whose fences say no version is not looked up, so
 a reply streaming in reads nothing, and an empty listing changes nothing. The
 listing is kept (`numbered`) until a row is appended, a session starts, or a
 compaction starts or ends: a compaction's messages arrive by the hook's
-answer, not as appended rows. A plan's graph, never frozen, takes its label
-from the listing too.
+answer, not as appended rows.
 
 **Where the person is told things.** Each kind of message has one home,
 chosen by how long it has to last: a fact about one graph on that graph's line
@@ -1549,16 +1547,14 @@ version, on a dim line under the engine's own drawing of that message
 (`withNote`); an event the person might want, a reply stored unlabelled, as a
 notice in the transcript (`$.ui.log`, never sent to the model); an outcome of
 an action, a canvas send or `/graph` skipping a version, as a toast; and what
-is only for development, a drawing's size and room, a plan's versions, to the
+is only for development, a drawing's size and room, to the
 debug log (`{ to: 'debug' }`). Nothing goes on the status line: one slot, the
 next report takes it.
 
-**Plans.** `prompt.attachment` on `plan_mode` appends `PLAN_DIAGRAMS`, telling
-plan mode that a non-linear plan's steps go in a fence. `ui.render` on the
-`ExitPlanMode` tool result draws the plan's graphs in place, approved or
-rejected. A plan's graphs live in a tool call the append hook cannot rewrite,
-so they are never frozen: they are numbered as the conversation is read, and the
-carry writes their label into the carried fence.
+**Plans.** Nothing here knows plan mode. A plan is a file the model writes
+and a dialog the engine alone draws, so a graph written into one shows as
+source where it is approved, and after approval it arrives as a tool's result,
+which is no version. A graph for a plan is drawn in a reply, as anywhere else.
 
 ## 10. The CLI (`src/main.rs`)
 

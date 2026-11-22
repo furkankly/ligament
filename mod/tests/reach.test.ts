@@ -17,7 +17,7 @@ const fenced = (body: string) => `\`\`\`mermaid\n${body}\`\`\``
 /**
  * A live session just after a `/compact`: the rows still hold the graph drawn
  * before it, and the request is the summary, a reply, and a plan approved with
- * the person's edit to its graph.
+ * a graph in it, which arrives as a tool's result.
  */
 function compacted(on: On) {
   // A stand-in row, holding only what a reader of the rows would look at.
@@ -28,7 +28,7 @@ function compacted(on: On) {
       role: 'assistant',
       content: [
         { type: 'text', text: `here:\n\n${fenced(KEPT)}` },
-        { type: 'tool_use', id: 'plan1', name: 'ExitPlanMode', input: { plan: 'no graph yet' } },
+        { type: 'tool_use', id: 'plan1', name: 'ExitPlanMode', input: {} },
       ],
     },
     {
@@ -51,12 +51,12 @@ function engine(on: On) {
     const stdin = String(e.init?.stdin)
     let stdout = ''
     if (e.argv[1] === 'lineage' && e.argv[2] === '--list') {
-      const { history } = JSON.parse(stdin) as { history: { text: string; plan: boolean }[] }
+      const { history } = JSON.parse(stdin) as { history: { text: string }[] }
       stdout = JSON.stringify(
-        history.flatMap(({ text, plan }) => {
+        history.flatMap(({ text }) => {
           const body = text.match(/```mermaid\n([\s\S]*?)```/)?.[1]
           if (body === undefined) return []
-          return [{ version: VERSIONS[body], body, plan, end: true, newest: true }]
+          return [{ version: VERSIONS[body], body, end: true, newest: true }]
         }),
       )
     } else if (e.argv[1] === 'fences') {
@@ -78,17 +78,22 @@ function engine(on: On) {
   })
 }
 
-test('the graph tool reaches what the model reads, an approved plan included', async ($, on) => {
+test('the graph tool reaches what the model reads', async ($, on) => {
   compacted(on)
   engine(on)
 
   const kept = await $.tool.call({ tool: 'mcp__ligament__graph', version: 'flow@1' })
-  const approved = await $.tool.call({ tool: 'mcp__ligament__graph', version: 'plan' })
 
   expect(kept.result).toBe(`\`\`\`mermaid version=flow@1\n${KEPT}\`\`\``)
-  expect(approved.result, 'the plan as the person approved it, named by its version').toBe(
-    `\`\`\`mermaid version=plan@1\n${APPROVED}\`\`\``,
-  )
+})
+
+test("a graph in an approved plan is a tool's output, and no version", async ($, on) => {
+  compacted(on)
+  engine(on)
+
+  const approved = await $.tool.call({ tool: 'mcp__ligament__graph', version: 'plan@1' }).catch(e => e)
+
+  expect(String(approved?.deny ?? approved?.message ?? approved)).toContain('a /compact did not carry')
 })
 
 test('a graph a compaction took is out of reach though the rows still hold it', async ($, on) => {
