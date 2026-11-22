@@ -1576,7 +1576,8 @@ export const register: Register = (on, options) => {
         '(login-flow@2), or by the graph\'s name alone for its newest version (login-flow). ' +
         'Answers it as a mermaid fence whose opening line names the version it is and its parent. ' +
         'Called with no version, lists every version and its parent. ' +
-        'Use it when a message refers to a graph you cannot see the whole of.',
+        'Use it when a message refers to a graph you cannot see the whole of. ' +
+        'To revise a graph, draw it again in a fence with `parent=` set to the version you edited.',
       inputSchema: {
         type: 'object',
         properties: {
