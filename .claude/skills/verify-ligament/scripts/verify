@@ -37,7 +37,18 @@ load() {
 }
 
 grab() { rex capture -s "$SESSION" -b "$BLOCK" | tail -n "$(rex block call -s "$SESSION" -b "$BLOCK" size | jq -r .rows)"; }
-isBusy() { grab | grep -qE "$BUSY"; }
+# A long reply streams with none of those marks on screen (Claude Code
+# 2.1.323: no spinner line while text is written), so a screen that is not the
+# same a moment later is busy too.
+isBusy() {
+  local first second
+  first=$(grab)
+  grep -qE "$BUSY" <<<"$first" && return 0
+  nap 0.6
+  second=$(grab)
+  grep -qE "$BUSY" <<<"$second" && return 0
+  [ "$first" != "$second" ]
+}
 
 # Waits for the turn to start and then end: two quiet polls in a row, since a
 # fast reply can finish before the first poll sees it busy.
@@ -205,8 +216,17 @@ launch)
   ln -sfn "$stamp" "$EVIDENCE/latest"
   for _ in $(seq 1 40); do nap 0.5; grab | grep -q 'Yes, I trust this folder' && break; done
   grab | grep -q 'Yes, I trust this folder' || die "no trust prompt; see \`verify screen\`"
-  # The prompt defaults to "No, exit".
-  rex send-key -s "$SESSION" -b "$BLOCK" down enter
+  # The prompt defaults to "No, exit", and is drawn before it takes a key: a
+  # `down enter` sent at once has left it on No, or exited on it. So move,
+  # see that Yes is the one marked, and only then confirm.
+  marked='❯.Yes, I trust this folder'
+  for _ in $(seq 1 10); do
+    grab | grep -q "$marked" && break
+    rex send-key -s "$SESSION" -b "$BLOCK" down
+    nap 0.4
+  done
+  grab | grep -q "$marked" || die "the trust prompt did not move to Yes; see \`verify screen\`"
+  rex send-key -s "$SESSION" -b "$BLOCK" enter
   # Startup runs SessionStart hooks first, which can take most of a minute.
   for _ in $(seq 1 240); do nap 0.5; grab | grep -q '^❯' && ! isBusy && break; done
   grab | grep -q '^❯' || die "no prompt after trusting the folder; see \`verify screen\`"

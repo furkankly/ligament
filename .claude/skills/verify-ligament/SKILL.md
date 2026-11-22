@@ -124,7 +124,8 @@ not a space: match it as `^❯.{1,2}`.
 Claude Code stores as `queued_command` attachments: those lines start
 `queued:`. A turn counts as busy while the spinner line (a glyph and a verb
 ending in `…`, its running time added once it has one) or a running tool is
-on screen; Claude Code 2.1.310 shows no `esc to interrupt`.
+on screen, or while the screen is changing: Claude Code 2.1.323 shows neither
+while a long reply streams, and no `esc to interrupt` at all.
 
 Rows and columns are 1-based screen cells, as `find` prints them. The mouse
 goes in as SGR pixel reports, because Claude Code turns on pixel mode (1016):
