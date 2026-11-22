@@ -1316,7 +1316,23 @@ because a selection at the moment of sending is usually the answer to a question
 asked as a graph. A selected node that was renamed or marked is left out of
 it: it was selected to be edited, and its clause already names it.
 
-### The mod side (`mod/hooks/register.tsx`, `mod/hooks/canvas.tsx`)
+### The mod side (`mod/hooks/`)
+
+`register.tsx` holds the hooks and whatever asks the engine or the host for
+something. What only reads what it is handed sits beside it, each file tested
+as it is, with no host mocked:
+
+| File | Holds |
+| :- | :- |
+| `said.ts` | what the conversation says, as the engine is handed it: `requestTexts`, `compactedTexts`, `reminders`, and the patterns that decide a reply is frozen or a prompt mended |
+| `words.ts` | what ligament says and how it reads the engine: `readDescribed`, `versionLine`, `named`, `listing`, `toolAnswer`, `fillFor` |
+| `frames.ts` | a drawing as the engine hands it over: `readFrame`, `fits`, `readChildLine`, `wholeLines`, the canvas's size limits, `wheelLines` |
+| `control.ts` | the lines a canvas child is sent: `control`, the sender, and `unseen`, which passes each of the overlay's lines on once |
+| `canvas.tsx` | the overlay on the picture: `keyLine`, `pointerLine` |
+
+`bun run check` type-checks all of it under `strict` and
+`noUncheckedIndexedAccess`, against the API types the engine writes into
+`mod/.claude-plugin/types/` when it loads the mod from `--plugin-dir`.
 
 **Opening.** `/graph` (`command.run{graph}`) resolves its argument: `close`
 closes the pane; `list` lists every version in the conversation; a label opens
@@ -1350,16 +1366,24 @@ lets the first post go; every `emitted …` line
 goes to `fillPrompt`; of the frame lines in a chunk only the newest is painted,
 the rest being behind the pointer. Stderr's last 200 characters become
 `canvasError`. When the child exits it clears the state and `rm -rf`s the
-directory.
+directory. A host that ended first does neither, so the child, which then
+ends by itself (`HOST_CHECK`), removes its own socket and the directory when
+that leaves it empty (`canvas::forget`).
 
-`send(lines)` numbers each line `"<controlSeq> <line>"` into `unsent` and
-chains a `post` after the one before it (`posting`). `post` waits for
-`listening`, then sends everything in `unsent` as one body with
+**The sender (`control.ts`).** `start` makes one `control` for the child,
+before the socket exists, so a line sent while the child starts waits for it.
+`send(lines)` numbers each line `"<seq> <line>"` into the lines not yet
+answered for and chains a post after the one before it. A post waits until the
+child has said `listening`, then sends every such line as one body with
 `$.http.fetch(SOCKET_URL, { method: 'POST', body, socketPath })`; the URL names
 no machine, the socket being where the request goes. An answer drops the
 lines that post carried, and lines sent meanwhile stay for the next. A post
 that is not answered is tried again, `POST_TRIES` (3) times `POST_RETRY_MS`
 (50 ms) apart, and the child's seq check makes a second arrival harmless.
+`send` answers whether its post was answered. When none of the tries was, the
+lines are kept for the next send and the pane says `the canvas is not
+answering` in place of its hints (`isStalled`), until a post gets through.
+`close` ends it with the child: nothing more is sent and no post waits.
 
 **Painting.** `paint` stores the frame and, when it is cells and the same size
 as the last, blits it in place (`$.ui.blit`); anything else invalidates the pane
@@ -1395,8 +1419,8 @@ line and posts it; it keeps no gesture state.
   every `ASK_MS` (33 ms) for `ASKS_AFTER_INPUT` (45) asks after input, saying
   which frame (`have`) it draws, and renders the rows itself as `mono` `Text`.
 
-The `ui.message` hook takes each post's lines newer than `overlaySeq` (reset when
-a remounted overlay counts from one again), turns the last `size` line into
+The `ui.message` hook takes each post's lines newer than `overlaySeq` (`unseen`;
+reset when a remounted overlay counts from one again), turns the last `size` line into
 `measured` for the size watcher, and sends the rest to the child through `send`,
 in order, `s` and `q` among them: whether either is a command only the child can
 tell, since a key ahead of it in the same post may have opened a name. A close
@@ -1433,7 +1457,10 @@ its line is `graph — <changes>` and its fence is no version. The prompt is
 filled with `mode: 'replace'`, not sent (the person still speaks), `filled`
 records the line and the emitted graph for the prompt hook, and the pane
 closes, because an open pane keeps the keys and the Enter that sends would
-rename a node instead.
+rename a node instead. When the prompt cannot take it (`isFilled` false: a
+dialog holds it, or the surface has none) the pane stays open with the edit
+on it and a toast says to send again; a send that throws costs that send and
+leaves the canvas running (`filling`).
 
 **Closing.** `ui.close` for the pane stops the size watcher, drops `pending` and
 sends `quit`; the child exits, and the loop in `start` removes the directory.
@@ -1562,10 +1589,9 @@ Every subcommand but `canvas` is a filter: one file argument or stdin in,
 stdout out, exit 1 on a refused input with the message on stderr (exit 2 for an
 unreadable file or an unknown command). Arguments are parsed by hand;
 `positional` skips the value of `--columns --rows --listen --theme --max-label
---cell-aspect --fit`. The look flags, read by `render`, `open` and `canvas`
-and absent from `--help`: `--theme light|dark` (default dark), `--max-label N`
-(default 18), `--panel` / `--no-panel` (the panel is on for `render` only by
-default).
+--cell-aspect --fit`. The look flags, read by `render`, `canvas` and `look`:
+`--theme light|dark` (default dark), `--max-label N` (default 18), `--panel` /
+`--no-panel` (the panel is on for `render` only by default).
 
 | Subcommand | Input | Output |
 | :- | :- | :- |
@@ -1575,6 +1601,42 @@ default).
 | `canvas --listen PATH [--columns --rows] [--svg [--cell-aspect A] \| --runs] [--fit N]` | mermaid or JSON | frames, `listening`, then `emitted` lines until `quit`; prints nothing at exit |
 | `fences` | JSON array of message texts | per text, its pieces (`{kind: prose, text}` / `{kind: graph, fence, body, version?, parent?}`) |
 | `lineage --freeze \| --mend \| --list \| --carry` | JSON | see §7 |
+
+### Reproducing a drawing without Claude Code
+
+Everything the mod shows it gets from these filters, so a wrong drawing or a
+wrong label is reproduced from a shell, with the source in a file and no
+session. The mod's own calls, as `register.tsx` makes them:
+
+```bash
+# A fence as the transcript draws it, in a room of 100 columns: the header
+# the mod reads (`hash`, `title`, `about`, `left`), then the rows.
+ligament render --text --hash --columns 100 --theme dark --max-label 18 graph.mmd
+
+# The same as the terminal's cells, and unpacked to see them: each cell is
+# twelve bytes, a character and its colours (`src/render/cells.rs`).
+ligament render --cells graph.mmd | cut -d' ' -f1,2
+
+# Which runs of a message are graphs, as `draw` and the freeze cut it.
+jq -Rs '[.]' message.md | ligament fences
+
+# What a conversation's versions are: `history` is every run of text that may
+# hold a fence, oldest first, `model` true for a reply.
+jq -n --rawfile a reply1.md --rawfile b reply2.md \
+  '{history: [{text: $a, model: true}, {text: $b, model: true}]}' | ligament lineage --list
+
+# A canvas with no pane: frames on stdout, input posted to its socket (fit,
+# send, quit), in a directory made for it.
+mkdir -p /tmp/lg
+ligament canvas --listen /tmp/lg/s --columns 80 --rows 24 --runs graph.mmd &
+curl --unix-socket /tmp/lg/s -d $'1 key f\n2 key s\n3 quit\n' http://ligament/
+```
+
+A drawing that differs between a shell and a session is then the mod's: the
+room it passed (`graph: drew … in N cols`, in the debug log), the theme it
+resolved, or the pieces `fences` cut. `claude plugin test mod` runs the hooks
+against these same commands mocked; `.claude/skills/verify-ligament` runs them
+in a real session.
 
 ## Invariants, collected
 

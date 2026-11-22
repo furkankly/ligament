@@ -2,36 +2,70 @@ import {
   type EngineInterface,
   type PluginOptions,
   type Register,
-  type ApiMessage,
   type RenderElement,
   type SessionMessage,
 } from 'claude-code'
 
 import type { CanvasPost, CanvasProps } from './canvas'
+import { control, unseen, type Control } from './control'
+import {
+  canvasColumns,
+  canvasRows,
+  fits,
+  kindFor,
+  readChildLine,
+  readFrame,
+  TEXT_MAX,
+  wheelLines,
+  wholeLines,
+  type CanvasFrame,
+  type Drawn,
+  type Frame,
+} from './frames'
+import {
+  compactedTexts,
+  GRAPH_LINE,
+  mayFence,
+  NAMES_A_PARENT,
+  requestTexts,
+  sentLine,
+  VERSION_LINE,
+  VERSION_SHAPE,
+  type Said,
+} from './said'
+import {
+  carriedToast,
+  fillFor,
+  GONE_HERE,
+  listing,
+  named,
+  openedLine as lineFor,
+  paneTitle,
+  readDescribed,
+  readEmitted,
+  toolAnswer,
+  versionLine,
+  type Described,
+  type Stored,
+} from './words'
 
 // A fenced node-link graph in a message, drawn instead of left as source. The
 // model decides *when*, a fence says *what*, and ligament decides where every
 // box and line goes.
 //
+// Here are the hooks, and whatever asks the engine or the host for something.
+// What only reads what it is handed is beside this file, tested as it is:
+//
+//   said.ts     what the conversation says, as the engine is handed it
+//   words.ts    what ligament says, and how it reads the engine's answers
+//   frames.ts   a drawing as the engine hands it over, and whether it fits
+//   control.ts  the lines a canvas child is sent on its socket
+//   canvas.tsx  the overlay on the picture, which takes the pointer and keys
+//
 // Two drawings of one layout, because the element tables differ. `Raster` is
 // the terminal's alone: a grid of cells, each with its own colours. Everywhere
 // else the same graph goes into `Code`, monospace on every surface, which keeps
 // the box drawing and loses the colour.
-
-/**
- * Whether a text can hold a fence at all: the one test made here, so a message
- * with no fence never reaches the engine. Which runs are graphs is the
- * engine's to say (`ligament fences`).
- */
-function mayFence(text: string): boolean {
-  return text.includes('```') || text.includes('~~~')
-}
-
-/** What one `Markdown` or `Code` element takes. */
-const TEXT_MAX = 10000
-
-/** What one `Svg` element takes. */
-const SVG_MAX = 131072
 
 /**
  * A desktop cell's height over its width: its code font's line height over
@@ -57,27 +91,6 @@ const PANE = 'ligament'
 
 /** Rows the legend takes under the graph: its hint, then its buttons. */
 const LEGEND_ROWS = 2
-
-/**
- * A version of a graph, as `ligament lineage --list` reads the conversation:
- * its label (`login-flow@4`), the version it was made from, and its source.
- *
- * Labels are what let a prompt carry a reference instead of a whole graph: the
- * message says what changed and which version it was, and either end resolves
- * that to the thing itself — the person to a picture, the model through the
- * `graph` tool.
- */
-type Stored = {
-  version: string
-  parent?: string
-  title?: string
-  source: string
-  about: string
-  /** Nothing was built on it yet. */
-  end: boolean
-  /** The version its graph's name alone names, as `parent=login-flow` does. */
-  newest: boolean
-}
 
 /** One version as the engine lists it. */
 type Listed = {
@@ -148,27 +161,6 @@ async function piecesOf($: EngineInterface, texts: string[]): Promise<Piece[][]>
   return texts.map(text => (mayFence(text) ? cut.get(text) : undefined) ?? [{ kind: 'prose', text }])
 }
 
-/** The graph pieces of a text, in order. */
-function graphsOf(pieces: Piece[]): Extract<Piece, { kind: 'graph' }>[] {
-  return pieces.filter((p): p is Extract<Piece, { kind: 'graph' }> => p.kind === 'graph')
-}
-
-/** The text a tool result carries, whether it came as a string or as blocks. */
-function resultText(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map(block => (block?.type === 'text' && typeof block.text === 'string' ? block.text : ''))
-    .join('\n')
-}
-
-/**
- * What the engine answers about a graph's content: its hash, which is how two
- * sources are told apart and never shown, its title, one line about it, and
- * what of the mermaid it left out of the drawing, if anything.
- */
-type Described = { hash: string; about: string; title?: string; left?: string }
-
 /**
  * What the engine said about each source, by that source's raw text.
  *
@@ -207,49 +199,6 @@ async function describe($: EngineInterface, source: string): Promise<Described |
   } catch {
     return undefined
   }
-}
-
-/**
- * Reads the engine's answer: `hash <g…>` first, then `title <text>` when the
- * graph has one, `about <line>`, and `left <what>` when something was left
- * out; then, from `render --hash`, the picture.
- */
-function readDescribed(stdout: string): { said?: Described; body: string } {
-  const lines = stdout.split('\n')
-  if (!lines[0]?.startsWith('hash ')) return { body: stdout }
-  const said: Record<string, string> = {}
-  let read = 0
-  for (const line of lines) {
-    const key = ['hash', 'title', 'about', 'left'].find(k => line.startsWith(`${k} `))
-    if (key === undefined || said[key] !== undefined) break
-    said[key] = line.slice(key.length + 1).trim()
-    read += 1
-  }
-  const { hash, title, about, left } = said
-  return { said: { hash: hash ?? '', title, about: about ?? '', left }, body: lines.slice(read).join('\n') }
-}
-
-/**
- * The line shown with a drawing: its version first, as the word a person gives
- * `/graph`, then its title, then its parent, which the fence holds and the
- * person otherwise never sees, then what the drawing left out, then what the
- * freeze found about it. A graph that is no version, a person's own sketch,
- * shows the rest.
- */
-function versionLine(
-  said: Described,
-  version: { version?: string; parent?: string } = {},
-  found?: string,
-): string {
-  return [
-    version.version,
-    said.title,
-    version.parent === undefined ? undefined : `parent ${version.parent}`,
-    said.left ? `left out: ${said.left}` : undefined,
-    found,
-  ]
-    .filter(part => part !== undefined)
-    .join(' · ')
 }
 
 /**
@@ -326,31 +275,6 @@ async function asNumbered($: EngineInterface, parts: Piece[]): Promise<Piece[]> 
     return { ...p, version: same?.version, parent: same?.parent }
   })
 }
-
-/**
- * The version a word names: a label, or a graph's name alone for that graph's
- * newest version, as `parent=` reads it.
- */
-function named(kept: readonly Stored[], word: string): Stored | undefined {
-  return kept.find(g => g.version === word) ?? kept.find(g => g.newest && g.version.startsWith(`${word}@`))
-}
-
-/**
- * What every path says when there is nothing to resolve.
- *
- * It names compaction because that is the surprising half: a compaction
- * draws each version nothing was built on, its parent and its graph's first
- * version, and any other version drawn before it is not in this conversation
- * any more. That is the behaviour rather than a gap. A store that kept
- * answering would resolve a label from an unrelated session, with none of the
- * reasoning around it.
- */
-const GONE = 'a version a /compact did not carry is not part of it'
-
-const NONE = `no graph found in this conversation; ${GONE}`
-
-/** Why a version named to the person cannot be opened, in their words. */
-const GONE_HERE = 'after a /compact, only the versions it carried can be opened'
 
 /**
  * How the engine should draw, resolved once per load.
@@ -451,9 +375,6 @@ let filled: { line: string; graph: string } | undefined
  */
 let openedLeft: string | undefined
 
-/** What a version's label looks like, so a path is not mistaken for one. */
-const VERSION_SHAPE = /^[a-z0-9-]+@[1-9][0-9]*$/
-
 /**
  * The mark on a drawing unfurled from a label rather than carried in the
  * message, as a chat client unfurls a link. `↗` already reads as "from
@@ -461,28 +382,23 @@ const VERSION_SHAPE = /^[a-z0-9-]+@[1-9][0-9]*$/
  */
 const UNFURLED = '↗'
 
-/** The line a message refers to a version by. */
-const VERSION_LINE = /^graph ([a-z0-9-]+@[1-9][0-9]*)(?![\w@-])/m
-
-/**
- * The frame on screen.
- *
- * `mode` comes from the engine, because only the flow knows whether `q`
- * closes the pane or is a letter typed into a name, and whether a press
- * drags a node or adds it to a selection. It picks the hint under the picture.
- */
 /**
  * The keys and gestures worth a cap under the picture, by the mode the engine
  * says the canvas is in: what is selected, or what is under way. Each row
  * fits a pane docked beside a 120-column transcript, 51 cells. The rest are
  * the engine's, behind `?`.
  */
-const HINTS: Record<string, [string, string][]> = {
-  graph: [
-    ['click', 'select'],
-    ['a', 'add'],
-    ['s', 'send'],
-  ],
+type Hint = [key: string, does: string]
+
+/** With nothing selected, and for a mode this table does not know. */
+const GRAPH_HINTS: Hint[] = [
+  ['click', 'select'],
+  ['a', 'add'],
+  ['s', 'send'],
+]
+
+const HINTS: Record<string, Hint[]> = {
+  graph: GRAPH_HINTS,
   node: [
     ['drag', 'move'],
     ['e', 'connect'],
@@ -510,19 +426,8 @@ const HINTS: Record<string, [string, string][]> = {
   ],
 }
 
-let frame:
-  | {
-      columns: number
-      rows: number
-      picture: string
-      /** Packed cells for a `Raster`, SVG markup, or rows of styled text. */
-      kind: 'cells' | 'svg' | 'runs'
-      mode: string
-      isEditing: boolean
-      /** Counts frames, so the overlay can say which it already draws. */
-      seq: number
-    }
-  | undefined
+/** The frame on screen, and its number, so the overlay can say which it draws. */
+let frame: (CanvasFrame & { seq: number }) | undefined
 
 /** The number the next frame gets. */
 let frameSeq = 0
@@ -560,42 +465,14 @@ let lastPointer = ''
  */
 let lastWheel = ''
 
-/** Whether a canvas child is running; the loop ends with it. */
-let isRunning = false
-
-/** The socket the child takes input on, and the number of the last line sent. */
-let socketPath = ''
-let controlSeq = 0
-
-/**
- * Every line sent that no post has been answered for. An answer says the child
- * holds the lines it carried, so a line leaves here only then.
- */
-let unsent: string[] = []
-
-/** Settles once the child says its socket is there, or has gone without. */
-let listening: Promise<void> = Promise.resolve()
-let heardListening: () => void = () => undefined
-
-/**
- * The post in flight, which the next waits for: two together could arrive in
- * either order.
- */
-let posting: Promise<void> = Promise.resolve()
+/** The sender to the running child's socket, while one runs. */
+let sender: Control | undefined
 
 /**
  * A post names no machine: the socket is where it goes, and this only fills
  * the request's `Host`.
  */
 const SOCKET_URL = 'http://ligament/'
-
-/**
- * How often a post is tried, and the wait between. An answer lost after the
- * child took the lines is the case there is, and the child applies a line it
- * has seen once; a child that is gone ends the canvas by itself.
- */
-const POST_TRIES = 3
-const POST_RETRY_MS = 50
 
 /** The newest line passed on, by the overlay's own count. */
 let overlaySeq = 0
@@ -636,33 +513,17 @@ let stopSync: (() => void) | undefined
  */
 async function sync($: EngineInterface) {
   if (wanted.columns === 0 || wanted.rows === 0) return
-  if (pending !== undefined && !isRunning) {
+  if (pending !== undefined && sender === undefined) {
     const source = pending
     pending = undefined
     sent = { ...wanted }
     void start($, source, wanted.columns, wanted.rows)
     return
   }
-  if (isRunning && (wanted.columns !== sent.columns || wanted.rows !== sent.rows)) {
+  if (sender !== undefined && (wanted.columns !== sent.columns || wanted.rows !== sent.rows)) {
     sent = { ...wanted }
     await send($, [`resize ${sent.columns} ${sent.rows}`])
   }
-}
-
-/**
- * A drawn graph: cells where a Raster can take them, SVG on the desktop, which
- * has no Raster, and rows everywhere else.
- */
-type Frame =
-  | { kind: 'cells'; columns: number; rows: number; cells: string }
-  | { kind: 'svg'; columns: number; svg: string }
-  | { kind: 'rows'; columns: number; text: string }
-
-/** Which drawing a surface takes. */
-function kindFor(surface: string): Frame['kind'] {
-  if (surface === 'terminal') return 'cells'
-  if (surface === 'desktop') return 'svg'
-  return 'rows'
 }
 
 /** The engine to run: the `binary` option when it names one. */
@@ -684,17 +545,6 @@ const frames = new Map<string, Frame>()
  * lays it out the way round the transcript drew it.
  */
 const drawnIn = new Map<string, number>()
-
-/** The widest row of a drawn graph, in columns. */
-function widthOf(text: string): number {
-  return text.split('\n').reduce((w, line) => Math.max(w, [...line].length), 0)
-}
-
-/**
- * A fence drawn, or why it was not. The reason travels with the answer rather
- * than in a shared variable, because one message draws its fences at once.
- */
-type Drawn = { frame: Frame; error?: undefined } | { frame?: undefined; error: string }
 
 /**
  * Ask the renderer for a fence, once per distinct source, kind and room.
@@ -735,28 +585,10 @@ async function frameFor(
     if (said !== undefined) remember(described, source, said)
     if (exitCode !== 0) {
       error = `exit ${exitCode}: ${(stderr || stdout).trim().slice(0, 80)}`
-    } else if (kind === 'svg') {
-      const svg = body.trim()
-      // The viewBox is ten units a column, which is all the width check needs.
-      const columns = Number(svg.match(/viewBox="0 0 (\d+) /)?.[1]) / 10
-      if (svg.startsWith('<svg') && Number.isInteger(columns)) {
-        frame = { kind: 'svg', columns, svg }
-      } else {
-        error = 'the renderer answered no svg'
-      }
-    } else if (kind === 'cells') {
-      const [c, r, cells] = body.trim().split(' ')
-      const columns = Number(c)
-      const rows = Number(r)
-      if (cells && Number.isInteger(columns) && Number.isInteger(rows)) {
-        frame = { kind: 'cells', columns, rows, cells }
-      } else {
-        error = 'the renderer answered no cells'
-      }
     } else {
-      const text = body.replace(/\n+$/, '')
-      if (text) frame = { kind: 'rows', columns: widthOf(text), text }
-      else error = 'the renderer drew nothing'
+      const read = readFrame(kind, body)
+      frame = read.frame
+      error = read.error ?? error
     }
   } catch (err) {
     error = `spawn failed: ${String(err).slice(0, 80)}`
@@ -766,32 +598,21 @@ async function frameFor(
   return { frame }
 }
 
-/** Numbers lines and posts them to the child, after the post before. */
-async function send($: EngineInterface, lines: readonly string[]) {
-  if (!isRunning || lines.length === 0) return
-  for (const line of lines) {
-    controlSeq += 1
-    unsent.push(`${controlSeq} ${line}`)
-  }
-  posting = posting.then(() => post($)).catch(() => undefined)
-  await posting
-}
+/**
+ * Whether the running child has stopped answering: no try of the last post
+ * reached it. It is alive, since a child that ends ends the canvas, so the
+ * pane says so in place of its hints; the lines go again with the next sent.
+ */
+let isStalled = false
 
-/** Posts every line not yet answered for, and keeps the ones a failed post carried. */
-async function post($: EngineInterface) {
-  await listening
-  for (let tries = 0; tries < POST_TRIES && isRunning && unsent.length > 0; tries += 1) {
-    // Lines sent while this post is away stay for the next.
-    const carried = unsent.length
-    const answer = await $.http
-      .fetch(SOCKET_URL, { method: 'POST', body: unsent.join('\n') + '\n', socketPath })
-      .catch(() => undefined)
-    if (answer?.ok) {
-      unsent = unsent.slice(carried)
-      return
-    }
-    await $.clock.sleep(POST_RETRY_MS)
-  }
+/** Sends lines to the running child, if one runs. */
+async function send($: EngineInterface, lines: readonly string[]) {
+  const to = sender
+  if (to === undefined) return
+  const isHeld = await to.send(lines)
+  if (to !== sender || isStalled === !isHeld) return
+  isStalled = !isHeld
+  $.ui.invalidate('ui.render')
 }
 
 /** What the overlay is handed for a frame: its grid, and the frame itself when it draws one. */
@@ -806,7 +627,7 @@ function overlayProps(shown: NonNullable<typeof frame>): CanvasProps {
 async function switchPicture($: EngineInterface) {
   desktopPicture = desktopPicture === 'runs' ? 'svg' : 'runs'
   if (openSource === undefined) return
-  if (isRunning) await send($, ['quit'])
+  if (sender !== undefined) await send($, ['quit'])
   frame = undefined
   pending = openSource
   $.ui.invalidate('ui.render')
@@ -841,59 +662,46 @@ async function paint($: EngineInterface, next: NonNullable<typeof frame>) {
  * Filled, not sent: the graph proposes, the person still speaks.
  */
 async function fillPrompt($: EngineInterface, payload: string) {
-  let emitted: { changes?: unknown; graph?: unknown }
+  let emitted: ReturnType<typeof readEmitted>
   try {
-    emitted = JSON.parse(payload)
+    emitted = readEmitted(payload)
   } catch {
     $.ui.toast('ligament: the canvas sent something unreadable, so nothing was put in the prompt')
     return
   }
-  if (typeof emitted.graph !== 'string') return
-  const graph = emitted.graph
-  const hash = (await describe($, graph))?.hash
+  if (emitted === undefined) return
+  const hash = (await describe($, emitted.graph))?.hash
   if (hash === undefined) {
     $.ui.toast('ligament: the edited graph could not be read, so nothing was put in the prompt')
     return
   }
-  const changed = typeof emitted.changes === 'string' && emitted.changes ? emitted.changes : 'edited'
   // The version that already holds this content, the opened one first, as the
   // engine takes a graph drawn again.
   const kept = await graphsIn($, true)
   const holds = (g: Stored) => described.get(g.source)?.hash === hash
   const same = kept.find(g => g.version === openedVersion && holds(g)) ?? [...kept].reverse().find(holds)
-  if (same !== undefined) {
-    filled = undefined
-    await $.prompt.fill({ text: `graph ${same.version} — ${changed}`, mode: 'replace' })
-    $.ui.toast(
-      same.version === openedVersion
-        ? `ligament: no changes to ${same.version}, so the prompt names it — send it or edit it`
-        : `ligament: your edit matches ${same.version}, so the prompt names it — send it or edit it`,
-    )
-  } else {
-    // The parent goes in the fence's info string, where lineage reads it: the
-    // canvas knows exactly which version it opened, so nothing is guessed. The
-    // version is numbered as the prompt is sent, by `mend`, which puts it in
-    // the line's place of the graph's name. A file opened by path is no
-    // version, and so neither is what it became.
-    const name = openedVersion?.slice(0, openedVersion.lastIndexOf('@'))
-    const line = name
-      ? `graph ${name} — ${changed} (parent ${openedVersion})`
-      : `graph — ${changed}`
-    const parent = openedVersion ? ` parent=${openedVersion}` : ''
-    filled = { line, graph }
-    await $.prompt.fill({
-      text: `${line}\n\n\`\`\`graph${parent}\n${graph.trimEnd()}\n\`\`\``,
-      mode: 'replace',
-    })
-    $.ui.toast(
-      openedVersion
-        ? `ligament: your edit of ${openedVersion} is in the prompt — sending it makes the next version`
-        : 'ligament: your edit is in the prompt',
-    )
+  const fill = fillFor(emitted, openedVersion, same?.version)
+  const { isFilled } = await $.prompt.fill({ text: fill.text, mode: 'replace' })
+  if (!isFilled) {
+    // A dialog holds the prompt, or the surface has none: the edit stays on
+    // the canvas, which stays open, to be sent again.
+    $.ui.toast('ligament: the prompt could not take your edit — it is still on the canvas, send it again')
+    return
   }
+  filled = fill.filled
+  $.ui.toast(fill.toast)
   // Closed, because the pane keeps the keys while it is open: the Enter that
   // sends the prompt would rename a node instead. No call hands them back.
   await closePane($)
+}
+
+/** A send that goes wrong costs that send, never the canvas the edit is on. */
+async function filling($: EngineInterface, payload: string) {
+  try {
+    await fillPrompt($, payload)
+  } catch (error) {
+    $.ui.toast(`ligament: your edit was not put in the prompt — ${String(error).slice(0, 80)}`)
+  }
 }
 
 /** The pane is going: the child stops, and with it the watcher that would start one. */
@@ -923,16 +731,26 @@ async function closePane($: EngineInterface) {
  * directory `mktemp` makes private to this user, removed when the child exits.
  */
 async function start($: EngineInterface, source: string, columns: number, rows: number) {
-  if (isRunning) return
-  isRunning = true
+  if (sender !== undefined) return
   frame = undefined
   canvasError = ''
-  controlSeq = 0
-  unsent = []
-  posting = Promise.resolve()
-  listening = new Promise(resolve => (heardListening = resolve))
+  isStalled = false
   overlaySeq = 0
   sent = { columns, rows }
+  // Made before there is a socket, so a line sent while the child starts
+  // waits for it: nothing is posted until the child says it listens.
+  let socketPath = ''
+  const toChild = control({
+    post: async body => (await $.http.fetch(SOCKET_URL, { method: 'POST', body, socketPath })).ok,
+    sleep: ms => $.clock.sleep(ms),
+  })
+  sender = toChild
+  const ended = () => {
+    toChild.close()
+    if (sender === toChild) sender = undefined
+    frame = undefined
+    $.ui.invalidate('ui.render')
+  }
 
   const made = await $.process
     .run(['mktemp', '-d', '-t', 'ligament.XXXXXX'], { timeoutMs: 5000 })
@@ -940,9 +758,7 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
   const dir = made?.exitCode === 0 ? made.stdout.trim() : ''
   if (!dir.startsWith('/')) {
     canvasError = 'canvas failed to start: no private directory for its socket'
-    isRunning = false
-    heardListening()
-    $.ui.invalidate('ui.render')
+    ended()
     return
   }
   // A short name: a socket's whole path has about a hundred bytes.
@@ -975,48 +791,25 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
         canvasError = (canvasError + text).slice(-200)
         continue
       }
-      buffered += text
-      const end = buffered.lastIndexOf('\n')
-      if (end < 0) continue
-      const lines = buffered.slice(0, end).split('\n')
-      buffered = buffered.slice(end + 1)
+      const { lines, rest } = wholeLines(buffered + text)
+      buffered = rest
       // Every graph the child emits is acted on. Of the frames, only the
       // newest is painted: the others are already behind the pointer.
-      let newest: string | undefined
+      let newest: CanvasFrame | undefined
       for (const line of lines) {
-        if (line === 'listening') heardListening()
-        else if (line.startsWith('emitted ')) await fillPrompt($, line.slice('emitted '.length))
-        else if (line === 'close') await closePane($)
-        else if (line) newest = line
+        const said = readChildLine(line)
+        if (said?.says === 'listening') toChild.listens()
+        else if (said?.says === 'emitted') await filling($, said.payload)
+        else if (said?.says === 'close') await closePane($)
+        else if (said?.says === 'frame') newest = said.frame
       }
-      if (newest === undefined) continue
-      // `<columns> <rows> <mode> <picture>`, the picture the rest of the line:
-      // SVG markup has spaces in it.
-      const [c, r, mode] = newest.split(' ', 3)
-      const picture = newest.split(' ').slice(3).join(' ').trim()
-      const frameColumns = Number(c)
-      const frameRows = Number(r)
-      if (picture && Number.isInteger(frameColumns) && Number.isInteger(frameRows)) {
-        await paint($, {
-          columns: frameColumns,
-          rows: frameRows,
-          picture,
-          kind: picture.startsWith('<svg') ? 'svg' : picture.startsWith('[') ? 'runs' : 'cells',
-          mode: mode ?? 'graph',
-          isEditing: mode === 'editing',
-          seq: (frameSeq += 1),
-        })
-      }
+      if (newest !== undefined) await paint($, { ...newest, seq: (frameSeq += 1) })
     }
   } catch (err) {
     canvasError = `canvas failed to start: ${String(err).slice(0, 120)}`
   }
-  isRunning = false
-  frame = undefined
-  socketPath = ''
-  heardListening()
+  ended()
   await $.process.run(['rm', '-rf', dir], { timeoutMs: 5000 }).catch(() => undefined)
-  $.ui.invalidate('ui.render')
 }
 
 /** A drawn graph as the element its kind is drawn with. */
@@ -1035,14 +828,13 @@ function elementFor($: EngineInterface, e: any, frame: Frame, key: string): Rend
   return <Code key={key} source={frame.text} />
 }
 
-/** Whether this frame can be drawn in the room there is. */
-function fits(frame: Frame | undefined, room: number): boolean {
-  if (frame === undefined) return false
-  // A picture scales down to the column it is given; only its size is capped.
-  if (frame.kind === 'svg') return frame.svg.length <= SVG_MAX
-  if (frame.columns > room) return false
-  return frame.kind === 'cells' || frame.text.length <= TEXT_MAX
-}
+/**
+ * The rest of a render: the plugins beneath, then the engine's own drawing.
+ * One shape for the two message components and every surface; the engine
+ * narrows on `surface` inside.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- as `draw`'s.
+type Shows = (e: any) => Promise<RenderElement>
 
 /**
  * A message ligament did not draw, as the engine draws it, with a line under it
@@ -1050,7 +842,7 @@ function fits(frame: Frame | undefined, room: number): boolean {
  * status line, which the next report takes.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- as `draw`'s.
-async function withNote($: EngineInterface, e: any, next: (input: unknown) => unknown, why: string) {
+async function withNote($: EngineInterface, e: any, next: Shows, why: string) {
   const { Box, Text } = $.ui.resolve(e)
   return (
     <Box flexDirection="column">
@@ -1069,7 +861,7 @@ async function withNote($: EngineInterface, e: any, next: (input: unknown) => un
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- one shape for
 // two components; the engine narrows on `surface` inside.
-async function draw($: EngineInterface, e: any, next: (input: unknown) => unknown) {
+async function draw($: EngineInterface, e: any, next: Shows) {
   const text = e.props.text
 
   // The hot path, run for every message on every redraw: two scans and no
@@ -1218,8 +1010,7 @@ async function newestThatDraws(
 ): Promise<Stored | undefined> {
   const skipped: string[] = []
   let error = ''
-  for (let i = kept.length - 1; i >= 0; i -= 1) {
-    const graph = kept[i]
+  for (const graph of [...kept].reverse()) {
     const drawn = await frameFor($, graph.source, 'rows')
     if (drawn.frame !== undefined) {
       if (skipped.length > 0) {
@@ -1232,23 +1023,6 @@ async function newestThatDraws(
   }
   return undefined
 }
-
-/**
- * A reply that may hold a graph fence, by an opening line. Tested before
- * anything is spawned, because every reply passes through the hook and most
- * hold no graph; the engine decides the rest.
- */
-const GRAPH_LINE = /^ {0,3}(?:`{3,}|~{3,})(?:graph|mermaid)\b/m
-
-/**
- * A prompt graph fence naming a `parent=`, which is what the canvas fills one
- * with: only such a prompt is mended, since a graph that builds on nothing
- * here is the person's own and no version.
- */
-const NAMES_A_PARENT = /^ {0,3}(?:`{3,}|~{3,})(?:graph|mermaid)\b[^\n]*\sparent=/m
-
-/** The canvas's line once `mend` has numbered it: `graph login-flow@4 — …`. */
-const SENT_LINE = /^graph [^ ]+@[0-9]+ — /
 
 /**
  * A prompt with each graph that names a parent here numbered by the engine,
@@ -1292,19 +1066,11 @@ async function joining($: EngineInterface, e: any, next: (input: any) => any) {
       continue
     }
     const text = String(block.text)
-    const line = text.split('\n').find(said => SENT_LINE.test(said))
+    const line = sentLine(text)
     content.push({ ...block, text: await mend($, text, history, line ? { line } : undefined) })
   }
   return next({ ...e, message: { ...e.message, content } })
 }
-
-/**
- * A run of text that can carry a graph, and whether the model wrote it, which
- * decides how the engine weighs its graphs. A reply's graphs are versions;
- * anything else counts only by a `version=` the conversation would have given
- * it.
- */
-type Said = { text: string; model: boolean }
 
 /**
  * How long a reply waits for the conversation, which numbers its versions,
@@ -1315,39 +1081,7 @@ type Said = { text: string; model: boolean }
  */
 const FREEZE_MS = 2000
 
-/**
- * What Claude Code appended to a tool's result, after the tool's own output:
- * a prompt the person sent while the model was answering arrives this way,
- * as the model reads it. The output is the tool's, and a graph it printed,
- * a file read or a log, is no version.
- */
-function reminders(text: string): string[] {
-  return [...text.matchAll(/<system-reminder>([\s\S]*?)<\/system-reminder>/g)].map(found => found[1] ?? '')
-}
-
-/**
- * Every run of text in the request messages that can carry a graph. A summary,
- * an instruction or a pasted document arrives as the user's, so the role is
- * the one mark the request form carries of who wrote it.
- *
- * A tool result is read for its reminders alone, as the user's: what a tool
- * printed, a plan as approved among it, is no version.
- */
-function requestTexts(messages: ApiMessage[]): Said[] {
-  return messages.flatMap(message => {
-    const model = message.role === 'assistant'
-    return message.content.flatMap((block): Said[] => {
-      if (block.type === 'text' && typeof block.text === 'string') {
-        return [{ text: block.text, model }]
-      }
-      if (block.type === 'tool_result') {
-        return reminders(resultText(block.content)).map(text => ({ text, model: false }))
-      }
-      return []
-    })
-  })
-}
-
+/** The conversation as the model reads it: its runs that may hold a fence. */
 async function conversationTexts($: EngineInterface): Promise<Said[]> {
   return requestTexts(await $.session.messages({ as: 'api' })).filter(run => mayFence(run.text))
 }
@@ -1396,16 +1130,6 @@ const SUMMARY_NOTE =
 
 /** How the engine's carried message opens, which marks one already added. */
 const CARRY_LEAD = 'Graphs carried over by ligament from before the compaction.'
-
-/**
- * The transcript a compaction runs over as the engine reads it for lineage:
- * each message's text.
- */
-function compactedTexts(messages: readonly SessionMessage[]): Said[] {
-  return messages
-    .map(message => ({ text: message.text, model: message.role === 'assistant' }))
-    .filter(run => mayFence(run.text))
-}
 
 type Carried = { text: string; carried: string[]; dropped: string[] }
 
@@ -1547,12 +1271,7 @@ export const register: Register = (on, options) => {
       const kept = result.messages.findIndex(message => handles.has(message.handle))
       const at = kept === -1 ? result.messages.length : kept
       const message: SessionMessage = { role: 'user', text: carried.text, toolUses: [] }
-      const lines = carried.carried.length
-      const left = carried.dropped.length
-      $.ui.toast(
-        `ligament: ${lines} graph${lines === 1 ? '' : 's'} carried through the compaction` +
-          (left > 0 ? `; ${left} left out for room` : ''),
-      )
+      $.ui.toast(carriedToast(carried.carried.length, carried.dropped.length))
       return {
         ...result,
         messages: [...result.messages.slice(0, at), message, ...result.messages.slice(at)],
@@ -1606,22 +1325,7 @@ export const register: Register = (on, options) => {
     }
 
     const kept = await graphsIn($, true)
-    if (arg === 'list') {
-      if (kept.length === 0) return { text: 'no graph in this conversation' }
-      // A header first: the host prefixes this output with the plugin's name,
-      // which would otherwise push the first entry out of the column.
-      // Each version with its parent, and which is its graph's newest: what
-      // the graph's name alone opens, and what a revision usually starts from.
-      const lines = kept.map(g => {
-        const about = [g.title, g.parent && `parent ${g.parent}`, g.newest && 'newest', g.about || undefined]
-          .filter(part => typeof part === 'string' && part !== '')
-          .join(' · ')
-        return `  ${g.version}  ${about}`
-      })
-      return {
-        text: [`${kept.length} version${kept.length === 1 ? '' : 's'}:`, ...lines].join('\n'),
-      }
-    }
+    if (arg === 'list') return { text: listing(kept) }
 
     // A label opens that version, a graph's name its newest, a path a file,
     // and nothing the newest one that draws.
@@ -1632,22 +1336,16 @@ export const register: Register = (on, options) => {
       return { text: 'no graph in this conversation' }
     }
     openedVersion = stored?.version
-    // In the drawing's own words, so a version reads the same everywhere.
-    openedLine =
-      stored === undefined
-        ? undefined
-        : [stored.version, stored.title, stored.parent === undefined ? undefined : `parent ${stored.parent}`]
-            .filter(part => part !== undefined)
-            .join(' · ')
+    openedLine = stored === undefined ? undefined : lineFor(stored)
 
     // A canvas is panned, not scaled: it opens at the pane's size and the
     // person moves around inside it.
-    const columns = Math.max(20, Math.min(512, Math.round(e.presentation.columns / 2) - 2))
+    const columns = canvasColumns(e.presentation.columns / 2 - 2)
     const rows = 20
     openedLeft = (await describe($, source))?.left
     await $.ui.open({
       id: PANE,
-      title: stored === undefined ? arg || 'graph' : [stored.version, stored.title].filter(Boolean).join(' · '),
+      title: stored === undefined ? arg || 'graph' : paneTitle(stored),
       focus: true,
       columns: columns + 2,
       rows: rows + LEGEND_ROWS + (openedLine ? 1 : 0) + 2,
@@ -1655,7 +1353,7 @@ export const register: Register = (on, options) => {
     // One canvas at a time: an open one is asked to quit, and the watcher
     // starts this graph once it has gone. The size asked for is a request;
     // what the pane gives is known once it has drawn.
-    if (isRunning) await send($, ['quit'])
+    if (sender !== undefined) await send($, ['quit'])
     frame = undefined
     pending = source
     openSource = source
@@ -1678,25 +1376,17 @@ export const register: Register = (on, options) => {
 
     // Recorded before anything else: this is the only place a real body size
     // exists. The hook records; the timer acts.
+    // The legend is in the surface's own font, taller than a cell there, and
+    // the desktop has a line of sizes above the picture.
+    const around =
+      LEGEND_ROWS + (openedLine ? 1 : 0) + (openedLeft ? 1 : 0) + (e.surface === 'desktop' ? 2 : 0)
     wanted = {
-      columns: measured?.columns ?? Math.max(20, Math.min(512, e.props.bodyColumns)),
-      // The legend is in the surface's own font, taller than a cell there, and
-      // the desktop has a line of sizes above the picture.
-      rows: Math.max(
-        4,
-        Math.min(
-          256,
-          e.props.scroll.bodyRows -
-            LEGEND_ROWS -
-            (openedLine ? 1 : 0) -
-            (openedLeft ? 1 : 0) -
-            (e.surface === 'desktop' ? 2 : 0),
-        ),
-      ),
+      columns: measured?.columns ?? canvasColumns(e.props.bodyColumns),
+      rows: canvasRows(e.props.scroll.bodyRows, around),
     }
 
     if (frame === undefined) {
-      const why = isRunning || pending !== undefined ? 'starting…' : 'no graph open'
+      const why = sender !== undefined || pending !== undefined ? 'starting…' : 'no graph open'
       return <Text dimColor>{canvasError || why}</Text>
     }
 
@@ -1755,14 +1445,20 @@ export const register: Register = (on, options) => {
         ) : null}
         {/* A row of its own: beside the buttons a docked pane leaves it a dozen
             cells. The rest of the keys are the engine's, behind `?`. */}
-        <Text wrap="truncate-end">
-          {(HINTS[frame.mode] ?? HINTS.graph).map(([key, does]) => (
-            <Text key={key}>
-              <Text backgroundColor="subtle" color="text">{` ${key} `}</Text>
-              <Text dimColor>{` ${does}   `}</Text>
-            </Text>
-          ))}
-        </Text>
+        {isStalled ? (
+          <Text color="warning" wrap="truncate-end">
+            the canvas is not answering — q closes it, /graph opens it again
+          </Text>
+        ) : (
+          <Text wrap="truncate-end">
+            {(HINTS[shown.mode] ?? GRAPH_HINTS).map(([key, does]) => (
+              <Text key={key}>
+                <Text backgroundColor="subtle" color="text">{` ${key} `}</Text>
+                <Text dimColor>{` ${does}   `}</Text>
+              </Text>
+            ))}
+          </Text>
+        )}
         <Box flexDirection="row" columnGap={2}>
           {/* No hotkey: a hotkey is a digit or a lowercase letter, and every
               letter worth having is already the graph's. A key is drawn as a
@@ -1813,20 +1509,15 @@ export const register: Register = (on, options) => {
   // drag the engine never sees begin.
   on('ui.message', { requestId: PANE, element: 'input' }, async ($, e, next) => {
     const post = e.data as CanvasPost
-    const newest = post.lines.at(-1)?.seq ?? 0
-    // A remounted overlay counts from one again.
-    if (newest < overlaySeq) overlaySeq = 0
-    const fresh: string[] = []
-    for (const { seq, line } of post.lines) {
-      if (seq <= overlaySeq) continue
-      overlaySeq = seq
-      fresh.push(line)
-    }
+    if (!Array.isArray(post?.lines)) return next(e)
+    const passed = unseen(post.lines, overlaySeq)
+    overlaySeq = passed.seen
+    const fresh = passed.lines
     // The overlay's own size is for the size watcher, not the child.
     const size = fresh.findLast(line => line.startsWith('size '))
     if (size !== undefined) {
-      const [, columns, rows] = size.split(' ').map(Number) as [number, number, number]
-      measured = { columns: Math.max(20, Math.min(512, columns)), rows }
+      const [, columns = 0, rows = 0] = size.split(' ').map(Number)
+      measured = { columns: canvasColumns(columns), rows }
       wanted = { ...wanted, columns: measured.columns }
     }
     const forChild = fresh.filter(line => !line.startsWith('size '))
@@ -1853,7 +1544,7 @@ export const register: Register = (on, options) => {
   // is still open on the canvas is the first sign the person left it, so the
   // engine is told to give the name up: what Escape means everywhere else.
   on('prompt.edit', ($, e, next) => {
-    if (isRunning && frame?.isEditing) void send($, ['cancel'])
+    if (sender !== undefined && frame?.isEditing) void send($, ['cancel'])
     return next(e)
   })
 
@@ -1863,18 +1554,12 @@ export const register: Register = (on, options) => {
     // On the desktop a line of sizes sits above the graph.
     const above = frame.kind === 'cells' ? 0 : 1
     const at = e.pointer && { column: e.pointer.column, row: e.pointer.row - above }
-    const isOverGraph =
-      at !== undefined && at.column >= 0 && at.row >= 0 && at.column < frame.columns && at.row < frame.rows
-    if (!isOverGraph) {
+    const lines = wheelLines(e.by, at ?? undefined, frame)
+    if (lines === undefined) {
       $.ui.invalidate('ui.render')
       return next(e)
     }
-    const kind = e.by < 0 ? 'scrollup' : 'scrolldown'
-    const ticks = Math.min(4, Math.abs(e.by))
-    await send(
-      $,
-      Array.from({ length: ticks }, () => `pointer ${kind} left ${at.column} ${at.row}`),
-    )
+    await send($, lines)
 
     return {}
   })
@@ -1882,25 +1567,7 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'mcp__ligament__graph' }, async ($, e) => {
     const asked = (e as { version?: unknown }).version
     const word = typeof asked === 'string' ? asked.trim() : ''
-    const kept = await graphsIn($, true)
-    if (!word) {
-      const lines = kept.map(g => `${g.version}${g.parent ? ` parent=${g.parent}` : ''}: ${g.about}`)
-      return { result: lines.length ? lines.join('\n') : NONE }
-    }
-    const stored = named(kept, word)
-    if (stored === undefined) {
-      const has = kept.map(g => g.version).join(', ')
-      return {
-        deny: has
-          ? `no version ${word} in this conversation, which has ${has}; ${GONE}`
-          : `no version ${word}. ${NONE}`,
-      }
-    }
-    // As the conversation holds it, so a name alone says which version it
-    // named. A line above the body instead would end up inside a fence the
-    // model copies it into, where it hides the title's frontmatter.
-    const parent = stored.parent === undefined ? '' : ` parent=${stored.parent}`
-    return { result: `\`\`\`mermaid version=${stored.version}${parent}\n${stored.source.trimEnd()}\n\`\`\`` }
+    return toolAnswer(await graphsIn($, true), word)
   })
 
   on('ui.close', async ($, e, next) => {

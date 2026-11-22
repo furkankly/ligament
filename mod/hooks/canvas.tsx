@@ -85,7 +85,7 @@ function mods(e: { ctrl?: true; shift?: true; alt?: true }): string {
  * needs no memory here. A move with no button is a hover, which a `Flow` has
  * nothing to say about, and sending one per cell would spend a frame on it.
  */
-function pointerLine(p: ClientPointerEvent, toGrid: (x: number, y: number) => string): string | undefined {
+export function pointerLine(p: ClientPointerEvent, toGrid: (x: number, y: number) => string): string | undefined {
   // Held past the region's edge a move still arrives, with coordinates outside
   // it. Pin them: the engine reads cells, and there is no cell at -3.
   const at = toGrid(Math.max(0, p.x), Math.max(0, p.y))
@@ -95,7 +95,7 @@ function pointerLine(p: ClientPointerEvent, toGrid: (x: number, y: number) => st
   return `pointer ${action} ${p.button} ${at} ${mods(p)}`.trimEnd()
 }
 
-function keyLine(k: ClientKeyEvent): string | undefined {
+export function keyLine(k: ClientKeyEvent): string | undefined {
   if (k.meta) return undefined
   // A paste arrives as one key holding the whole text. Sent as keys, its
   // letters would be commands outside a rename; as a paste, the canvas types

@@ -1,9 +1,9 @@
 {
-  "name": "ligament-mod",
+  "name": "ligament-dev",
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "tsc -p ."
+    "check": "tsc -p mod"
   },
   "devDependencies": {
     "typescript": "^5.9.0"
