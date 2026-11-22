@@ -1746,7 +1746,7 @@ mod tests {
     /// A hash names the graph, not the text it arrived as. The value is pinned
     /// because changing it renames every graph in every transcript.
     #[test]
-    fn a_ref_names_the_graph_whatever_spelling_it_arrived_in() {
+    fn a_hash_names_the_graph_whatever_spelling_it_arrived_in() {
         let interleaved = crate::read("flowchart TB\n  a((start)) --> b[step]\n  b --> c[(store)]")
             .unwrap()
             .graph;
@@ -2146,7 +2146,7 @@ mod tests {
     }
 
     /// A group is a frame: its children inside it with a cell to spare, its
-    /// title in the border, and an edge into it ranked like any other.
+    /// title on the first row inside, and an edge into it ranked like any other.
     #[test]
     fn a_group_is_drawn_as_a_frame_around_what_it_holds() {
         let graph = crate::read(

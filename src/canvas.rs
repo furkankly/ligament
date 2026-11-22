@@ -27,8 +27,12 @@
 //! A frame, written only when the drawing changed:
 //!
 //! ```text
-//! <cols> <rows> <mode> <base64 cells>
+//! <cols> <rows> <mode> <picture>
 //! ```
+//!
+//! The picture is what the host can draw ([`Picture`]): packed cells in
+//! base64, SVG markup starting `<svg`, or rows of styled text starting `[`,
+//! neither of which base64 can start with.
 //!
 //! `mode` says what the canvas is doing, for the host's hint under the
 //! picture: `graph`, `node`, `group` or `edge` by what is selected, `editing`
@@ -1279,10 +1283,6 @@ fn request(reader: &mut impl std::io::BufRead) -> Option<String> {
 /// so more than this is not a host.
 const MAX_REQUEST: usize = 1 << 20;
 
-/// Draws, and writes the frame only when it differs from the one before.
-///
-/// The host repaints in place, so an unchanged frame is a wasted write and a
-/// wasted blit; a flow has no "has anything moved" to ask instead.
 /// What the host is sent frames as, and the last one sent.
 struct Screen {
     painted: String,
@@ -1293,6 +1293,10 @@ struct Screen {
     dragged: Option<String>,
 }
 
+/// Draws, and writes the frame only when it differs from the one before.
+///
+/// The host repaints in place, so an unchanged frame is a wasted write and a
+/// wasted blit; a flow has no "has anything moved" to ask instead.
 #[expect(clippy::too_many_arguments, reason = "the loop's whole state, drawn")]
 fn paint(
     flow: &mut Flow,
@@ -1759,7 +1763,6 @@ fn receipt(now: &Graph, opened: &Graph, flow: &Flow, titles: &Titles) -> String 
     }
 }
 
-/// The key an event carries, if it could be text.
 /// Readies a delete that takes a group: what the group holds stays where it
 /// is on screen, in the nearest group around it that is not going too.
 ///
@@ -1798,6 +1801,7 @@ fn dissolve_selected_groups(flow: &mut Flow) {
     }
 }
 
+/// The key an event carries, if it could be text.
 fn typed(event: &Event) -> Option<String> {
     match event {
         Event::Key { key, mods } if !mods.ctrl && !mods.alt => Some(key.clone()),

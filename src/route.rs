@@ -62,14 +62,15 @@ const MOVED_OVER: u32 = 1;
 /// middle of the route.
 const ASIDE: usize = 3;
 
-/// What a label costs for each cell of another edge's line it covers, and
-/// for each one against its ends or beside its gap, in cells from the middle
-/// of the route.
+/// What a label costs for each cell of another edge's line it covers, in
+/// cells from the middle of the route.
 const CUTS_A_LINE: usize = 20;
 /// What a label costs for each node or other label it covers, when no place
 /// is left that covers none: far past anything else, so it is the last thing
 /// given up.
 const COVERS_A_NODE_OR_LABEL: usize = 10_000;
+/// What a label costs for each cell of another edge's line against its ends
+/// or beside its gap, where the two read as one, in the same cells.
 const TOUCHES_A_LINE: usize = 8;
 
 /// Cells of room around the nodes a route may use to go around the outside.

@@ -2,7 +2,7 @@
 name = "ligament"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.95"
 authors = ["Furkan Kalaycioglu <furkankalaycioglu12@gmail.com>"]
 description = "Graphs as an interaction surface between humans and coding agents"
 license = "MIT"

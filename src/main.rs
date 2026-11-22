@@ -25,6 +25,14 @@ usage:
                                             a canvas that stays alive: input
                                             posted to a socket at PATH, frames
                                             to stdout
+  ligament look                             ligament's own colours in a theme
+
+render, canvas and look also take how a drawing looks:
+  --theme dark|light   the palette (default dark); a host says which, since
+                       nothing here can see a terminal's background
+  --max-label N        the longest line of a label before it wraps (default 18)
+  --panel, --no-panel  fill the drawing's own background or leave the
+                       terminal's: on for render, off for canvas
 
 reads stdin when no file is given.
   render     takes the native JSON graph, or mermaid flowchart or state

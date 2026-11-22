@@ -665,7 +665,7 @@ function kindFor(surface: string): Frame['kind'] {
   return 'rows'
 }
 
-/** One piece of a block: prose as written, or a graph to draw. */
+/** The engine to run: the `binary` option when it names one. */
 let binary = DEFAULT_BINARY
 
 /** What the canvas child said when it failed, shown in its pane. */
