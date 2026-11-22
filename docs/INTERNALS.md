@@ -233,7 +233,7 @@ in this order; names within a clause are joined by `, `:
 | 7 | `relabelled A to B` | label, among same-count pairs | |
 | 8 | `restyled A to B` | `directed`, `two_way`, `stroke` | |
 | 9 | `reshaped X` | shape (a group has none; an ordinary node is `rect`) | |
-| 10 | `regrouped X` | `parent`, except a node let out of a removed group into that group's parent | |
+| 10 | `regrouped X into G` / `X out of G` | `parent`, except a node let out of a removed group into that group's parent. Nodes that went to one place are said together; `out of` names the group left by a node now in none | ``regrouped `b`, `c` into `Build` `` |
 | 11 | `edited the detail of X` | detail, one line, end-trimmed | |
 | 12 | `recoloured …` | node paint by title, then ``class `x` `` per changed `classDef`, then edge paint | ``recoloured `db`, class `x`, `api` to `db` `` |
 | 13 | `turned <words>` | direction (`Direction::words`) | `turned left to right` |

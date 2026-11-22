@@ -3825,7 +3825,7 @@ mod tests {
         assert_eq!(flow.node_bounds("test").unwrap(), dropped);
         assert_eq!(flow.node_bounds("lint"), before.node_bounds("lint"));
         let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
-        assert_eq!(now.changes_since(&graph), "regrouped `test`");
+        assert_eq!(now.changes_since(&graph), "regrouped `test` out of `CI`");
         // Counted and drawn in ligament's colour, as any change the send says.
         let changed = pending(&flow, &graph, &titles, &edges_as_opened(&before));
         assert_eq!(changed.nodes, HashSet::from(["test".to_string()]));
@@ -3857,7 +3857,7 @@ mod tests {
         );
         assert!(ci.contains(&ship), "{ship:?} is outside {ci:?}");
         let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
-        assert_eq!(now.changes_since(&graph), "regrouped `ship`");
+        assert_eq!(now.changes_since(&graph), "regrouped `ship` into `CI`");
         let text = now.to_mermaid();
         assert_eq!(crate::read(&text).unwrap().graph.to_mermaid(), text);
     }
@@ -3978,7 +3978,7 @@ mod tests {
         assert!(text.contains("subgraph n1[Build]"), "{text}");
         assert_eq!(
             now.changes_since(&graph),
-            "added `Build`; regrouped `b`, `c`"
+            "added `Build`; regrouped `b`, `c` into `Build`"
         );
         assert_eq!(crate::read(&text).unwrap().graph.to_mermaid(), text);
 
@@ -4029,7 +4029,7 @@ mod tests {
         let now = harvest(&flow, &graph, &titles, &classes_of(&graph));
         assert_eq!(
             now.changes_since(&graph),
-            "added `Checks`; regrouped `lint`, `test`"
+            "added `Checks`; regrouped `lint`, `test` into `Checks`"
         );
 
         let (graph, mut flow, mut titles, _) = opened(GROUPED, "lint");

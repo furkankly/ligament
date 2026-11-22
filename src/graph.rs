@@ -1655,7 +1655,39 @@ impl Graph {
             parts.push(format!("reshaped {}", titles(&reshaped, &after)));
         }
         if !regrouped.is_empty() {
-            parts.push(format!("regrouped {}", titles(&regrouped, &after)));
+            // Where each went, the nodes that went to one place said
+            // together: the line is read before the graph, and without the
+            // group it names a move and not where to.
+            // Into a group, or out of the one it was in to stand in none.
+            let place = |id: &str| -> Place {
+                match after.get(id).and_then(|n| n.parent.as_deref()) {
+                    Some(group) => (true, Some(group)),
+                    None => (false, before.get(id).and_then(|n| n.parent.as_deref())),
+                }
+            };
+            type Place<'a> = (bool, Option<&'a str>);
+            let mut places: Vec<(Place, Vec<&str>)> = Vec::new();
+            for id in &regrouped {
+                match places.iter_mut().find(|(at, _)| *at == place(id)) {
+                    Some((_, ids)) => ids.push(id),
+                    None => places.push((place(id), vec![id])),
+                }
+            }
+            let moves: Vec<String> = places
+                .iter()
+                .map(|((is_into, group), ids)| {
+                    let (word, nodes) = if *is_into {
+                        ("into", &after)
+                    } else {
+                        ("out of", &before)
+                    };
+                    let group = group
+                        .map(|g| quoted(&title_of(nodes, g)))
+                        .unwrap_or_default();
+                    format!("{} {word} {group}", titles(ids, &after))
+                })
+                .collect();
+            parts.push(format!("regrouped {}", moves.join(", ")));
         }
         if !redetailed.is_empty() {
             parts.push(format!(
@@ -2015,7 +2047,7 @@ mod tests {
             changed(
                 "flowchart TB\n  subgraph g [svc]\n    a[api]\n    b[db]\n  end\n  a -->|reads| b\n  %% a: serves"
             ),
-            "regrouped `db`"
+            "regrouped `db` into `svc`"
         );
         assert_eq!(
             changed(&format!(
