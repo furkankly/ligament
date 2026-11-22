@@ -9,6 +9,7 @@
 //! a sibling of this module, and would need the pointer in pixels first.
 
 pub mod cells;
+pub mod outline;
 pub mod runs;
 pub mod svg;
 pub mod text;

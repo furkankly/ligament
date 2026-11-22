@@ -45,9 +45,10 @@ reads stdin when no file is given.
              draws a graph learns what it is without parsing it twice,
              and with `columns <n>` when what follows is text, its width
   --columns  the room the drawing has: one wider than that is drawn the
-             other way round as well, and the narrower kept
+             other way round as well, and the narrower kept; still too
+             wide, the graph is listed, a row a node and a row a link
   --cells    answers text where cells cannot say the drawing: a label
-             with a character two cells wide
+             with a character two cells wide, or a graph listed
   fences  takes a JSON array of message texts; answers one array per text
           of its pieces in order, { kind: prose, text } or { kind: graph,
           fence, body, version?, parent? }, which join back to the text
@@ -222,7 +223,16 @@ fn render_command(
     // two cells wide in it, a label in Chinese or an emoji, is answered as
     // text whatever was asked for: the rows, and how wide they are, which a
     // host cannot count without knowing which characters are wide.
-    let picture = if wants_cells && render::cells::holds(&drawing) {
+    // A drawing wider than the room it was asked to fit, turned or not, is
+    // answered as a list, which fits any room.
+    let too_wide = columns.filter(|room| !wants_svg && drawing.area.width > *room);
+    let picture = if let Some(room) = too_wide {
+        let (rows, widest) = render::outline::emit(&graph, drawing.area.width, room);
+        match wants_hash {
+            true => format!("columns {widest}\n{rows}"),
+            false => rows,
+        }
+    } else if wants_cells && render::cells::holds(&drawing) {
         render::cells::emit(&drawing).to_string()
     } else if wants_svg {
         let palette = flow.theme.palette();

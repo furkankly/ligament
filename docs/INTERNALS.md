@@ -891,6 +891,14 @@ dropped. For the desktop, whose `Client` draws `mono` text in the face it
 measures cells in, so a text picture lines up with the pointer by construction;
 and for a terminal's canvas when a frame holds a wide character.
 
+**`outline::emit(graph, drawn, room)`**: the graph as a list no wider than
+`room`, for a graph too wide to draw both ways round. One row a node in
+`nesting()` order, a group as `▾ name` with what it holds set in under it, and
+under each node a row for each link that leaves it: `→` (`⇢` dotted, `⇒`
+thick, `↔` two-way, `─` undirected), the other end by its title, `itself` for
+a loop, then `: label`. A row past the room goes on beneath where its text
+began. The first row says why it is a list, with both widths.
+
 **`svg::emit(drawing, default_fg, default_bg, fit)`**: one line of SVG
 projected from the cell grid, not from rataflow's geometry, because the host it
 serves reports the pointer in cells. Each cell is `CELL_WIDTH` × `CELL_HEIGHT`
@@ -911,9 +919,11 @@ for text and cells, so the engine decides whether to turn the graph; SVG gets no
 room because a picture scales to its column. It records the room per source in
 `drawnIn`, and a canvas later opened on that source passes `--fit <room>` so
 the pane lays it out the same way round the transcript drew it, rather than
-judging by the narrower pane. `readFrame` takes rows for cells only when the
-engine said `columns`, which is how it says a drawing has a wide character
-in it. A frame wider than the room after that is not drawn; the
+judging by the narrower pane. A drawing wider than the room both ways round is
+answered as the list (`outline::emit`), as rows whatever kind was asked for.
+`readFrame` takes rows for cells only when the engine said `columns`, which is
+how it says so: a list, or a drawing with a wide character in it. A frame
+still wider than the room, a list in fewer than 24 columns, is not drawn; the
 fence shows as source with a line under it saying
 `not drawn — too wide for this terminal`.
 
