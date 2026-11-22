@@ -158,6 +158,18 @@ the transcript file and keeping a store outside the session, which this
 plugin does neither of. A compaction run by a subagent is left alone. To turn
 this off, set the plugin's `carry` option to false.
 
+## Testing
+
+`cargo test` runs the engine's tests, and `claude plugin test mod` the mod's
+hooks against a mocked host. Neither proves what a person sees, so
+`.claude/skills/verify-ligament` drives a real Claude Code session with the
+mod loaded: its journeys draw graphs, check version labels, run a compaction
+and work the canvas with mouse and keys, and each check is a command that
+fails. The journeys need the Rex terminal, which opens the session in a
+background tab and reads its screen; without it they do not run.
+`.claude/skills/verify-control-socket` model-checks the canvas's socket
+protocol with TLA+.
+
 ## Design
 
 `docs/ARCHITECTURE.md` covers the standing choices: why mermaid is the
