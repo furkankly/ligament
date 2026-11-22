@@ -48,7 +48,19 @@ Run them with `$V run`. Each feature's checks are its
 
 | Feature | Covers | `$V run` on 2026-11-02 |
 |---|---|---|
-| [Drawing in the transcript](drawing.md) | a fence drawn, stored and reported; a line left out; the draw skill firing | 4 pass; `draw-skill-fires` recorded 2026-11-03: fired 3 of 3, held back 2 of 2 |
+| [Drawing in the transcript](drawing.md) | a fence drawn, stored and reported; a line left out; wide characters; a graph too wide listed; the draw skill firing | 7 pass; `draw-skill-fires` recorded 2026-11-03: fired 3 of 3, held back 2 of 2 |
 | [Versions and labels](versions.md) | `@1`, revising by name or exact version from the person and from the model, an unknown parent, a revision sent mid-turn, a typed label | 11 pass |
 | [Compaction carry](compaction.md) | the carry message and its rows, on screen, numbering after, a second compaction; large graphs and a rebuild (`compaction-large`) | 11 pass; `carry-resume` not scripted |
 | [Canvas](canvas.md) | `/graph`, select, drag, connect, rename, delete, send, close | 14 pass |
+
+## Measures
+
+Judgements about a model, recorded and neither passed nor failed, run only
+by `verify measure <name>`:
+
+- `revises`: asked to change a diagram it drew, does the model write a fence
+  whose `parent=` is the version it changed? Haiku 5.5 on 2.1.323,
+  2026-11-22: 6 of 6 revised (`read-request-path@2 parent=read-request-path@1`
+  and the like). With `--unasked`, the bare question and no word "diagram":
+  0 of 6 drew anything, each answer a list in prose, and the change was
+  taken as a request to edit code.

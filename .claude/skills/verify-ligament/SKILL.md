@@ -86,6 +86,20 @@ A check is a command that fails, never a screen someone reads. Write a new
 one the same way: drive with the subcommands below, then assert with an
 `expect-*` that names the line or text that proves it.
 
+## Measure
+
+```sh
+$V measure revises                    # haiku, one pass of three conversations
+$V measure revises --model default --runs 3
+$V measure revises --unasked          # the bare question: does it draw at all
+```
+
+A judgement about the model and not a check of ligament: it is recorded in
+`target/verify/revises.tsv`, neither passes nor fails, and `run` never runs
+it. `revises` asks for a diagram, then for a change to it, naming neither
+`parent=` nor a fence, and says whether the second fence's parent is the
+first version. Measures are `scripts/measures/<name>.sh`.
+
 ## Drive
 
 | Do | Run | Then |

@@ -1,7 +1,7 @@
 # Versions and labels: features/versions.md.
 . "$(dirname "$0")/lib.sh"
 
-"$V" ask "$FIRST" first >/dev/null
+"$V" paste "$FIRST" first >/dev/null
 need 'verify-one@1 stored' "$V" expect-label '^assistant: ```mermaid version=verify-one@1$'
 check label-new "$V" expect-screen 'verify-one@1 · Verify one'
 

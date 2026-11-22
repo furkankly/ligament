@@ -440,6 +440,16 @@ run)
   exit "$status"
   ;;
 
+# A judgement about the model, recorded and neither passed nor failed, and
+# never part of `run`: scripts/measures/<name>.sh, with its own options.
+measure)
+  name=${1:-}
+  measures="$(cd "$(dirname "$0")" && pwd)/measures"
+  [ -f "$measures/$name.sh" ] || die "no measure $measures/$name.sh; there is: $(cd "$measures" && ls | sed 's/\.sh$//' | tr '\n' ' ')"
+  shift
+  exec bash "$measures/$name.sh" "$@"
+  ;;
+
 cleanup)
   load
   for f in $(transcripts); do cp "$f" "$RUN/transcript/"; done

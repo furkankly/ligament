@@ -1,7 +1,7 @@
 # Compaction carry: features/compaction.md.
 . "$(dirname "$0")/lib.sh"
 
-"$V" ask "$FIRST" first >/dev/null
+"$V" paste "$FIRST" first >/dev/null
 need 'verify-one@1 stored' "$V" expect-label '^assistant: ```mermaid version=verify-one@1$'
 "$V" paste "$(typed 'parent=verify-one' 'fail --> log[log]')" second >/dev/null
 need 'verify-one@2 stored' "$V" expect-label '^user: ```mermaid version=verify-one@2 parent=verify-one@1$'

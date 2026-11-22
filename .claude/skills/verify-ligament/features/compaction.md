@@ -30,7 +30,7 @@ not checked.
 Preconditions:
 
 - A fresh run, with `verify-one@1` from the model and `verify-one@2` from
-  the person: `$V ask "$FIRST" first`, then
+  the person: `$V paste "$FIRST" first`, then
   `$V paste "$(typed 'parent=verify-one' 'fail --> log[log]')" second`.
 
 - **Compact (`carry-message`, `carry-message-user`).** `$V ask '/compact' compact`,

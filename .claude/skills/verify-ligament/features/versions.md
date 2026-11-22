@@ -39,7 +39,7 @@ The person's fences go in with `$V paste`, built by `typed` in
 `scripts/journeys/lib.sh`: the mod numbers them as they are sent, with no
 model in the way, so these checks fail only for ligament's reasons.
 
-- **New graph (`label-new`).** `$V ask "$FIRST" first`, then
+- **New graph (`label-new`).** `$V paste "$FIRST" first`, then
   ``$V expect-label '^assistant: ```mermaid version=verify-one@1$'`` (a
   precondition: the journey stops without it) and
   `$V expect-screen 'verify-one@1 · Verify one'`.

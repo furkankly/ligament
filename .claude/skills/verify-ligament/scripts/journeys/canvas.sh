@@ -8,7 +8,7 @@ rowOf() { at "$1" | cut -d' ' -f1; }
 clickOn() { local r c; read -r r c < <(at "$1"); "$V" click "$((c + 1))" "$r"; }
 isAtRow() { [ "$(rowOf "$1")" = "$2" ] || { echo "$1 is at row $(rowOf "$1"), not $2" >&2; return 1; }; }
 
-"$V" ask "$FIRST" first >/dev/null
+"$V" paste "$FIRST" first >/dev/null
 need 'verify-one@1 stored' "$V" expect-label '^assistant: ```mermaid version=verify-one@1$'
 
 "$V" ask '/graph verify-one' open >/dev/null

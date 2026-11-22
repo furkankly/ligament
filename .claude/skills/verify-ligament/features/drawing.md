@@ -11,6 +11,9 @@ line under the message instead of failing silently.
 - `draw-stored` the stored reply's fence reads `version=<name>@1`.
 - `draw-status-quiet` an ordinary drawing leaves the status line alone; its size goes to the debug log.
 - `draw-left-out` leaves out a line the reader cannot read and names it beside the drawing, `left out: …`.
+- `draw-wide` draws labels in characters two cells wide, as text, with the boxes' borders in line.
+- `draw-listed` a graph too wide to draw both ways round is listed under a line saying so.
+- `draw-listed-links` the list has a row for each link, by the names a drawing shows.
 - `draw-skill-fires` the model draws, unasked, when an answer turns on several related things.
 
 Checked by `scripts/journeys/drawing.sh`, except `draw-skill-fires`, which is
@@ -28,7 +31,7 @@ Preconditions:
 - A fresh run from `$V launch` (haiku), except `draw-skill-fires`.
 
 - **Draw a titled graph (`draw-fence`, `draw-stored`, `draw-status-quiet`).**
-  `$V ask "$FIRST" draw`, with `FIRST` the dictated prompt in
+  `$V paste "$FIRST" draw`, with `FIRST` the dictated prompt in
   `scripts/journeys/lib.sh`. Then
   `$V expect-screen 'verify-one@1 · Verify one'`,
   ``$V expect-label '^assistant: ```mermaid version=verify-one@1$'`` and
@@ -36,6 +39,14 @@ Preconditions:
 - **A line left out (`draw-left-out`).**
   `$V ask 'Reply with only one mermaid fence and no other text. Frontmatter title: Left out. Body: flowchart LR, then a[alpha] --> b[beta] on one line, then a --o c on its own line. Use no tools.' left-out`,
   then `$V expect-screen 'left out: '`.
+- **Wide characters (`draw-wide`).** `$V paste` a fence with the labels
+  `登录 用户` and `検証 ok` and an edge labelled `送信`, then
+  `$V expect-screen '│登录 用户│─+送信─+▶│検証 ok│'`.
+- **Too wide to draw (`draw-listed`, `draw-listed-links`).** `$V paste` seven
+  chains of six steps (`grid` in `scripts/journeys/drawing.sh`), then
+  `$V expect-screen '→ step 6 of chain 7'` and
+  `$V expect-screen --scroll 4 'too wide to draw: [0-9]+ columns, and 120 here'`:
+  the list is 78 rows, so its first is pages up.
 - **The skill fires (`draw-skill-fires`).** Launch with
   `$V launch --model default`, then
   `$V ask 'In a typical web app, how do the request handler, the auth check, the cache and the database call each other on a read? Keep it short.' skill`.
@@ -48,11 +59,11 @@ Preconditions:
   [Versions and labels](versions.md).
 - On an 80-column terminal the same graph reports `in 80 cols`; `launch`
   always makes it 120.
-- A fence too wide to draw is not a sub-feature: the engine reflows it to fit,
-  down to 21 columns (a two-node graph at `--columns 20` to `40` comes out
-  21 wide; a twelve-node chain at 120 comes out 19 wide and 69 tall,
-  measured 2026-11-02). `not drawn — <size> in <n> cols` is reachable only
-  through a terminal narrower than that.
+- A chain turns to fit, so a graph too wide both ways needs width in both:
+  a twelve-node chain at 120 comes out 19 wide and 69 tall (2026-11-02),
+  where seven chains of six are 138 wide at their narrowest and are listed
+  (2026-11-22). `not drawn — too wide for this terminal` is reachable only
+  where a list does not fit either, under 24 columns.
 - `draw-skill-fires`, 2026-11-03, Opus 5.5 with high effort, a fresh session
   per prompt: three graph-shaped prompts that never said "diagram" (a
   request path, a service split with dependencies, TCP's states) each loaded

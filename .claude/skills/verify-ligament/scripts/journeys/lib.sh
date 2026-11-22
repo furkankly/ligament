@@ -32,8 +32,21 @@ skip() { printf 'SKIP\t%s\t%s\n' "$1" "$2" | tee -a "$RESULTS"; }
 
 finish() { exit "$failed"; }
 
-# The first graph of every journey, dictated so the model has nothing to decide.
-FIRST='Reply with only one mermaid fence and no other text. Frontmatter title: Verify one. Body: flowchart LR, nodes parse[parse] --> check{valid?}, check -->|yes| build[build], check -->|no| fail[fail], build --> ship[ship]. Use no tools.'
+# The first graph of every journey, given whole for the model to write back:
+# asked to compose a fence from a description, haiku now and then left the
+# title out, or the fence, and the journey stopped on a graph named `graph@1`.
+# Sent with `paste`, its newlines being part of it.
+FIRST='Reply with exactly this fence, character for character, and no other text. Use no tools.
+```mermaid
+---
+title: Verify one
+---
+flowchart LR
+    parse[parse] --> check{valid?}
+    check -->|yes| build[build]
+    check -->|no| fail[fail]
+    build --> ship[ship]
+```'
 
 # Said above every fence the person sends, so the model answers it without
 # drawing a version of its own, which would take the next number.
