@@ -141,6 +141,43 @@ pub fn natural(flow: &mut Flow, look: &Look) -> Option<Drawing> {
     Some(Drawing { buffer, area })
 }
 
+/// Draws the flow, then rounds the corners of every dashed border.
+///
+/// A dashed border comes with square corners, the box-drawing set having no
+/// dashed arc, and a node beside it has round ones. So the four corner cells
+/// are drawn round after the fact, as a dotted edge's turns are: only where
+/// the square corner still stands, which an edge joined to it or a node
+/// drawn over it has replaced.
+fn draw(flow: &mut Flow, area: Rect, buffer: &mut Buffer) {
+    (&mut *flow).render(area, buffer);
+    let dashed: Vec<String> = flow
+        .nodes()
+        .filter(|n| {
+            !n.hidden && n.content.border_type == ratatui::widgets::BorderType::LightTripleDashed
+        })
+        .map(|n| n.id.clone())
+        .collect();
+    for id in dashed {
+        let Some((left, top, right, bottom)) = flow.node_terminal_rect(&id) else {
+            continue;
+        };
+        let corners = [
+            (left, top, "┌", "╭"),
+            (right - 1, top, "┐", "╮"),
+            (left, bottom - 1, "└", "╰"),
+            (right - 1, bottom - 1, "┘", "╯"),
+        ];
+        for (x, y, square, round) in corners {
+            let (Ok(x), Ok(y)) = (u16::try_from(x), u16::try_from(y)) else {
+                continue;
+            };
+            if let Some(cell) = buffer.cell_mut((x, y)).filter(|c| c.symbol() == square) {
+                cell.set_symbol(round);
+            }
+        }
+    }
+}
+
 /// Draws at 1:1 into room enough for anything the edges do, and finds the ink:
 /// the buffer, the room, and the cells inked, or `None` when nothing drew.
 fn inked(flow: &mut Flow) -> Option<(Buffer, Rect, Rect)> {
@@ -167,7 +204,7 @@ fn inked(flow: &mut Flow) -> Option<(Buffer, Rect, Rect)> {
     crate::route::refresh(flow);
     let whole = Rect::new(0, 0, width.max(1), height.max(1));
     let mut buffer = Buffer::empty(whole);
-    (&mut *flow).render(whole, &mut buffer);
+    draw(flow, whole, &mut buffer);
 
     let ink = ink_bounds(&buffer, whole)?;
     Some((buffer, whole, ink))
@@ -193,7 +230,7 @@ pub fn in_area_with_strip(
 
     let mut buffer = Buffer::empty(area);
     crate::route::refresh(flow);
-    (&mut *flow).render(Rect::new(0, 0, columns, graph_rows), &mut buffer);
+    draw(flow, Rect::new(0, 0, columns, graph_rows), &mut buffer);
     mark_details(&mut buffer, flow, marked, columns, graph_rows);
     ground(&mut buffer, flow, columns, graph_rows);
 
@@ -437,7 +474,7 @@ pub fn in_area(flow: &mut Flow, columns: u16, rows: u16) -> Drawing {
     let area = Rect::new(0, 0, columns.max(1), rows.max(1));
     let mut buffer = Buffer::empty(area);
     crate::route::refresh(flow);
-    (&mut *flow).render(area, &mut buffer);
+    draw(flow, area, &mut buffer);
     Drawing { buffer, area }
 }
 

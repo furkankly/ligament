@@ -266,9 +266,10 @@ pub(crate) fn prefix_of(class: Option<&str>) -> String {
 /// multi-process — draw ordinary. There is no border that says "framed", and a
 /// subroutine drawn like a database is worse than one drawn plain.
 ///
-/// The dashed borders are unassigned. Nothing in mermaid's vocabulary means
+/// No shape is given a dashed border. Nothing in mermaid's vocabulary means
 /// *provisional*, and inventing a name for one would be this file having an
-/// opinion about what a graph is for.
+/// opinion about what a graph is for. A node is dashed when its colours ask,
+/// with `stroke-dasharray`, which is how mermaid is asked ([`paint_node`]).
 const BORDERS: [(&str, BorderType); 23] = [
     // A decision.
     ("diam", BorderType::Double),
@@ -948,6 +949,24 @@ impl Graph {
 pub(crate) fn paint_node(content: &mut TextContent, painted: &Paint) {
     content.border_style = paint::border(painted).map(|c| Style::default().fg(c));
     content.text_style = paint::text(painted).map(|c| Style::default().fg(c));
+    content.border_type = dashed(content.border_type, paint::is_dashed(painted));
+}
+
+/// A border with its lines dashed, or solid again.
+///
+/// No shape draws dashed, so a dashed border is always one of the two here
+/// and goes back to the one it came from. Only the borders drawn in single
+/// lines have a dashed form: a decision's doubled line and a terminal's
+/// blocks stay as they are. The light one's corners come square and are
+/// drawn round once the flow is (`render::draw`).
+fn dashed(border: BorderType, is_dashed: bool) -> BorderType {
+    match (border, is_dashed) {
+        (BorderType::Rounded | BorderType::Plain, true) => BorderType::LightTripleDashed,
+        (BorderType::Thick, true) => BorderType::HeavyTripleDashed,
+        (BorderType::LightTripleDashed, false) => ORDINARY,
+        (BorderType::HeavyTripleDashed, false) => BorderType::Thick,
+        (other, _) => other,
+    }
 }
 
 /// A title as a receipt names it: in backticks, so a reader can tell where one

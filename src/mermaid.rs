@@ -147,10 +147,22 @@ fn finish(mut graph: Graph, later: Later, left: Vec<String>) -> Result<Parsed, E
             node.detail = Some(detail);
         }
     }
+    // Mermaid draws a node in every class it is given, later over earlier,
+    // and a node here has one class. So from the second on, the colours of
+    // each become the node's own, under any `style` it has, and the last is
+    // the class it keeps.
     for (id, class) in later.classes {
-        if let Some(node) = graph.nodes.iter_mut().find(|n| n.id == id) {
-            node.class = Some(class);
+        let Some(node) = graph.nodes.iter_mut().find(|n| n.id == id) else {
+            continue;
+        };
+        if let Some(earlier) = node.class.as_ref().filter(|earlier| **earlier != class) {
+            for name in [earlier, &class] {
+                if let Some(paint) = graph.classes.get(name) {
+                    node.paint.extend(paint.clone());
+                }
+            }
         }
+        node.class = Some(class);
     }
     for (id, declared) in later.styles {
         if let Some(node) = graph.nodes.iter_mut().find(|n| n.id == id) {
@@ -1338,6 +1350,53 @@ mod tests {
         assert_eq!(kept.nodes[0].title, "50 %% done");
         assert_eq!(kept.nodes[1].title, "q %% r");
         assert_eq!(kept.edges[0].label.as_deref(), Some("x %% y"));
+    }
+
+    /// Mermaid draws a node in every class it is given. One class is kept,
+    /// the last, and the colours of the others are the node's own.
+    #[test]
+    fn a_node_given_two_classes_is_drawn_in_both() {
+        let source = "flowchart LR\n a:::good --> b\n class a warn\n classDef good fill:#efe,color:#060\n classDef warn stroke:#f00";
+        let graph = whole(source).unwrap();
+        let a = &graph.nodes[0];
+        assert_eq!(a.class.as_deref(), Some("warn"));
+        let painted = graph.paint_of(a);
+        for (name, value) in [("fill", "#efe"), ("color", "#060"), ("stroke", "#f00")] {
+            assert_eq!(painted.get(name).map(String::as_str), Some(value), "{name}");
+        }
+        assert_eq!(
+            whole(&graph.to_mermaid()).as_ref(),
+            Some(&graph),
+            "and comes back"
+        );
+        let once = whole("flowchart LR\n a:::good\n classDef good fill:#efe").unwrap();
+        assert!(once.nodes[0].paint.is_empty(), "one class is only named");
+    }
+
+    /// `stroke-dasharray` is how mermaid is asked for dashes, on a node's
+    /// `style` or in a class. Only single-line borders have a dashed form.
+    #[test]
+    fn a_node_asked_for_in_dashes_has_a_dashed_border() {
+        use crate::graph::Look;
+        use ratatui::widgets::BorderType;
+        let source = "flowchart LR\n a --> b[(store)] --> c{ask} --> d\n style a stroke-dasharray: 5 5\n class b,c,d dash\n classDef dash stroke-dasharray:3\n style d stroke-dasharray:none";
+        let graph = whole(source).unwrap();
+        let flow = graph.to_flow(&Look::default()).unwrap();
+        let border = |id: &str| flow.node(id).unwrap().content.border_type;
+        assert_eq!(border("a"), BorderType::LightTripleDashed);
+        assert_eq!(border("b"), BorderType::HeavyTripleDashed);
+        assert_eq!(
+            border("c"),
+            BorderType::Double,
+            "a doubled line has no dashes"
+        );
+        assert_eq!(border("d"), BorderType::Rounded, "`none` is a solid line");
+
+        // Its corners are round, as its neighbours' are, and its sides dashed.
+        let drawn = crate::render::natural_within(&graph, &Look::default(), None).unwrap();
+        let text = crate::render::text::emit(&drawn.1);
+        assert!(text.contains("╭┄╮") && text.contains("╰┄╯"), "{text}");
+        assert!(!text.contains('┌') && !text.contains('┘'), "{text}");
     }
 
     #[test]

@@ -97,8 +97,15 @@ ratatui `BorderType`. `border_of` falls back to `ORDINARY` (`Rounded`).
 | a terminal or bar | `circle` `dbl-circ` `start` `stop` `fork` `join` | `QuadrantOutside` |
 | anything else (`rect`, `rounded`, `stadium`, `fr-rect`, `hourglass`, …) | | `Rounded` `╭─╮` |
 
-`fr-rect` and `st-rect` deliberately draw ordinary, and the dashed border types
-are unassigned: no mermaid name means "provisional".
+`fr-rect` and `st-rect` deliberately draw ordinary, and no shape is dashed: no
+mermaid name means "provisional". A node is dashed by its colours: with
+`stroke-dasharray` in its paint, other than `none` or `0`, `paint_node` turns a
+`Rounded` border to `LightTripleDashed` and a `Thick` one to
+`HeavyTripleDashed`, and turns either back when the paint stops asking. The
+light one comes with square corners, box drawing having no dashed arc, so
+`render::draw`, which every drawing goes through, sets its four corner cells
+round after the flow is drawn (`╭┄╮`), where the square corner still stands. A doubled or a block border has no
+dashed form.
 
 **`GLYPHS`** maps a class to a glyph drawn before the title, in the order the
 canvas cycles through them: `done ✓`, `doing ●`, `skipped ○`, `failed ✗`.
@@ -431,10 +438,12 @@ with no `:` text, since a transition's label and a state's description run to
 the end of their line, `%%` included.
 
 A state's details, further descriptions then notes in the order written, are
-joined with `; ` into the one line a detail is. A state named in more than one
-`class` statement keeps the last as its class and takes the colours of all of
-them, later over earlier, as its own paint beneath any `style`: mermaid draws
-every class and a node holds one.
+joined with `; ` into the one line a detail is.
+
+A node given more than one class, in a flowchart or a state diagram, by
+`:::name` or a `class` statement, keeps the last as its class and takes the
+colours of all of them, later over earlier, as its own paint beneath any
+`style` (`finish`): mermaid draws every class and a node holds one.
 
 `state::parse` sets `Graph::diagram` to `state`, and `state::write` is how
 `to_mermaid` writes such a graph, so a canvas send of an edited state diagram

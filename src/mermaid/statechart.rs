@@ -34,8 +34,8 @@ use crate::paint;
 /// What each class `/statechart` leaves to its stylesheet is drawn with.
 ///
 /// The groups are the seven its `colors` may name. `bugPath` and `repeats`
-/// are the stylesheet's light-theme strokes, which read on both grounds; its
-/// dashes for `repeats` have no border to be drawn with here.
+/// are the stylesheet's light-theme strokes, which read on both grounds, and
+/// `repeats` its dashes.
 const CLASSES: [(&str, &str); 9] = [
     ("blue", "color:#268bd2"),
     ("orange", "color:#cb4b16"),
@@ -45,7 +45,7 @@ const CLASSES: [(&str, &str); 9] = [
     ("tan", "color:#a08060"),
     ("pink", "color:#d33682"),
     ("bugPath", "stroke:#1680f3"),
-    ("repeats", "stroke:#9b35d6"),
+    ("repeats", "stroke:#9b35d6,stroke-dasharray:5 5"),
 ];
 
 /// The id and the title `/statechart` gives its legend, and what each state

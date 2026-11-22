@@ -173,6 +173,14 @@ pub fn border(paint: &Paint) -> Option<Color> {
         .find_map(|name| paint.get(*name).and_then(|v| colour(v)))
 }
 
+/// Whether a node's border is asked for in dashes: any `stroke-dasharray`
+/// but the two that say a solid line.
+pub fn is_dashed(paint: &Paint) -> bool {
+    paint
+        .get("stroke-dasharray")
+        .is_some_and(|v| !matches!(v.trim(), "none" | "0"))
+}
+
 /// The colour text draws in.
 pub fn text(paint: &Paint) -> Option<Color> {
     paint.get("color").and_then(|v| colour(v))
