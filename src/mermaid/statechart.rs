@@ -121,7 +121,9 @@ mod tests {
         let of = |id: &str| {
             let node = graph.nodes.iter().find(|n| n.id == id).unwrap();
             let paint = graph.paint_of(node);
-            (paint::border(&paint), paint::text(&paint))
+            // On a ground that hides nothing: what is asked for, not what shows.
+            let ground = ratatui::style::Color::Reset;
+            (paint::border(&paint, ground), paint::text(&paint, ground))
         };
         let (blue, teal) = (paint::colour("#1680f3"), paint::colour("#2aa198"));
         assert_eq!(of("s0"), (blue, teal), "on the path, and settled");
@@ -131,6 +133,36 @@ mod tests {
         // What the file defines is the file's: the mark's border over it, as
         // the stylesheet has it, and its own text.
         assert_eq!(of("s2"), (blue, paint::colour("#cd2834")));
+    }
+
+    /// The stylesheet's colours are for both themes: none is one the theme's
+    /// own would be drawn in place of.
+    #[test]
+    fn the_stylesheets_colours_show_on_both_themes() {
+        let graph = crate::read(CHART).unwrap().graph;
+        for theme in ["dark", "light"] {
+            let ground = crate::graph::Look::default()
+                .with_theme_named(theme)
+                .theme
+                .palette()
+                .surface;
+            for node in &graph.nodes {
+                let paint = graph.paint_of(node);
+                let free = ratatui::style::Color::Reset;
+                assert_eq!(
+                    paint::text(&paint, ground),
+                    paint::text(&paint, free),
+                    "{theme} {}",
+                    node.id
+                );
+                assert_eq!(
+                    paint::border(&paint, ground),
+                    paint::border(&paint, free),
+                    "{theme} {}",
+                    node.id
+                );
+            }
+        }
     }
 
     /// The names are ordinary words, and someone else's `class a teal` with

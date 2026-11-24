@@ -606,8 +606,9 @@ fn show_pending(
             .find(|n| n.id == id)
             .map(|n| opened.paint_of(n))
             .unwrap_or_default();
+        let theme = flow.theme;
         if let Some(content) = flow.node_content_mut(&id) {
-            crate::graph::paint_node(content, &paint);
+            crate::graph::paint_node(content, &paint, &theme);
             if pending.nodes.contains(&id) {
                 content.border_style = Some(Style::default().fg(NODE_MARK));
             }
@@ -2084,16 +2085,19 @@ fn group(
     let (beside, above, below) = GROUP_PAD;
 
     let id = fresh_id(flow, opened);
-    let mut node = opened.group_node(&Node {
-        id: id.clone(),
-        title: String::new(),
-        detail: None,
-        class: None,
-        depends_on: Vec::new(),
-        shape: None,
-        paint: Default::default(),
-        parent: None,
-    });
+    let mut node = opened.group_node(
+        &Node {
+            id: id.clone(),
+            title: String::new(),
+            detail: None,
+            class: None,
+            depends_on: Vec::new(),
+            shape: None,
+            paint: Default::default(),
+            parent: None,
+        },
+        &flow.theme,
+    );
     node.position = rataflow::Position::new(left - beside, top - above);
     node.width = right - left + 2.0 * beside;
     node.height = bottom - top + above + below;

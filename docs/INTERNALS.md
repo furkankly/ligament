@@ -794,18 +794,30 @@ colours only when drawn.
   `NAMED`. Anything else (`none`, `transparent`, unknown names) is `None` and
   draws in the theme's colour.
 
-What draws where, because a terminal has no fill behind text worth the name:
+What draws where:
 
 | Element | Property | Drawn as |
 | :- | :- | :- |
-| node | `stroke`, else `fill` (`border`) | border colour |
+| node | `fill` | its background |
+| node | `stroke` (`line`) | border colour |
 | node | `color` (`text`) | text colour |
+| group | `stroke`, else `fill` (`border`) | border colour; no background, edges running through it |
 | edge | `stroke` (`line`) | line colour |
 | edge | `color` (`text`) | label colour |
 
+What is drawn can be read. Each colour is used only where it shows on what it
+stands on (`shows`, by WCAG's contrast ratio): a node's on its fill, or on
+the theme's surface without one; a group's and an edge's on the canvas. Text
+needs `TEXT_LEAST` (3.0) and a line `LINE_LEAST` (2.0). On a fill, text that
+has no `color`, or one that does not read there, is black or white, whichever
+is the further (`readable`), a border with no `stroke` that shows is drawn as
+the text is, and the same holds while the node is selected, where the theme's
+own text and accent may not show. With no fill, a colour that does not show
+leaves the theme's own.
+
 Precedence for a node (`Graph::paint_of`): `classes["default"]`, then its
 class's `classDef`, then its own `style`, each overriding the one before.
-`paint_node` sets both styles every time, clearing what is no longer asked for,
+`paint_node` sets every style and the background every time, clearing what is no longer asked for,
 so a node whose class the canvas changes loses the old class's colours.
 
 ## 5. Rendering (`src/render/`)

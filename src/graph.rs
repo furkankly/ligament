@@ -769,7 +769,7 @@ impl Graph {
     /// edges inside it and across it, drawn first, still show: a background
     /// counts as drawing every cell, and would blank them. That is how
     /// rataflow's own hierarchy example builds a group.
-    pub(crate) fn group_node(&self, n: &Node) -> FlowNode<TextContent> {
+    pub(crate) fn group_node(&self, n: &Node, theme: &Theme) -> FlowNode<TextContent> {
         let title = format!(
             "{}{}",
             prefix_of(n.class.as_deref()),
@@ -777,9 +777,9 @@ impl Graph {
         );
         let mut node = FlowNode::from_text(n.id.as_str(), (0.0, 0.0), title.as_str());
         node.content.text_anchor = TextAnchor::TopLeft;
-        paint_node(&mut node.content, &self.paint_of(n));
         node.content.background = Some(None);
         node.content.selected_background = Some(None);
+        paint_node(&mut node.content, &self.paint_of(n), theme);
         node.opaque = false;
         // Handles as the graph says: a group some edge names takes part in
         // connections like any node, with the handles any node has; one whose
@@ -853,11 +853,11 @@ impl Graph {
             .iter()
             .map(|n| {
                 if self.is_group(&n.id) {
-                    return self.group_node(n);
+                    return self.group_node(n, &look.theme);
                 }
                 let mut node = FlowNode::from_text(n.id.as_str(), (0.0, 0.0), Self::label(n, look));
                 node.content.border_type = border_of(n.shape.as_deref());
-                paint_node(&mut node.content, &self.paint_of(n));
+                paint_node(&mut node.content, &self.paint_of(n), &look.theme);
                 // A loop's two ends need a top with room for both.
                 if loops.contains(&n.id) {
                     node.width = node.width.max(LOOP_WIDTH);
@@ -880,7 +880,9 @@ impl Graph {
                     None => edge,
                 };
                 let stroke = stroke_of(e.stroke.as_deref());
-                let (stroked, text) = (paint::line(&e.paint), paint::text(&e.paint));
+                let canvas = look.theme.palette().canvas_bg;
+                let (stroked, text) =
+                    (paint::line(&e.paint, canvas), paint::text(&e.paint, canvas));
                 let is_plain = stroked.is_none() && text.is_none();
                 if e.directed && !e.two_way && stroke.is_none() && is_plain {
                     return edge.with_content(Line::new(None));
@@ -947,9 +949,33 @@ impl Graph {
 /// Colours a node's border and text as its paint asks, and clears what it no
 /// longer asks for, so a node whose class changes on the canvas loses the old
 /// class's colours.
-pub(crate) fn paint_node(content: &mut TextContent, painted: &Paint) {
-    content.border_style = paint::border(painted).map(|c| Style::default().fg(c));
-    content.text_style = paint::text(painted).map(|c| Style::default().fg(c));
+///
+/// A node is filled as it asks and stands on that, or on the theme's surface;
+/// a group has no background, edges running through it, and stands on the
+/// canvas. Each colour is drawn where it shows there, and on a fill the text
+/// is always one that reads: selected too, where the theme's own would not.
+pub(crate) fn paint_node(content: &mut TextContent, painted: &Paint, theme: &Theme) {
+    let palette = theme.palette();
+    let fg = |c| Style::default().fg(c);
+    if content.background == Some(None) {
+        let ground = palette.canvas_bg;
+        content.border_style = paint::border(painted, ground).map(fg);
+        content.text_style = paint::text(painted, ground).map(fg);
+    } else {
+        let fill = paint::fill(painted);
+        let ground = fill.unwrap_or(palette.surface);
+        let text = paint::text(painted, ground).or(fill.map(|_| paint::readable(ground)));
+        let on_fill = fill.and(text);
+        content.background = fill.map(Some);
+        content.selected_background = fill.map(Some);
+        content.text_style = text.map(fg);
+        content.selected_text_style = on_fill.map(fg);
+        content.border_style = paint::line(painted, ground).or(on_fill).map(fg);
+        // The theme marks a selected node by its accent, which a fill may hide.
+        content.selected_border_style = on_fill
+            .filter(|_| !paint::shows(palette.accent, ground, paint::LINE_LEAST))
+            .map(|c| fg(c).add_modifier(ratatui::style::Modifier::BOLD));
+    }
     content.border_type = dashed(content.border_type, paint::is_dashed(painted));
 }
 

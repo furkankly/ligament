@@ -244,13 +244,17 @@ still in review. Not decoration, and not a second way of saying the shape.
 - **Name the meaning with a class.** `classDef shipped stroke:#3fb950` and
   then `:::shipped` on the nodes, so the colour has a name a reader and a
   later edit can see. `style id …` is for a single node you mean to single out.
-- **Border and text, not fill.** A node draws its `stroke` as its border and
-  `color` as its text. A terminal draws no `fill` behind the text, only as the
-  border when there is no `stroke`, so a pastel fill shows up as a faint line.
-- **Readable on dark and on light.** You do not know the background. Use
-  mid-tones that hold up on both, such as green `#3fb950`, amber `#d29922`,
-  red `#f85149`, blue `#58a6ff`, purple `#bc8cff`, grey `#8b949e`. Avoid
-  near-white, near-black and pastels like `#9f9` or `#fcc`.
+- **Style it as mermaid is styled.** `fill`, `stroke` and `color` on a
+  `classDef` or a `style` mean what they mean there. Text is kept readable
+  for you: a colour that cannot be read where it lands is replaced by one
+  that can, so a class never makes a node unreadable.
+- **You do not know the background**, dark or light. A node with a `fill`
+  brings its own and looks the same on both; give it a `color` that reads on
+  that fill. A class with a `stroke` alone sits on the reader's background, so
+  use a mid-tone that holds up on both, such as green `#3fb950`, amber
+  `#d29922`, red `#f85149`, blue `#58a6ff`, purple `#bc8cff`, grey `#8b949e`.
+- **A group takes a colour on its frame.** Links run through a subgraph, so
+  it has no fill; `style id stroke:#58a6ff` colours its border.
 - **Never colour alone.** A state also gets its class glyph — `:::done` ✓,
   `:::failed` ✗ — because colour is lost to colour blindness and to a copy of
   the text. Red against green especially. `classDef done stroke:#3fb950` with
