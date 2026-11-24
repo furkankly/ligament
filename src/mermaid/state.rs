@@ -130,7 +130,18 @@ pub(super) fn parse<'a>(
 /// line, `state P { a --> b }`, is opened, read and closed as three.
 fn rows<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut rows: Vec<String> = Vec::new();
+    // Inside a note written over several lines every line is its text, `%%`
+    // and braces and all.
+    let mut in_note = false;
     for line in lines {
+        if in_note {
+            in_note = line != "end note";
+            if !line.is_empty() {
+                rows.push(line.to_string());
+            }
+            continue;
+        }
+        in_note = opens_note(line).is_some();
         // A transition's label and a state's description run to the end of
         // their line, `%%` and all; only a line with neither ends in a comment.
         let line = match cut_at_colon(line) {
