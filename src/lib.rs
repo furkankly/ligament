@@ -36,6 +36,7 @@ pub mod canvas;
 pub mod fence;
 pub mod graph;
 pub mod input;
+pub mod keys;
 pub mod lineage;
 pub mod mermaid;
 pub mod paint;

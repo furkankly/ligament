@@ -34,6 +34,16 @@ render, canvas and look also take how a drawing looks:
   --panel, --no-panel  fill the drawing's own background or leave the
                        terminal's: on for render, off for canvas
 
+canvas also takes the keys that do each thing on it, where its host's differ:
+  --bind ACTION=K,K    the keys for an action from then on, the first the one
+                       a person is told of; none after the `=` for no key.
+                       Given once for each action to change. A desktop that
+                       keeps tab and holds enter back after a letter says
+                       `--bind select-next= --bind save-name=ctrl+s,enter`.
+                       The actions: add, connect, reverse, group, rename,
+                       save-name, cancel, detail, remove, undo, redo, send,
+                       close, keys, select-next
+
 reads stdin when no file is given.
   render     takes the native JSON graph, or mermaid flowchart or state
              diagram source
@@ -161,6 +171,15 @@ fn main() {
                 },
                 cell_aspect: number(rest, "--cell-aspect", 2.0),
                 fit: text(rest, "--fit").and_then(|c| c.parse().ok()),
+                keys: {
+                    let said: Vec<String> = rest
+                        .windows(2)
+                        .filter(|pair| pair[0] == "--bind")
+                        .map(|pair| pair[1].clone())
+                        .collect();
+                    ligament::keys::Bindings::with(&said)
+                        .unwrap_or_else(|why| fail(&format!("--bind: {why}"), 2))
+                },
                 look: look.clone(),
             },
         ),
@@ -315,7 +334,7 @@ fn lineage_command(source: &str, freeze: bool) -> Result<String, String> {
 /// Worth spelling out rather than filtering on a leading `--`: `--rows 16`
 /// would otherwise leave `16` looking exactly like a filename.
 fn positional(args: &[String]) -> Option<&String> {
-    const TAKES_VALUE: [&str; 7] = [
+    const TAKES_VALUE: [&str; 8] = [
         "--columns",
         "--rows",
         "--listen",
@@ -323,6 +342,7 @@ fn positional(args: &[String]) -> Option<&String> {
         "--max-label",
         "--cell-aspect",
         "--fit",
+        "--bind",
     ];
     let mut is_value = false;
     for arg in args {

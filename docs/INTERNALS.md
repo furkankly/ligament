@@ -1158,6 +1158,16 @@ layout and routes the transcript drew, turned if the transcript turned it),
 `Titles` and `Classes` maps are filled from the graph, `render::center`, and the
 first frame is painted.
 
+**Keys: `keys.rs`.** `ACTIONS` names each thing a key does and the key the
+canvas reads for it, apart for the graph and for a line of text being typed.
+`--bind action=key,key` (any number) makes a `Bindings`: `bound(event,
+typing)` turns a bound key into its action's own before the loop sees it,
+and makes an action's own key nothing once it is bound elsewhere or to none.
+`listed()` is what `?` shows, and the first key of `save-name` is what a
+detail's title says saves. The desktop is started with `select-next=`, Tab
+being the app's own there, and `save-name=ctrl+s,enter`, Enter after a letter
+being held back about a second.
+
 **Input: the socket.** `listen` binds a Unix socket at `--listen PATH`, makes it
 its owner's alone (`0600`), prints
 `listening`, and serves each connection on a thread of its own: `request`
@@ -1421,6 +1431,7 @@ with a running child and a changed size it sends `resize cols rows`.
 ```
 ligament canvas --columns C --rows R --listen <dir>/s [--fit <drawnIn>]
                 [--runs | --svg --cell-aspect 2.43]   # desktop only
+                [--bind select-next= --bind save-name=ctrl+s,enter]   # desktop only
                 --theme <light|dark> --max-label <n>
 ```
 

@@ -397,6 +397,25 @@ const GRAPH_HINTS: Hint[] = [
   ['s', 'send'],
 ]
 
+/**
+ * Hints that differ on the desktop. Enter after a letter is held back there
+ * for about a second, and Tab is the app's own, walking its buttons, so what
+ * ends a name there is ctrl+s or a press anywhere else (2026-11-23).
+ */
+const DESKTOP_HINTS: Record<string, Hint[]> = {
+  editing: [
+    ['ctrl+s', 'or click away: save'],
+    ['ctrl+r', 'cancel'],
+  ],
+}
+
+/**
+ * The canvas's keys where the desktop's differ, for the engine to act on and
+ * to list: no key selects the next, Tab being the app's own, and a name is
+ * saved by ctrl+s before Enter.
+ */
+const DESKTOP_KEYS = ['--bind', 'select-next=', '--bind', 'save-name=ctrl+s,enter']
+
 const HINTS: Record<string, Hint[]> = {
   graph: GRAPH_HINTS,
   node: [
@@ -784,6 +803,7 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
           : desktopPicture === 'runs'
             ? ['--runs']
             : ['--svg', '--cell-aspect', String(DESKTOP_CELL_ASPECT)]),
+        ...(canvasSurface === 'desktop' ? DESKTOP_KEYS : []),
         ...lookArgs(),
       ],
       input: source,
@@ -1455,7 +1475,7 @@ export const register: Register = (on, options) => {
           </Text>
         ) : (
           <Text wrap="truncate-end">
-            {(HINTS[shown.mode] ?? GRAPH_HINTS).map(([key, does]) => (
+            {((e.surface === 'desktop' ? DESKTOP_HINTS[shown.mode] : undefined) ?? HINTS[shown.mode] ?? GRAPH_HINTS).map(([key, does]) => (
               <Text key={key}>
                 <Text backgroundColor="subtle" color="text">{` ${key} `}</Text>
                 <Text dimColor>{` ${does}   `}</Text>

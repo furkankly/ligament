@@ -83,6 +83,8 @@ pub struct Options {
     /// transcript, and judged by its own width would turn graphs the person
     /// saw drawn as written. `None` lays it out as written.
     pub fit: Option<u16>,
+    /// The keys that do each thing here, which a host may say otherwise.
+    pub keys: crate::keys::Bindings,
 }
 
 impl Default for Options {
@@ -94,6 +96,7 @@ impl Default for Options {
             picture: Picture::Cells,
             cell_aspect: 2.0,
             fit: None,
+            keys: crate::keys::Bindings::default(),
         }
     }
 }
@@ -180,33 +183,6 @@ const GROUP_PAD: (f64, f64, f64) = (3.0, 3.0, 2.0);
 /// the commonest thing wrong with a link, and costs a delete and a new link
 /// without a key.
 const REVERSE_KEY: &str = "r";
-
-/// What [`KEYMAP_KEY`] lists, with what a person edits by first, since a pane too
-/// short for all of it cuts from the end. `s` and `q` are the host's, and listed
-/// here because a person does not care whose they are.
-const KEYMAP: &[(&str, &str)] = &[
-    ("a", "add a node, from the selected one"),
-    ("click", "select a node or an edge"),
-    ("drag", "move a node, into a group or out of one"),
-    ("handle", "drag from one to connect"),
-    ("e", "connect from the selected node"),
-    ("r", "reverse the selected edge"),
-    ("g", "group the selected nodes"),
-    ("enter", "rename a node, label an edge"),
-    ("ctrl+r", "while typing: cancel"),
-    ("d", "read or edit a node's detail"),
-    ("del", "remove, or ungroup a group"),
-    ("u / U", "undo / redo"),
-    ("s", "send to the prompt"),
-    ("q", "close"),
-    ("+ - f", "zoom in, out, fit"),
-    ("0", "reset the zoom"),
-    ("arrows", "select the nearest"),
-    ("tab", "select the next"),
-    ("h j k l", "pan"),
-    ("c", "center on the selection"),
-    ("m", "select several nodes, or stop"),
-];
 
 /// A blank that is no space to a wrap: the empty braille cell. A no-break space
 /// will not do, being white space to Rust, and the wrap splits on that.
@@ -920,6 +896,13 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
         picture: options.picture,
         cell_aspect: options.cell_aspect,
         shows_keymap: false,
+        keys: options.keys.listed(),
+        saves: options
+            .keys
+            .of("save-name")
+            .first()
+            .map_or(EDIT_KEY, String::as_str)
+            .to_string(),
         dragged: None,
     };
     paint(
@@ -981,6 +964,11 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
                     continue;
                 }
                 Command::Input(event) => {
+                    // From here a key is the one its action is read by,
+                    // whichever the person pressed for it.
+                    let Some(event) = options.keys.bound(event, editing.is_some()) else {
+                        continue;
+                    };
                     let host_key = typed(&event).and_then(|key| {
                         for_the_host(&key, editing.is_some(), &flow, graph, &titles, &classes)
                     });
@@ -1303,6 +1291,10 @@ struct Screen {
     picture: Picture,
     cell_aspect: f64,
     shows_keymap: bool,
+    /// What the keymap lists, and the key that saves what is being typed, as
+    /// this host has them.
+    keys: Vec<(String, String)>,
+    saves: String,
     /// The node a drag holds, while one does.
     dragged: Option<String>,
 }
@@ -1395,11 +1387,19 @@ fn paint(
         && let Typing::Detail(id) = &open.target
     {
         let name = titles.get(id).map_or(id.as_str(), String::as_str);
-        let title = format!(" detail of {name} · enter saves · ctrl+r cancels ");
+        let title = format!(
+            " detail of {name} · {} saves · ctrl+r cancels ",
+            screen.saves
+        );
         render::text_box(&mut drawing, flow, &title, &open.shown());
     }
     if screen.shows_keymap {
-        render::keymap(&mut drawing, flow, KEYMAP);
+        let keys: Vec<(&str, &str)> = screen
+            .keys
+            .iter()
+            .map(|(key, does)| (key.as_str(), does.as_str()))
+            .collect();
+        render::keymap(&mut drawing, flow, &keys);
     }
     let mode = mode_of(flow, editing.is_some(), screen.dragged.is_some());
     // `<columns> <rows> <mode> <picture>`: packed cells, markup starting
@@ -2377,6 +2377,7 @@ fn mods<'a>(words: impl Iterator<Item = &'a str>) -> crate::input::Mods {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::input::{Button, PointerAction};
 
     /// A canvas on `source` with `id` selected, as `run` would set one up.
@@ -2727,7 +2728,12 @@ mod tests {
                 let mut drawing =
                     render::in_area_with_strip(&mut flow, columns, rows, Some(strip), &marked);
                 render::text_box(&mut drawing, &flow, " detail of b ", &long);
-                render::keymap(&mut drawing, &flow, KEYMAP);
+                let listed = crate::keys::Bindings::default().listed();
+                let keys: Vec<(&str, &str)> = listed
+                    .iter()
+                    .map(|(key, does)| (key.as_str(), does.as_str()))
+                    .collect();
+                render::keymap(&mut drawing, &flow, &keys);
                 let drawn = render::text::emit(&drawing);
                 assert!(drawn.lines().count() <= rows as usize, "{columns}x{rows}");
             }
