@@ -533,13 +533,17 @@ pub(super) fn uncommented(line: &str) -> &str {
     if line.starts_with("%%") {
         return line;
     }
-    let mut is_quoted = false;
+    // A string and a link's label are told apart: `|"…"|` is a string inside
+    // a label, and counted as one thing the first quote would close both.
+    let mut is_string = false;
+    let mut is_label = false;
     let mut depth = 0usize;
     let mut was_space = false;
     for (at, c) in line.char_indices() {
         match c {
-            '"' | '|' => is_quoted = !is_quoted,
-            _ if is_quoted => {}
+            '"' => is_string = !is_string,
+            '|' if !is_string => is_label = !is_label,
+            _ if is_string || is_label => {}
             '[' | '(' | '{' => depth += 1,
             ']' | ')' | '}' => depth = depth.saturating_sub(1),
             '%' if was_space && depth == 0 && line[at..].starts_with("%%") => {
@@ -1341,6 +1345,13 @@ mod tests {
 
     /// Mermaid refuses a flowchart for this, whole; the statement before the
     /// comment is read, and a `%%` inside a label is the label's.
+    #[test]
+    fn a_quoted_label_may_hold_what_would_start_a_comment() {
+        let line = "a ---|\"x %%\"| b";
+        assert_eq!(uncommented(line), line);
+        assert_eq!(uncommented("a ---|x %% y| b %% why"), "a ---|x %% y| b");
+    }
+
     #[test]
     fn a_comment_after_a_statement_costs_nothing() {
         let graph = whole("flowchart LR %% across\n a --> b %% first\n b --> c").unwrap();
