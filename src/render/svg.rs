@@ -102,16 +102,27 @@ pub fn emit(drawing: &Drawing, default_fg: Color, default_bg: Color, fit: Fit) -
                 ));
             }
         }
-        for (start, len, fg) in runs(&cells, |c| c.1.clone()) {
-            let text: String = cells[start..start + len].iter().map(|c| c.0).collect();
-            if text.trim().is_empty() {
+        // A blank shows no foreground, so it stays in the run it stands in:
+        // a dotted background is one `<text>` a row, not one a dot, which is
+        // what keeps a frame within what a host takes as markup (a 200 by 60
+        // canvas: 181,422 characters a text a dot, 2026-11-23).
+        let mut inked: Vec<(usize, usize, &str)> = Vec::new();
+        for (i, (glyph, fg, _)) in cells.iter().enumerate() {
+            if *glyph == ' ' {
                 continue;
             }
+            match inked.last_mut() {
+                Some((_, end, last)) if *last == fg.as_str() => *end = i + 1,
+                _ => inked.push((i, i + 1, fg.as_str())),
+            }
+        }
+        for (start, end, fg) in inked {
+            let text: String = cells[start..end].iter().map(|c| c.0).collect();
             out.push_str(&format!(
                 r#"<text x="{}" y="{}" fill="{fg}" textLength="{}" lengthAdjust="spacingAndGlyphs" xml:space="preserve">{}</text>"#,
                 start as u32 * CELL_WIDTH,
                 top + BASELINE,
-                len as u32 * CELL_WIDTH,
+                (end - start) as u32 * CELL_WIDTH,
                 escape(&text),
             ));
         }
@@ -156,5 +167,27 @@ mod tests {
         assert!(!svg.contains('\n'), "a frame is one line");
         assert!(svg.contains("parse &lt;x&gt;"), "{svg}");
         assert!(svg.contains("a &amp; b"), "{svg}");
+    }
+
+    #[test]
+    fn glyphs_of_one_colour_with_blanks_between_are_one_text() {
+        use ratatui::{buffer::Buffer, layout::Rect, style::Style};
+        let area = Rect::new(0, 0, 9, 1);
+        let mut buffer = Buffer::empty(area);
+        let dot = Style::default().fg(Color::Rgb(0x26, 0x26, 0x26));
+        buffer.set_string(2, 0, "·", dot);
+        buffer.set_string(6, 0, "·", dot);
+        let svg = emit(
+            &Drawing { buffer, area },
+            Color::White,
+            Color::Black,
+            Fit::Natural,
+        );
+        assert_eq!(svg.matches("<text").count(), 1, "{svg}");
+        assert!(
+            svg.contains(r##"x="20" y="15" fill="#262626" textLength="50""##),
+            "{svg}"
+        );
+        assert!(svg.contains(">·   ·</text>"), "{svg}");
     }
 }
