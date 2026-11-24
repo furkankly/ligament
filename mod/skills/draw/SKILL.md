@@ -5,9 +5,17 @@ description: Draw a node graph in the terminal instead of describing one in pros
 
 # Draw a graph
 
-Write a fenced `mermaid` block in your message. The plugin draws it in the
-terminal and labels it with its version, `login-flow@1`, which the user can
-open as an editable canvas with `/graph`. You call nothing.
+Write a fenced `mermaid` block in your message. The plugin draws it in place
+and labels it with its version, `login-flow@1`, which the user can open as an
+editable canvas with `/graph`. You call nothing.
+
+Four things make a graph work here; the rest of this page is detail on them:
+
+1. **Draw only when the shape is the answer** — several things and how they
+   relate, not a list.
+2. **Draw in the message that ends your turn**, with a `title:` on every graph.
+3. **Write `parent=` whenever you revise one**, or its history is lost.
+4. **Keep each label to a few words.** The sentence goes in a `%%` comment.
 
 ## When a drawing earns its space
 
@@ -43,11 +51,16 @@ see, not what fits.
 | Facts about each of several things | a table |
 | One thing, in detail | prose |
 
-Draw in the message that ends your turn, after your last tool call, not in
-text you write before one. Text that comes before a tool call can come back
-as a one-line summary in place of what you wrote, and a graph there is lost
-to the transcript, to `/graph` and to you on the next turn. To check
-something about a graph, check first and draw at the end.
+## Where the graph goes
+
+**In the message that ends your turn, after your last tool call.** Text that
+comes before a tool call can come back as a one-line summary in place of what
+you wrote, and a graph there is lost to the transcript, to `/graph` and to you
+on the next turn. To check something about a graph, check first and draw at
+the end.
+
+In plan mode, draw the graph in your reply, not in the plan file: a `mermaid`
+block in a plan is shown as source.
 
 ## Versions
 
@@ -192,10 +205,11 @@ flowchart TB
 
 ## Labels are labels, not sentences
 
-**Eighteen characters per line**, wrapped over at most two lines. A step as you
-would write it in prose runs to a full line, and four of those is a graph 441
-columns wide — measured, not guessed. Put the short form in the node and the
-long form in a `%%` comment.
+**Two or three words, about eighteen characters.** A longer label is wrapped
+onto more lines, and a node of five lines beside one of one is hard to read.
+A step as you would write it in prose runs to a full line, and four of those
+is a graph 441 columns wide — measured, not guessed. Put the short form in the
+node and the long form in a `%%` comment.
 
 ```
 good:  check[validate input]
@@ -226,9 +240,6 @@ drawn plain, so `:::blocked` is safe and means whatever you meant.
 
 Use `class` for a plan you are working through, and draw a new version, with
 `parent=` the graph's name, as the work moves.
-
-In plan mode, draw the graph in your reply, not in the plan file: a `mermaid`
-block in a plan is shown as source.
 
 ## Colour, when it carries something
 
