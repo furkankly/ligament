@@ -199,9 +199,10 @@ pub fn fade(theme: &Theme, along: f64) -> ratatui::style::Color {
 
 /// A colour as CSS writes it, for a host that draws ligament's words itself.
 pub fn css(colour: ratatui::style::Color) -> Option<String> {
-    match colour {
-        ratatui::style::Color::Rgb(r, g, b) => Some(format!("#{r:02x}{g:02x}{b:02x}")),
-        _ => None,
+    // A palette may name a colour by its index among a terminal's 256.
+    match crate::render::cells::word(colour) {
+        crate::render::cells::DEFAULT_COLOR => None,
+        rgb => Some(format!("#{rgb:06x}")),
     }
 }
 

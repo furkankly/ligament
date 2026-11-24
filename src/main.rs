@@ -134,6 +134,9 @@ fn main() {
             })
             .collect();
         println!("fade {}", steps.join(" "));
+        // What a canvas is painted on, for a host that draws a frame as rows
+        // of text and has the room between two rows to fill.
+        println!("canvas {}", css(look.theme.palette().canvas_bg));
         return;
     }
 

@@ -1,4 +1,4 @@
-import type { ClientKeyEvent, ClientModule, ClientPointerEvent } from 'claude-code'
+import type { ClientKeyEvent, ClientModule, ClientPointerEvent, RenderElement } from 'claude-code'
 
 // A transparent region laid over the graph's Raster, which takes no input of
 // its own: `Raster` is a leaf and a `Client`'s element table has no `Raster` in
@@ -30,13 +30,39 @@ export type CanvasProps = {
    * face the region's cells are measured in. `seq` numbers it.
    */
   runs?: string
+  /**
+   * The frame as SVG markup, when the overlay said it can draw one
+   * (`DRAWS_SVG`): drawn here, a newer one comes back with the next post, as
+   * a frame of runs does, where one drawn under the overlay waits on a redraw
+   * of the whole pane.
+   */
+  svg?: string
   seq?: number
+  /**
+   * Glyphs of the frame's text to a cell of the region, where the two differ:
+   * the grid asked for is that many times the cells the region has, so the
+   * text reaches its right edge, and the pointer is scaled to it as to any
+   * grid.
+   */
+  glyphsPerCell?: number
+  /**
+   * The colour the frame is painted on, as the engine names it. A row's text
+   * colours its glyphs' height and a host may set rows further apart than
+   * that, so the box behind them is given it, or the pane shows between rows.
+   */
+  ground?: string
 }
 export type CanvasLine = { seq: number; line: string }
 /** Input lines, and which frame the overlay draws, so a newer one comes back. */
 export type CanvasPost = { lines: CanvasLine[]; have?: number }
 
 type Run = [text: string, fg: string, bg: string]
+
+/**
+ * What an overlay says once when its surface has an `Svg` to draw with. The
+ * declared table has none, being the terminal's; the desktop's page takes one.
+ */
+const DRAWS_SVG = 'draws svg'
 
 /** Lines each post carries. */
 const KEPT = 32
@@ -127,6 +153,11 @@ type CanvasState = {
   current: { props: CanvasProps }
 }
 
+/** The surface's `Svg`, where its page has one. */
+function svgOf(elements: object): ((props: { source: string; alt: string }) => RenderElement) | undefined {
+  return (elements as { Svg?: (props: { source: string; alt: string }) => RenderElement }).Svg
+}
+
 const Canvas: ClientModule<CanvasProps, CanvasState> = (props, surface) => {
   let state = surface.state
   if (state === undefined) {
@@ -148,16 +179,18 @@ const Canvas: ClientModule<CanvasProps, CanvasState> = (props, surface) => {
     // The frame an input causes is drawn after the post that carried it, so
     // the overlay asks again for a while; the answer is its next props.
     surface.every(ASK_MS, () => {
-      if (current.props.runs === undefined || asks <= 0) return
+      if ((current.props.runs ?? current.props.svg) === undefined || asks <= 0) return
       asks -= 1
       surface.post({ lines, have: current.props.seq ?? 0 })
     })
     surface.onKey(k => push(keyLine(k)))
+    if (typeof svgOf(surface.elements) === 'function') push(DRAWS_SVG)
     if (props.fills) {
       let said = ''
       const measure = () => {
         if (surface.columns === 0 || surface.rows === 0) return
-        const size = `size ${surface.columns} ${surface.rows}`
+        const columns = Math.floor(surface.columns * (current.props.glyphsPerCell ?? 1))
+        const size = `size ${columns} ${surface.rows}`
         if (size !== said) push((said = size))
       }
       surface.every(MEASURE_MS, measure)
@@ -178,6 +211,17 @@ const Canvas: ClientModule<CanvasProps, CanvasState> = (props, surface) => {
   surface.onPointer(p => push(pointerLine(p, toGrid)))
 
   const { Box, Text } = surface.elements
+  const Svg = svgOf(surface.elements)
+  if (props.svg !== undefined && typeof Svg === 'function') {
+    // No size: the markup says it is far wider than any pane, so it is drawn
+    // as wide as the box and as tall as its proportions make it there.
+    return Box({
+      width: '100%',
+      height: props.rows,
+      overflow: 'hidden',
+      children: Svg({ source: props.svg, alt: 'graph canvas' }),
+    })
+  }
   if (props.runs !== undefined) {
     let rows: Run[][] = []
     try {
@@ -192,6 +236,7 @@ const Canvas: ClientModule<CanvasProps, CanvasState> = (props, surface) => {
       width: props.fills ? '100%' : props.columns,
       height: props.rows,
       overflow: 'hidden',
+      backgroundColor: props.ground,
       children: rows.map(row =>
         Text({
           mono: true,

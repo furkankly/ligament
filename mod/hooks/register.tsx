@@ -77,6 +77,17 @@ import {
  */
 const DESKTOP_CELL_ASPECT = 2.43
 
+/**
+ * Glyphs of the desktop's `mono` text to one of its cells: the text is set
+ * narrower than the cell a pane's width is counted in, so a frame of as many
+ * columns as cells stops short of the pane's edge, and a click lands left of
+ * where it was aimed. No API reports either width. Two screenshots bound it:
+ * 83 cells in 1606 pixels with glyphs of 18.47, and 74 in 1117 with glyphs of
+ * 14.26, a pane being up to a cell wider than its count, give 1.0447 to
+ * 1.0476 (2026-11-23).
+ */
+const DESKTOP_GLYPHS_PER_CELL = 1.046
+
 /** Columns to assume when the surface does not say how wide it is. */
 const FALLBACK_COLUMNS = 80
 
@@ -282,7 +293,10 @@ async function asNumbered($: EngineInterface, parts: Piece[]): Promise<Piece[]> 
  * The API exposes the host theme's *name* and nothing in a mod can see a
  * terminal's background, so one bit, light or dark, is all there is to pass.
  */
-let look: { theme: string; maxLabel: number; fade?: string[] } = { theme: 'dark', maxLabel: 18 }
+let look: { theme: string; maxLabel: number; fade?: string[]; canvas?: string } = {
+  theme: 'dark',
+  maxLabel: 18,
+}
 
 /** The engine's look flags, for any invocation. */
 function lookArgs(): string[] {
@@ -301,9 +315,11 @@ async function resolveBrand($: EngineInterface) {
     })
     const steps = exitCode === 0 ? /^fade ((?:#[0-9a-f]{6} ?)+)$/m.exec(stdout)?.[1] : undefined
     look.fade = steps?.trim().split(' ')
+    look.canvas = exitCode === 0 ? /^canvas (#[0-9a-f]{6})$/m.exec(stdout)?.[1] : undefined
   } catch {
     // An engine that will not say leaves the label as the host draws dim text.
     look.fade = undefined
+    look.canvas = undefined
   }
 }
 
@@ -454,11 +470,36 @@ let frameSeq = 0
 /**
  * What a desktop canvas is drawn as: text in the overlay's own cells, which
  * the pointer reports in, or SVG under it, scaled to them by
- * `DESKTOP_CELL_ASPECT`. The overlay's text is `mono`, the face the desktop
- * measures its cells in, so text needs no proportion; SVG stays one key away
- * (`v`) to compare.
+ * `DESKTOP_CELL_ASPECT`. Each leans on one measured proportion: text on
+ * `DESKTOP_GLYPHS_PER_CELL` across, SVG on the cell's aspect down. Text is
+ * the quicker to drag, patched a row at a time where an SVG is redrawn whole,
+ * and the rows of its fills and lines stand a little apart; SVG is behind
+ * `SHOWS_PICTURE_SWITCH`.
  */
 let desktopPicture: 'runs' | 'svg' = 'runs'
+
+/**
+ * Whether the pane has the button that switches a desktop canvas between
+ * the two. Hidden: text is the one a person is given, and the SVG stays here
+ * to turn to should the desktop come to draw one as cheaply.
+ */
+const SHOWS_PICTURE_SWITCH = false
+
+/**
+ * Whether the overlay said it draws SVG itself, and the longest markup it is
+ * handed: an overlay's tree is bounded at 100,000 characters, and a frame
+ * past that is drawn under it, as before the overlay could.
+ */
+let overlayDrawsSvg = false
+/** The overlay's word for it, as `canvas.tsx` posts it: a module of the page's, which shares no code with this one. */
+const DRAWS_SVG = 'draws svg'
+const OVERLAY_SVG_MOST = 90_000
+
+/** Whether the overlay is what draws this frame. */
+function isOverlays(shown: NonNullable<typeof frame>): boolean {
+  if (shown.kind === 'runs') return true
+  return shown.kind === 'svg' && overlayDrawsSvg && shown.picture.length <= OVERLAY_SVG_MOST
+}
 
 /** The source the open canvas was started on, to start again on a switch. */
 let openSource: string | undefined
@@ -469,20 +510,6 @@ let openSource: string | undefined
  * for a terminal's Raster, SVG for the desktop, which has no Raster.
  */
 let canvasSurface = 'terminal'
-
-/**
- * The newest pointer line the overlay sent, shown under a desktop canvas so a
- * person can check where a click lands against where the picture says it
- * should. The desktop's cell size is not known from here; this is how to find
- * out.
- */
-let lastPointer = ''
-
-/**
- * The last wheel the pane heard, shown beside it: whether the desktop sends a
- * pane's wheel at all, and with a pointer, is not documented.
- */
-let lastWheel = ''
 
 /** The sender to the running child's socket, while one runs. */
 let sender: Control | undefined
@@ -639,9 +666,12 @@ function overlayProps(shown: NonNullable<typeof frame>): CanvasProps {
   // The desktop's cells are measured, so a picture there fills the pane's
   // width; a terminal's are the cells the frame was drawn in.
   const fills = canvasSurface === 'desktop'
-  return shown.kind === 'runs'
-    ? { columns: shown.columns, rows: shown.rows, fills, runs: shown.picture, seq: shown.seq }
-    : { columns: shown.columns, rows: shown.rows, fills }
+  const grid = { columns: shown.columns, rows: shown.rows, fills }
+  if (shown.kind === 'runs') {
+    const glyphsPerCell = fills ? DESKTOP_GLYPHS_PER_CELL : undefined
+    return { ...grid, runs: shown.picture, seq: shown.seq, ground: look.canvas, glyphsPerCell }
+  }
+  return isOverlays(shown) ? { ...grid, svg: shown.picture, seq: shown.seq } : grid
 }
 
 /** Starts the open graph again, drawn the other way. */
@@ -1398,10 +1428,9 @@ export const register: Register = (on, options) => {
 
     // Recorded before anything else: this is the only place a real body size
     // exists. The hook records; the timer acts.
-    // The legend is in the surface's own font, taller than a cell there, and
-    // the desktop has a line of sizes above the picture.
+    // The legend is in the surface's own font, taller than a cell there.
     const around =
-      LEGEND_ROWS + (openedLine ? 1 : 0) + (openedLeft ? 1 : 0) + (e.surface === 'desktop' ? 2 : 0)
+      LEGEND_ROWS + (openedLine ? 1 : 0) + (openedLeft ? 1 : 0) + (e.surface === 'desktop' ? 1 : 0)
     wanted = {
       columns: measured?.columns ?? canvasColumns(e.props.bodyColumns),
       rows: canvasRows(e.props.scroll.bodyRows, around),
@@ -1420,6 +1449,8 @@ export const register: Register = (on, options) => {
     if (e.surface === 'terminal' && shown.kind === 'cells') {
       const { Raster } = $.ui.resolve(e)
       picture = <Raster key="graph" columns={shown.columns} rows={shown.rows} cells={shown.picture} />
+    } else if (e.surface === 'desktop' && shown.kind === 'svg' && isOverlays(shown)) {
+      picture = null
     } else if (e.surface === 'desktop' && shown.kind === 'svg') {
       // No size: the markup says it is far wider than any pane, so it draws
       // as wide as the slot and as tall as its proportions make it there.
@@ -1442,9 +1473,6 @@ export const register: Register = (on, options) => {
       <Box flexDirection="column" width={fills ? '100%' : undefined}>
         {/* In the body as well as the title, which a host may cut short. */}
         {openedLine ? labelled(Text, openedLine) : null}
-        {fills ? (
-          <Text dimColor>{`${lastPointer || 'no pointer yet'} · body ${e.props.bodyColumns}x${e.props.scroll.bodyRows} · measured ${measured ? `${measured.columns}x${measured.rows}` : '?'} · drawn ${shown.columns}x${shown.rows} as ${shown.kind === 'runs' ? 'text' : shown.kind} · ${lastWheel || 'no wheel yet'}`}</Text>
-        ) : null}
         <Box
           position="relative"
           width={fills ? '100%' : shown.columns}
@@ -1503,7 +1531,7 @@ export const register: Register = (on, options) => {
             <Text backgroundColor="subtle" color="text">{' f '}</Text>
             <Text dimColor>{' fit'}</Text>
           </Button>
-          {e.surface === 'desktop' ? (
+          {e.surface === 'desktop' && SHOWS_PICTURE_SWITCH ? (
             <Button
               key="picture"
               hotkey="v"
@@ -1544,17 +1572,17 @@ export const register: Register = (on, options) => {
       measured = { columns: canvasColumns(columns), rows }
       wanted = { ...wanted, columns: measured.columns }
     }
-    const forChild = fresh.filter(line => !line.startsWith('size '))
-    const pointer = fresh.findLast(line => line.startsWith('pointer '))
-    if (pointer !== undefined && frame !== undefined && frame.kind !== 'cells') {
-      lastPointer = pointer.slice('pointer '.length)
+    if (fresh.includes(DRAWS_SVG) && !overlayDrawsSvg) {
+      overlayDrawsSvg = true
+      $.ui.invalidate('ui.render')
     }
+    const forChild = fresh.filter(line => !line.startsWith('size ') && line !== DRAWS_SVG)
     await send($, forChild)
 
     // A text frame newer than the one the overlay draws goes back as its next
     // props, without waiting on a redraw of the pane.
     const shown = frame
-    if (shown?.kind === 'runs' && (post.have ?? 0) < shown.seq) {
+    if (shown !== undefined && isOverlays(shown) && (post.have ?? 0) < shown.seq) {
       await next(e)
       return { props: overlayProps(shown) }
     }
@@ -1574,15 +1602,11 @@ export const register: Register = (on, options) => {
 
   on('ui.scroll', { requestId: PANE }, async ($, e, next) => {
     if (e.origin.kind !== 'person' || frame === undefined) return next(e)
-    lastWheel = `wheel ${e.by} at ${e.pointer ? `${e.pointer.column},${e.pointer.row}` : 'no pointer'}`
-    // On the desktop a line of sizes sits above the graph.
-    const above = frame.kind === 'cells' ? 0 : 1
+    // The version's line, when there is one, sits above the graph.
+    const above = openedLine ? 1 : 0
     const at = e.pointer && { column: e.pointer.column, row: e.pointer.row - above }
     const lines = wheelLines(e.by, at ?? undefined, frame)
-    if (lines === undefined) {
-      $.ui.invalidate('ui.render')
-      return next(e)
-    }
+    if (lines === undefined) return next(e)
     await send($, lines)
 
     return {}
@@ -1595,7 +1619,11 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.close', async ($, e, next) => {
-    if (e.id === PANE) await letChildGo($)
+    if (e.id === PANE) {
+      await letChildGo($)
+      // The next pane's overlay says so again.
+      overlayDrawsSvg = false
+    }
     return next(e)
   })
 }

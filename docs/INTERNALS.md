@@ -887,9 +887,12 @@ is `render --cells`.
 `[text, fg, bg]` runs of cells sharing colours; a colour is `#rrggbb` or `""`
 for the host's own. A row is read through `glyphs`, control characters become
 spaces, and a trailing blank run with no background is
-dropped. For the desktop, whose `Client` draws `mono` text in the face it
-measures cells in, so a text picture lines up with the pointer by construction;
-and for a terminal's canvas when a frame holds a wide character.
+dropped. A blank joins the run it stands in when their backgrounds match, and
+a run of blanks takes the colour of the first glyph after it, so a dotted
+background is a run a row and a frame stays inside what a host takes as a tree
+(`svg::emit` keeps blanks in a `<text>` the same way). For the desktop, whose
+`Client` draws `mono` text in rows it patches in place; and for a terminal's
+canvas when a frame holds a wide character.
 
 **`outline::emit(graph, drawn, room)`**: the graph as a list no wider than
 `room`, for a graph too wide to draw both ways round. One row a node in
@@ -1421,7 +1424,7 @@ the source in `pending`, and starts a `SYNC_MS` (120 ms) timer running `sync`.
 it cannot start the child itself (a render hook that writes a file invalidates
 the drawing and re-enters). So the render hook records `wanted` (body columns
 clamped 20 to 512, or the overlay's `measured` columns; body rows minus the
-legend, minus a row for a `left` line, minus two on the desktop, clamped 4 to
+legend, minus a row for a `left` line, minus one on the desktop, clamped 4 to
 256), and `sync` acts: with a pending source and a real size it calls `start`;
 with a running child and a changed size it sends `resize cols rows`.
 
@@ -1463,19 +1466,20 @@ answering` in place of its hints (`isStalled`), until a post gets through.
 **Painting.** `paint` stores the frame and, when it is cells and the same size
 as the last, blits it in place (`$.ui.blit`); anything else invalidates the pane
 for a redraw. The pane shows, stacked in one box: the picture (`Raster` for
-cells on the terminal, `Svg` on the desktop, nothing for runs because the overlay
-draws them), and over it, absolutely positioned, a `Client` running
+cells on the terminal; nothing for runs, because the overlay draws them, nor
+for an SVG frame the overlay said it draws; else `Svg` on the desktop), and over it, absolutely positioned, a `Client` running
 `canvas.tsx`; then the `left out:` line when there is one; then a
 hint on its own row, each key drawn as a cap on the host's `subtle` colour
 (the `HINTS` row for the frame's mode: `drag move`, `e connect`,
 `g group` with a node selected, `enter label`, `r reverse`, `del remove` with
 an edge, `drop into a group, or out of one` under a drag, and so on),
 then buttons drawn the same way, `?` keys (which sends
-`key ?`), `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), on the desktop
-`v` to switch between runs and SVG (restarting the child), and `q` to close. A
-pane that moved to another surface than the child draws for says so rather than
-draw. On the desktop a debug line of pointer, body and measured sizes sits above
-the picture.
+`key ?`), `+`, `−`, `fit` (which send `key +`, `key -`, `key f`), and `q` to
+close. The desktop's button that switches between runs and SVG (restarting the
+child) is behind `SHOWS_PICTURE_SWITCH`, off: text is what a person is given
+there. A pane that moved to another surface than the child draws for says so
+rather than draw. On the desktop the hint while a name is open is
+`DESKTOP_HINTS`': ctrl+s or a click away saves.
 
 **The overlay (`canvas.tsx`).** A `Client` module laid over the picture, because
 a `Raster` is a leaf and cannot take input. It turns each event into one control
@@ -1492,7 +1496,16 @@ line and posts it; it keeps no gesture state.
   collapse into the latest. A filling overlay also posts `size <cols> <rows>`
   every `MEASURE_MS` (200 ms) when its size changes. With runs, it asks again
   every `ASK_MS` (33 ms) for `ASKS_AFTER_INPUT` (45) asks after input, saying
-  which frame (`have`) it draws, and renders the rows itself as `mono` `Text`.
+  which frame (`have`) it draws, and renders the rows itself as `mono` `Text`
+  in a box painted `ground`, the canvas's colour as `ligament look` names it,
+  since a host may set rows further apart than a glyph is tall.
+- On the desktop a glyph is narrower than the cell a pane is counted in, by
+  `DESKTOP_GLYPHS_PER_CELL` (1.046, measured): the size it posts is its cells
+  times that, floored, so the text reaches the pane's edge and the pointer is
+  scaled onto the same grid.
+- Where its surface has an `Svg` it posts `draws svg` once, and is then handed
+  an SVG frame of at most `OVERLAY_SVG_MOST` (90,000) characters as it is a
+  frame of runs; a longer one the pane draws under it.
 
 The `ui.message` hook takes each post's lines newer than `overlaySeq` (`unseen`;
 reset when a remounted overlay counts from one again), turns the last `size` line into
@@ -1505,7 +1518,9 @@ not reach the `ui.close` hook. A runs
 frame newer than the overlay's `have`
 goes back as its next props. The `ui.scroll` hook turns a wheel over the graph into up to four
 `pointer scrollup|scrolldown left <col> <row>` lines (zooming at the pointer) and
-leaves a wheel elsewhere to scroll the pane.
+leaves a wheel elsewhere to scroll the pane; the row is counted from under the
+version's line when there is one. The desktop raises no `ui.scroll` over a
+`Client`, so zoom there is the keys and buttons.
 
 **Sending.** `fillPrompt` parses the `emitted` JSON and asks `ligament hash`
 for the graph's content hash. If a version in the conversation already holds
