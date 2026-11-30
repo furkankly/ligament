@@ -1,6 +1,6 @@
 ---
 name: draw
-description: Draw a node graph in the terminal instead of describing one in prose. Use when an answer turns on several things and the relationships between them — a dependency order, a state machine, a request path, a pipeline, a plan whose steps are not a straight line, which modules call which, or when the user asks for a diagram, a graph, a flowchart, or asks how the parts fit together. Also use it to read back an edit the user made to a drawing, and to revise a graph or go back to an earlier version.
+description: Draw a node graph in the terminal instead of describing one in prose or drawing one by hand. Use before you write any diagram yourself, in ASCII, box-drawing characters or a tree of arrows, and when an answer turns on several things and the relationships between them — a dependency order, a state machine, a request path, a pipeline, a plan whose steps are not a straight line, which modules call which, or when the user asks for a diagram, a graph, a flowchart, or asks how the parts fit together. Also use it to read back an edit the user made to a drawing, and to revise a graph or go back to an earlier version.
 ---
 
 # Draw a graph
@@ -134,6 +134,11 @@ Your next version of their work names theirs as its parent. `parent=` with a
 graph's name alone takes its newest version, the highest number, theirs or
 yours. When the highest number is not the line you are working on (a variant,
 or an old version rebuilt), name the exact version you are continuing.
+
+When you cannot see a version in full, or are not sure which one a line of
+work ends on, call the `graph` tool. With a label or a graph's name it answers
+that version as a fence you can edit from; with no version it lists every
+version and its parent.
 
 ### After a compaction
 
@@ -306,8 +311,8 @@ parent, the version they opened. The changes are clauses such as
 conversation, it follows the line in full, its opening line holding its
 `version=` and `parent=`. When the line says `then edited by hand`, the user
 also changed the graph in the prompt box, so the clauses are not the whole of
-it: read the graph for the rest. Fetch a version with the `graph` tool when
-you need the whole of one you cannot see; a label names that exact version.
+it: read the graph for the rest. Fetch a version you cannot see the whole of
+with the `graph` tool, as under *Versions*; a label names that exact version.
 
 That line is a decision about the work, not a note about the picture. Act on
 it: if they connected two steps, that is a dependency they are telling you
