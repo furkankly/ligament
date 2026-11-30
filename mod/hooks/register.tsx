@@ -26,27 +26,26 @@ import {
   compactedTexts,
   GRAPH_LINE,
   mayFence,
+  mayRefer,
   NAMES_A_PARENT,
   requestTexts,
-  sentLine,
-  VERSION_LINE,
-  VERSION_SHAPE,
   type Said,
 } from './said'
 import {
   carriedToast,
-  fillFor,
+  fillToast,
   GONE_HERE,
   listing,
-  named,
   openedLine as lineFor,
   outOfStep,
   paneTitle,
   readDescribed,
-  readEmitted,
-  toolAnswer,
+  storedOf,
   versionLine,
   type Described,
+  type Fill,
+  type Listed,
+  type Shown,
   type Stored,
 } from './words'
 
@@ -103,16 +102,6 @@ const PANE = 'ligament'
 
 /** Rows the legend takes under the graph: its hint, then its buttons. */
 const LEGEND_ROWS = 2
-
-/** One version as the engine lists it. */
-type Listed = {
-  version: string
-  parent?: string
-  title?: string
-  body: string
-  end: boolean
-  newest: boolean
-}
 
 /**
  * A run of a message as the engine cuts it: prose, or a graph fence with its
@@ -224,11 +213,8 @@ async function describe($: EngineInterface, source: string): Promise<Described |
  * is still in the rows, and named it would reach the model as a label to
  * nothing. No index in front of it either: a second record answers for graphs
  * in prompts never sent, and outlives a compaction that forgot them.
- *
- * `mayAsk` says whether this caller may spawn to describe a graph this load
- * has not drawn yet; without it, such a version is listed with no line about it.
  */
-async function graphsIn($: EngineInterface, mayAsk: boolean): Promise<Stored[]> {
+async function graphsIn($: EngineInterface): Promise<Stored[]> {
   try {
     const history = await conversationTexts($)
     const { exitCode, stdout } = await $.process.run([binary, 'lineage', '--list'], {
@@ -236,20 +222,7 @@ async function graphsIn($: EngineInterface, mayAsk: boolean): Promise<Stored[]> 
       timeoutMs: 5000,
     })
     if (exitCode !== 0) return []
-    const stored: Stored[] = []
-    for (const listed of JSON.parse(stdout) as Listed[]) {
-      const said = mayAsk ? await describe($, listed.body) : described.get(listed.body)
-      stored.push({
-        version: listed.version,
-        parent: listed.parent,
-        title: listed.title,
-        source: listed.body,
-        about: said?.about ?? '',
-        end: listed.end,
-        newest: listed.newest,
-      })
-    }
-    return stored
+    return (JSON.parse(stdout) as Listed[]).map(storedOf)
   } catch {
     // A transcript that will not answer costs the list, not the session.
     return []
@@ -257,35 +230,88 @@ async function graphsIn($: EngineInterface, mayAsk: boolean): Promise<Stored[]> 
 }
 
 /**
- * The engine's listing of the conversation, held between changes to it: a
- * memo of what the conversation says, never a second record of it. Every
- * labelled message on screen is drawn again on a redraw, so the listing is
- * kept until a row is appended, a compaction runs or a session starts, and
- * an empty one, perhaps a failure, is not kept.
+ * What a word names in the conversation, as the engine resolves it: a label,
+ * a graph's name alone for its newest version, or, given a message's `text`,
+ * the version a line of it refers to. Nothing when the engine did not answer,
+ * which is not the same as naming nothing.
  */
-let numbered: Stored[] | undefined
+async function shownFor($: EngineInterface, ask: { word: string } | { text: string }): Promise<Shown | undefined> {
+  try {
+    const history = await conversationTexts($)
+    const { exitCode, stdout } = await $.process.run([binary, 'lineage', '--show'], {
+      stdin: JSON.stringify({ history, ...ask }),
+      timeoutMs: 5000,
+    })
+    return exitCode === 0 ? (JSON.parse(stdout) as Shown) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 /**
- * Each graph of a message labelled as the engine lists the conversation: the
- * version it can open with this graph's content, or none. A fence's own
- * `version=` is only its word: a reply stored as written after a stalled
- * freeze can hold a label the engine never gave it, a person's sketch one
- * that names no version, and a drawing above a compaction's summary one the
- * carry did not draw. A message whose fences say no version is not looked
- * up, so a reply streaming in reads nothing; an empty listing changes nothing.
+ * Each message's pieces as the engine labels them against the conversation,
+ * by the message's text: a memo of what the conversation says, never a second
+ * record of it. Every labelled message on screen is drawn again on a redraw,
+ * so an answer is kept until a row is appended, a compaction runs or a
+ * session starts, when `forgetNumbered` empties it. Only answers are kept.
  */
-async function asNumbered($: EngineInterface, parts: Piece[]): Promise<Piece[]> {
-  if (!parts.some(p => p.kind === 'graph' && p.version !== undefined)) return parts
-  const kept = numbered ?? (await graphsIn($, false))
-  if (kept.length === 0) return parts
-  numbered = kept
-  return parts.map(p => {
-    if (p.kind !== 'graph') return p
-    const same =
-      kept.find(g => g.version === p.version && g.source === p.body) ??
-      [...kept].reverse().find(g => g.source === p.body)
-    return { ...p, version: same?.version, parent: same?.parent }
-  })
+const numbered = new Map<string, Piece[]>()
+
+/** Counts the conversation's changes, so an answer about an older one is not kept. */
+let conversation = 0
+
+/** The call to the engine that is away, which the next waits for. */
+let numbering: Promise<void> | undefined
+
+/** The conversation changed: every label is asked for again. */
+function forgetNumbered() {
+  numbered.clear()
+  conversation += 1
+}
+
+/** Whether a message's fences say a version at all. */
+const claims = (parts: Piece[]) => parts.some(p => p.kind === 'graph' && p.version !== undefined)
+
+/**
+ * A message's pieces with each graph labelled as the conversation holds it,
+ * which is the engine's to say (`ligament fences` given the conversation): a
+ * fence's own `version=` is only its word. A message whose fences say no
+ * version is not asked about, so a reply streaming in reads nothing. An
+ * engine that does not answer leaves the fences' own words.
+ *
+ * One call answers for every message on hand that will ask: after a change
+ * to the conversation each of them is drawn again, and would otherwise send
+ * the whole conversation for itself.
+ */
+async function asNumbered($: EngineInterface, text: string, parts: Piece[]): Promise<Piece[]> {
+  if (!claims(parts)) return parts
+  while (numbering !== undefined) await numbering
+  const held = numbered.get(text)
+  if (held !== undefined) return held
+  const others = [...cut].filter(([other, pieces]) => other !== text && claims(pieces) && !numbered.has(other))
+  const texts = [text, ...others.map(([other]) => other)]
+  const asked = conversation
+  numbering = (async () => {
+    try {
+      const history = await conversationTexts($)
+      const { exitCode, stdout } = await $.process.run([binary, 'fences'], {
+        stdin: JSON.stringify({ texts, history }),
+        timeoutMs: 5000,
+      })
+      if (exitCode !== 0 || asked !== conversation) return
+      const answers = JSON.parse(stdout) as Piece[][]
+      texts.forEach((each, i) => {
+        const pieces = answers[i]
+        if (pieces !== undefined) remember(numbered, each, pieces)
+      })
+    } catch {
+      // A conversation that will not answer costs the labels, not the drawing.
+    } finally {
+      numbering = undefined
+    }
+  })()
+  await numbering
+  return numbered.get(text) ?? parts
 }
 
 /**
@@ -371,8 +397,9 @@ function labelled(Text: any, line: string, key?: string): RenderElement {
 
 /** Reads the host's theme, unless the plugin's option names one outright. */
 async function resolveLook($: EngineInterface, options: PluginOptions) {
-  if (typeof options.maxLabel === 'number' && options.maxLabel > 0) {
-    look.maxLabel = Math.min(80, Math.max(6, Math.round(options.maxLabel)))
+  // As the person set it: the range a label's width has is the engine's.
+  if (typeof options.maxLabel === 'number' && Number.isFinite(options.maxLabel)) {
+    look.maxLabel = options.maxLabel
   }
   const asked = typeof options.theme === 'string' ? options.theme : 'auto'
   if (asked === 'light' || asked === 'dark') {
@@ -734,25 +761,18 @@ async function paint($: EngineInterface, next: NonNullable<typeof frame>) {
  * Filled, not sent: the graph proposes, the person still speaks.
  */
 async function fillPrompt($: EngineInterface, payload: string) {
-  let emitted: ReturnType<typeof readEmitted>
-  try {
-    emitted = readEmitted(payload)
-  } catch {
-    $.ui.toast('ligament: the canvas sent something unreadable, so nothing was put in the prompt')
+  // The engine writes the prompt: it reads the line and the fence back when
+  // the prompt is sent, and knows which version already holds this content.
+  const { exitCode, stdout, stderr } = await $.process.run([binary, 'lineage', '--fill'], {
+    stdin: JSON.stringify({ history: await conversationTexts($), emitted: payload, opened: openedVersion }),
+    timeoutMs: 5000,
+  })
+  if (exitCode !== 0) {
+    const why = stderr.trim().split('\n')[0]?.slice(0, 80) || 'the engine did not answer'
+    $.ui.toast(`ligament: ${why}, so nothing was put in the prompt`)
     return
   }
-  if (emitted === undefined) return
-  const hash = (await describe($, emitted.graph))?.hash
-  if (hash === undefined) {
-    $.ui.toast('ligament: the edited graph could not be read, so nothing was put in the prompt')
-    return
-  }
-  // The version that already holds this content, the opened one first, as the
-  // engine takes a graph drawn again.
-  const kept = await graphsIn($, true)
-  const holds = (g: Stored) => described.get(g.source)?.hash === hash
-  const same = kept.find(g => g.version === openedVersion && holds(g)) ?? [...kept].reverse().find(holds)
-  const fill = fillFor(emitted, openedVersion, same?.version)
+  const fill = JSON.parse(stdout) as Fill
   const { isFilled } = await $.prompt.fill({ text: fill.text, mode: 'replace' })
   if (!isFilled) {
     // A dialog holds the prompt, or the surface has none: the edit stays on
@@ -761,7 +781,7 @@ async function fillPrompt($: EngineInterface, payload: string) {
     return
   }
   filled = fill.filled
-  $.ui.toast(fill.toast)
+  $.ui.toast(fillToast(fill, openedVersion))
   // Closed, because the pane keeps the keys while it is open: the Enter that
   // sends the prompt would rename a node instead. No call hands them back.
   await closePane($)
@@ -935,11 +955,12 @@ async function draw($: EngineInterface, e: any, next: Shows) {
 
   // A message that names a version instead of carrying one: draw what it
   // names, so a prompt can be a reference and still read as a picture.
-  const label = hasFence ? undefined : text.match(VERSION_LINE)?.[1]
+  const referred = hasFence || !mayRefer(text) ? undefined : await shownFor($, { text })
+  const label = referred?.label
   if (label !== undefined) {
     // Each bail says why; a silent fall-through looks identical to the mod not
     // running.
-    const named = (await graphsIn($, false)).find(g => g.version === label)
+    const named = referred?.version && storedOf(referred.version)
     const source = named?.source
     if (named === undefined || source === undefined) {
       return withNote($, e, next, `${label} is not in this conversation — ${GONE_HERE}`)
@@ -978,7 +999,7 @@ async function draw($: EngineInterface, e: any, next: Shows) {
   }
   // A code block that is not a graph is the ordinary case, not worth a line.
   if (!parts.some(p => p.kind === 'graph')) return next(e)
-  parts = await asNumbered($, parts)
+  parts = await asNumbered($, text, parts)
   if (parts.some(p => p.kind === 'prose' && p.text.length > TEXT_MAX)) {
     $.ui.log('graph: a prose run past what Markdown takes', { to: 'debug' })
     return next(e)
@@ -1063,46 +1084,22 @@ async function draw($: EngineInterface, e: any, next: Shows) {
 }
 
 /**
- * The newest graph that the engine will actually draw.
- *
- * Walks newest first and reports the ones it stepped over, so one block the
- * parser refuses does not take `/graph` with it.
- */
-async function newestThatDraws(
-  $: EngineInterface,
-  kept: readonly Stored[],
-): Promise<Stored | undefined> {
-  const skipped: string[] = []
-  let error = ''
-  for (const graph of [...kept].reverse()) {
-    const drawn = await frameFor($, graph.source, 'rows')
-    if (drawn.frame !== undefined) {
-      if (skipped.length > 0) {
-        $.ui.toast(`ligament: ${skipped.join(', ')} could not be drawn (${error}), so ${graph.version} is open`)
-      }
-      return graph
-    }
-    skipped.push(graph.version)
-    error = drawn.error
-  }
-  return undefined
-}
-
-/**
  * A prompt with each graph that names a parent here numbered by the engine,
  * and the canvas's own line above it, while untouched, given the number too.
  * Nothing else changes. Anything that goes wrong sends the prompt as typed.
- * A line given without its graph was numbered once already, and its words
- * still say whether the graph was edited by hand, so only its number moves.
+ * `again` is for a prompt numbered once already: the engine finds the line by
+ * its shape, and its words still say whether the graph was edited by hand, so
+ * only its number moves.
  */
 async function mend(
   $: EngineInterface,
   text: string,
   history: Said[],
-  filled?: { line: string; graph?: string },
+  filled?: { line: string; graph: string } | 'again',
 ): Promise<string> {
+  const canvas = filled === 'again' ? { again: true } : { filled: filled?.line, canvas: filled?.graph }
   const { exitCode, stdout } = await $.process.run([binary, 'lineage', '--mend'], {
-    stdin: JSON.stringify({ text, filled: filled?.line, canvas: filled?.graph, history }),
+    stdin: JSON.stringify({ text, ...canvas, history }),
     timeoutMs: 5000,
   })
   if (exitCode !== 0) return text
@@ -1129,9 +1126,7 @@ async function joining($: EngineInterface, e: any, next: (input: any) => any) {
       content.push(block)
       continue
     }
-    const text = String(block.text)
-    const line = sentLine(text)
-    content.push({ ...block, text: await mend($, text, history, line ? { line } : undefined) })
+    content.push({ ...block, text: await mend($, String(block.text), history, 'again') })
   }
   return next({ ...e, message: { ...e.message, content } })
 }
@@ -1183,19 +1178,11 @@ async function freeze($: EngineInterface, history: Said[], text: string): Promis
 }
 
 /**
- * What the summarizer is told when the conversation holds a graph. A message
- * after the summary carries each graph exactly, so a fence copied into the
- * summary spends its length on source the carry already holds.
+ * What `ligament lineage --carry` answers: the message, the versions that
+ * went in and that did not fit, what to tell whoever writes the summary, and
+ * how a carried message opens, which marks one already added.
  */
-const SUMMARY_NOTE =
-  'A message from ligament after this summary carries the conversation\'s graphs (its ' +
-  '```mermaid and ```graph fences) exactly, with their history. Refer to a graph by its ' +
-  'version, such as login-flow@2; do not copy a fence into the summary.'
-
-/** How the engine's carried message opens, which marks one already added. */
-const CARRY_LEAD = 'Graphs carried over by ligament from before the compaction.'
-
-type Carried = { text: string; carried: string[]; dropped: string[] }
+type Carried = { text: string; carried: string[]; dropped: string[]; note: string; lead: string }
 
 /** What a compaction keeps of every graph, by `ligament lineage --carry`. */
 async function carry($: EngineInterface, history: Said[]): Promise<Carried | undefined> {
@@ -1206,7 +1193,13 @@ async function carry($: EngineInterface, history: Said[]): Promise<Carried | und
   if (exitCode !== 0) return undefined
   const carried = JSON.parse(stdout) as Partial<Carried>
   if (typeof carried.text !== 'string') return undefined
-  return { text: carried.text, carried: carried.carried ?? [], dropped: carried.dropped ?? [] }
+  return {
+    text: carried.text,
+    carried: carried.carried ?? [],
+    dropped: carried.dropped ?? [],
+    note: carried.note ?? '',
+    lead: carried.lead ?? '',
+  }
 }
 
 export const register: Register = (on, options) => {
@@ -1221,7 +1214,7 @@ export const register: Register = (on, options) => {
   // versions, so a parent there cannot be one of them.
   // Any row appended changes the conversation the drawings are labelled by.
   on('session.append', async ($, e, next) => {
-    if (e.agentId === undefined) numbered = undefined
+    if (e.agentId === undefined) forgetNumbered()
     return next(e)
   })
 
@@ -1300,42 +1293,46 @@ export const register: Register = (on, options) => {
     if (e.agentId !== undefined) return next(e)
     // Cleared again once core has made the compaction: its messages arrive by
     // this hook's answer, not as appended rows.
-    numbered = undefined
+    forgetNumbered()
     if (!carrying) {
       const made = await next(e)
-      numbered = undefined
+      forgetNumbered()
       return made
     }
-    let history: Said[] = []
+    // Asked before the compaction, of the conversation it is about to
+    // replace: with something to carry, the engine also says what to tell
+    // whoever writes the summary.
+    let carried: Carried | undefined
     let input = e
     try {
-      history = compactedTexts(e.messages)
-      if (history.some(said => GRAPH_LINE.test(said.text))) {
-        const instructions = e.instructions ? `${e.instructions}\n\n${SUMMARY_NOTE}` : SUMMARY_NOTE
+      const history = compactedTexts(e.messages)
+      carried = history.length > 0 ? await carry($, history) : undefined
+      if (carried?.text && carried.note) {
+        const instructions = e.instructions ? `${e.instructions}\n\n${carried.note}` : carried.note
         input = { ...e, instructions }
       }
     } catch {
-      history = []
+      carried = undefined
     }
     const result = await next(input)
-    numbered = undefined
-    if (result.skip !== undefined || e.trigger === 'precompute' || history.length === 0) {
+    forgetNumbered()
+    if (result.skip !== undefined || e.trigger === 'precompute' || !carried?.text) {
       return result
     }
+    const { text, lead } = carried
+    const went = carried
     // Whatever goes wrong from here, the compaction stands as core made it.
     try {
       const handles = new Set(e.messages.map(message => message.handle))
       const made = result.messages.filter(message => !handles.has(message.handle))
-      if (made.some(message => message.text.startsWith(CARRY_LEAD))) return result
+      if (lead && made.some(message => message.text.startsWith(lead))) return result
       if (made.length === 0) return result
-      const carried = await carry($, history)
-      if (carried === undefined || carried.text === '') return result
       // After the summary and before any message core kept, which the
       // carried versions come before in the conversation.
       const kept = result.messages.findIndex(message => handles.has(message.handle))
       const at = kept === -1 ? result.messages.length : kept
-      const message: SessionMessage = { role: 'user', text: carried.text, toolUses: [] }
-      $.ui.toast(carriedToast(carried.carried.length, carried.dropped.length))
+      const message: SessionMessage = { role: 'user', text, toolUses: [] }
+      $.ui.toast(carriedToast(went.carried.length, went.dropped.length))
       return {
         ...result,
         messages: [...result.messages.slice(0, at), message, ...result.messages.slice(at)],
@@ -1346,7 +1343,7 @@ export const register: Register = (on, options) => {
   })
 
   on('session.start', async ($, e, next) => {
-    numbered = undefined
+    forgetNumbered()
     await resolveLook($, options)
     await resolveBrand($)
     await resolveVersion($)
@@ -1389,13 +1386,17 @@ export const register: Register = (on, options) => {
       return {}
     }
 
-    const kept = await graphsIn($, true)
-    if (arg === 'list') return { text: listing(kept) }
+    if (arg === 'list') return { text: listing(await graphsIn($)) }
 
     // A label opens that version, a graph's name its newest, a path a file,
-    // and nothing the newest one that draws.
-    const stored = arg ? named(kept, arg) : await newestThatDraws($, kept)
-    const source = stored?.source ?? (arg && !VERSION_SHAPE.test(arg) ? await $.fs.read(arg).catch(() => '') : '')
+    // and nothing the newest one that draws. Which of those a word is, the
+    // engine says: a label that names nothing here is not tried as a path.
+    const asked = await shownFor($, { word: arg })
+    const stored = asked?.version && storedOf(asked.version)
+    if (stored !== undefined && asked?.skipped?.length) {
+      $.ui.toast(`ligament: ${asked.skipped.join(', ')} could not be drawn, so ${stored.version} is open`)
+    }
+    const source = stored?.source ?? (arg && asked?.label === undefined ? await $.fs.read(arg).catch(() => '') : '')
     if (!source) {
       if (arg) return { text: `no ${arg} in this conversation — /graph list shows the versions there are` }
       return { text: 'no graph in this conversation' }
@@ -1628,7 +1629,9 @@ export const register: Register = (on, options) => {
   on('tool.call', { tool: 'mcp__ligament__graph' }, async ($, e) => {
     const asked = (e as { version?: unknown }).version
     const word = typeof asked === 'string' ? asked.trim() : ''
-    return toolAnswer(await graphsIn($, true), word)
+    const shown = await shownFor($, { word })
+    if (shown?.result !== undefined) return { result: shown.result }
+    return { deny: shown?.deny ?? 'ligament could not read this conversation for its graphs; try again' }
   })
 
   on('ui.close', async ($, e, next) => {

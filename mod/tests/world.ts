@@ -29,6 +29,54 @@ export const PANE = {
   },
 } as const
 
+/** A version as a stub engine lists one. */
+export type StubListed = { version: string; parent?: string; body: string; end: boolean; newest: boolean }
+
+/**
+ * A stand-in for `ligament lineage --show` over the versions a stub lists:
+ * enough of the engine's answer to say what the mod did with it. The engine's
+ * own tests hold the words and the grammar.
+ */
+export function showStub(listed: readonly StubListed[], stdin: unknown): string {
+  const ask = JSON.parse(String(stdin)) as { word?: string; text?: string }
+  const word = ask.word ?? ask.text?.match(/^graph (\S+@\d+)/m)?.[1]
+  if (word === undefined) return '{}'
+  if (word === '') return JSON.stringify({ version: listed.at(-1), result: listed.map(l => l.version).join('\n') })
+  const label = /@\d+$/.test(word) ? word : undefined
+  const version = listed.find(l => l.version === word) ?? listed.find(l => l.newest && l.version.startsWith(`${word}@`))
+  if (version === undefined) {
+    return JSON.stringify({ label, deny: `no version ${word}; a version a /compact did not carry is not part of it` })
+  }
+  const parent = version.parent === undefined ? '' : ` parent=${version.parent}`
+  const result = `\`\`\`mermaid version=${version.version}${parent}\n${version.body.trimEnd()}\n\`\`\``
+  return JSON.stringify({ label, version, result })
+}
+
+/**
+ * A stand-in for `ligament lineage --fill`: the prompt in full, or by label
+ * when a listed version holds the same source. Nothing, as the engine exits,
+ * for a line that is no JSON.
+ */
+export function fillStub(listed: readonly StubListed[], stdin: unknown): string | undefined {
+  const ask = JSON.parse(String(stdin)) as { emitted: string; opened?: string }
+  let emitted: { graph: string; changes?: string }
+  try {
+    emitted = JSON.parse(ask.emitted) as typeof emitted
+  } catch {
+    return undefined
+  }
+  const changed = emitted.changes || 'edited'
+  const same = listed.find(l => l.body === emitted.graph)?.version
+  if (same !== undefined) return JSON.stringify({ text: `graph ${same} — ${changed}`, same })
+  const name = ask.opened?.slice(0, ask.opened.lastIndexOf('@'))
+  const line = name ? `graph ${name} — ${changed} (parent ${ask.opened})` : `graph — ${changed}`
+  const parent = ask.opened ? ` parent=${ask.opened}` : ''
+  return JSON.stringify({
+    text: `${line}\n\n\`\`\`graph${parent}\n${emitted.graph.trimEnd()}\n\`\`\`\n`,
+    filled: { line, graph: emitted.graph },
+  })
+}
+
 /** A stand-in for the engine's content hash: the same for the same source. */
 function hashOf(source: unknown): string {
   let sum = 0
@@ -48,14 +96,24 @@ export function world(on: On) {
   ]
   on('session.messages', (_, e) => ({ value: e.as === 'api' ? request : [] }))
   const runs: string[][] = []
+  const listed: StubListed[] = [{ version: 'flow@1', body: BODY, end: true, newest: true }]
   on('process.run', (_, e) => {
     runs.push([...e.argv])
     let stdout = ''
-    if (e.argv[1] === 'lineage' && e.argv[2] === '--list') {
-      stdout = JSON.stringify([{ version: 'flow@1', body: BODY, end: true, newest: true }])
+    let exitCode = 0
+    let stderr = ''
+    if (e.argv[1] === 'lineage' && e.argv[2] === '--list') stdout = JSON.stringify(listed)
+    else if (e.argv[1] === 'lineage' && e.argv[2] === '--show') stdout = showStub(listed, e.init?.stdin)
+    else if (e.argv[1] === 'lineage' && e.argv[2] === '--fill') {
+      const fill = fillStub(listed, e.init?.stdin)
+      stdout = fill ?? ''
+      if (fill === undefined) {
+        exitCode = 1
+        stderr = 'the canvas sent something unreadable\n'
+      }
     } else if (e.argv[1] === 'render') stdout = `hash ${hashOf(e.init?.stdin)}\ntitle Flow\nabout a graph\n10 3 ${BLANK}\n`
     else if (e.argv[1] === 'hash') stdout = `hash ${hashOf(e.init?.stdin)}\ntitle Flow\nabout a graph\n`
-    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode, stdout, stderr, isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.close', () => ({ value: undefined }))

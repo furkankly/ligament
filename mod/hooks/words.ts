@@ -1,6 +1,7 @@
-// What ligament says, to the person, to the model and into the prompt, and
-// how it reads what the engine says of a graph. Words only: which version a
-// word names, the line over a drawing, a listing, the prompt a canvas fills.
+// What ligament says to the person, and how it reads what the engine says of
+// a graph. Words only: the line over a drawing, a listing, a toast. What the
+// model is told, and what goes into the prompt, the engine writes, since it
+// is the one that reads them back.
 
 /**
  * What the engine answers about a graph's content: its hash, which is how two
@@ -63,14 +64,6 @@ export type Stored = {
   newest: boolean
 }
 
-/**
- * The version a word names: a label, or a graph's name alone for that graph's
- * newest version, as `parent=` reads it.
- */
-export function named(kept: readonly Stored[], word: string): Stored | undefined {
-  return kept.find(g => g.version === word) ?? kept.find(g => g.newest && g.version.startsWith(`${word}@`))
-}
-
 /** The parts there are, joined as every line about a version joins them. */
 function line(parts: readonly (string | false | undefined)[]): string {
   return parts.filter(part => typeof part === 'string' && part !== '').join(' · ')
@@ -110,20 +103,6 @@ export function paneTitle(stored: Stored): string {
   return line([stored.version, stored.title])
 }
 
-/**
- * What every path says when there is nothing to resolve.
- *
- * It names compaction because that is the surprising half: a compaction
- * draws each version nothing was built on, its parent and its graph's first
- * version, and any other version drawn before it is not in this conversation
- * any more. That is the behaviour rather than a gap. A store that kept
- * answering would resolve a label from an unrelated session, with none of the
- * reasoning around it.
- */
-export const GONE = 'a version a /compact did not carry is not part of it'
-
-export const NONE = `no graph found in this conversation; ${GONE}`
-
 /** Why a version named to the person cannot be opened, in their words. */
 export const GONE_HERE = 'after a /compact, only the versions it carried can be opened'
 
@@ -144,90 +123,60 @@ export function listing(kept: readonly Stored[]): string {
 }
 
 /**
- * What the `graph` tool answers the model: every version when it names none,
- * the one it names as the conversation holds it, or why there is none.
- *
- * As a fence whose opening line says which version it is, so a name alone
- * says which version it named. A line above the body instead would end up
- * inside a fence the model copies it into, where it hides the title's
- * frontmatter.
+ * A version as `ligament lineage --list` answers one, and `--show` the one a
+ * word names.
  */
-export function toolAnswer(kept: readonly Stored[], word: string): { result: string } | { deny: string } {
-  if (!word) {
-    const rows = kept.map(g => `${g.version}${g.parent ? ` parent=${g.parent}` : ''}: ${g.about}`)
-    return { result: rows.length ? rows.join('\n') : NONE }
-  }
-  const stored = named(kept, word)
-  if (stored === undefined) {
-    const has = kept.map(g => g.version).join(', ')
-    return {
-      deny: has ? `no version ${word} in this conversation, which has ${has}; ${GONE}` : `no version ${word}. ${NONE}`,
-    }
-  }
-  const parent = stored.parent === undefined ? '' : ` parent=${stored.parent}`
-  return { result: `\`\`\`mermaid version=${stored.version}${parent}\n${stored.source.trimEnd()}\n\`\`\`` }
+export type Listed = {
+  version: string
+  parent?: string
+  title?: string
+  body: string
+  about?: string
+  end: boolean
+  newest: boolean
 }
 
-/** What a canvas wrote: the graph as it stands, and what was changed. */
-export type Emitted = { graph: string; changed: string }
-
-/** Reads the canvas's `emitted` line; nothing when it holds no graph. */
-export function readEmitted(payload: string): Emitted | undefined {
-  const emitted = JSON.parse(payload) as { changes?: unknown; graph?: unknown } | null
-  if (typeof emitted?.graph !== 'string') return undefined
-  const changed = typeof emitted.changes === 'string' && emitted.changes ? emitted.changes : 'edited'
-  return { graph: emitted.graph, changed }
-}
-
-/** The prompt a canvas send becomes, and what the person is told of it. */
-export type Fill = {
-  text: string
-  toast: string
-  /** The canvas's own line and graph, for `mend` to number as it is sent. */
-  filled?: { line: string; graph: string }
+/** A listed version as the mod holds it. */
+export function storedOf(listed: Listed): Stored {
+  return {
+    version: listed.version,
+    parent: listed.parent,
+    title: listed.title,
+    source: listed.body,
+    about: listed.about ?? '',
+    end: listed.end,
+    newest: listed.newest,
+  }
 }
 
 /**
- * The prompt for a graph a canvas emitted.
- *
- * By label when the conversation holds a version with its content (`same`),
- * because the label resolves from the earlier message and sending it twice is
- * duplication. In full when it holds none, because the model needs it now and
- * the message is the only durable copy: a canvas graph is in no transcript
- * until a message carries it.
- *
- * In full, the parent goes in the fence's info string, where lineage reads
- * it: the canvas knows exactly which version it opened, so nothing is
- * guessed. The version is numbered as the prompt is sent, by `mend`, which
- * puts it in the line's place of the graph's name. A file opened by path is
- * no version, and so neither is what it became.
+ * What `ligament lineage --show` answers for a word: the word when it has a
+ * label's shape, the version it names, and what the `graph` tool tells the
+ * model, a version as a fence or why there is none. For no word, the version
+ * is the newest that draws, and `skipped` the newer ones that do not. Those words are the
+ * engine's, since the fence it writes is the one it reads back.
  */
-export function fillFor(emitted: Emitted, opened: string | undefined, same: string | undefined): Fill {
-  const { graph, changed } = emitted
-  if (same !== undefined) {
-    return {
-      text: `graph ${same} — ${changed}`,
-      toast:
-        same === opened
-          ? `ligament: no changes to ${same}, so the prompt names it — send it or edit it`
-          : `ligament: your edit matches ${same}, so the prompt names it — send it or edit it`,
-    }
+export type Shown = { label?: string; version?: Listed; skipped?: string[]; result?: string; deny?: string }
+
+/**
+ * What `ligament lineage --fill` answers for a canvas send: the prompt, the
+ * version that already holds the graph when one does, and otherwise the
+ * canvas's own line and graph, for `mend` to number as the prompt is sent.
+ */
+export type Fill = { text: string; same?: string; filled?: { line: string; graph: string } }
+
+/** What the person is told of a prompt a canvas filled. */
+export function fillToast(fill: Fill, opened: string | undefined): string {
+  if (fill.same !== undefined) {
+    return fill.same === opened
+      ? `ligament: no changes to ${fill.same}, so the prompt names it — send it or edit it`
+      : `ligament: your edit matches ${fill.same}, so the prompt names it — send it or edit it`
   }
-  const name = opened?.slice(0, opened.lastIndexOf('@'))
-  const line = name ? `graph ${name} — ${changed} (parent ${opened})` : `graph — ${changed}`
-  const parent = opened ? ` parent=${opened}` : ''
-  return {
-    // It ends on a line of its own, where the person's own words go: typed onto the fence's last line they
-    // would stop it closing, and the graph would be sent as a fence that never ends.
-    text: `${line}\n\n\`\`\`graph${parent}\n${graph.trimEnd()}\n\`\`\`\n`,
-    toast: opened
-      ? `ligament: your edit of ${opened} is in the prompt — sending it makes the next version`
-      : 'ligament: your edit is in the prompt',
-    filled: { line, graph },
-  }
+  return opened
+    ? `ligament: your edit of ${opened} is in the prompt — sending it makes the next version`
+    : 'ligament: your edit is in the prompt'
 }
 
-/** What the person is told a compaction carried. */
 /**
  * What to tell the person when the engine is not the one this mod shipped
  * with, from what it answered `version --mod <version>`: nothing for the same
@@ -245,6 +194,7 @@ export function outOfStep(answer: { exitCode: number; stdout: string }, version:
   return note === undefined ? undefined : `ligament: ${note}`
 }
 
+/** What the person is told a compaction carried. */
 export function carriedToast(carried: number, dropped: number): string {
   return (
     `ligament: ${carried} graph${carried === 1 ? '' : 's'} carried through the compaction` +

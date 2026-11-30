@@ -1,5 +1,6 @@
 import type { ApiMessage, SessionMessage } from 'claude-code'
 import { expect, test, type TestBody } from 'claude-code/testing'
+import { showStub } from './world'
 
 type On = Parameters<TestBody>[1]
 
@@ -45,20 +46,19 @@ function compacted(on: On) {
   on('session.messages', (_, e) => ({ value: e.as === 'api' ? request : rows }))
 }
 
-/** The engine listing the versions in a conversation, and describing a graph. */
+/** The engine listing the versions in a conversation, and saying what a word names in it. */
 function engine(on: On) {
   on('process.run', (_, e) => {
     const stdin = String(e.init?.stdin)
     let stdout = ''
-    if (e.argv[1] === 'lineage' && e.argv[2] === '--list') {
+    if (e.argv[1] === 'lineage' && (e.argv[2] === '--list' || e.argv[2] === '--show')) {
       const { history } = JSON.parse(stdin) as { history: { text: string }[] }
-      stdout = JSON.stringify(
-        history.flatMap(({ text }) => {
-          const body = text.match(/```mermaid\n([\s\S]*?)```/)?.[1]
-          if (body === undefined) return []
-          return [{ version: VERSIONS[body], body, end: true, newest: true }]
-        }),
-      )
+      const listed = history.flatMap(({ text }) => {
+        const body = text.match(/```mermaid\n([\s\S]*?)```/)?.[1]
+        if (body === undefined) return []
+        return [{ version: VERSIONS[body] ?? '', body, end: true, newest: true }]
+      })
+      stdout = e.argv[2] === '--list' ? JSON.stringify(listed) : showStub(listed, stdin)
     } else if (e.argv[1] === 'fences') {
       const texts = JSON.parse(stdin) as string[]
       stdout = JSON.stringify(

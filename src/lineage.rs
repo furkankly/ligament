@@ -37,8 +37,8 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use crate::fence::{attribute, fences};
-use crate::graph::cut;
+use crate::fence::{Piece, attribute, fences, pieces};
+use crate::graph::{Look, cut};
 
 /// The hash of a fence's body, or nothing when the body does not read as a
 /// graph: a fence that draws nothing is no version. Kept in code, never
@@ -612,6 +612,10 @@ pub struct Listed {
     pub title: Option<String>,
     /// The fence's body: the graph's source.
     pub body: String,
+    /// One line about the graph, as `hash` answers it, so a listing costs a
+    /// host no call a version.
+    #[serde(default)]
+    pub about: String,
     pub by_assistant: bool,
     /// Nothing was built on it yet.
     pub end: bool,
@@ -636,11 +640,13 @@ pub fn list(history: &[Said]) -> Vec<Listed> {
             let Some(fence) = fences(text).into_iter().find(|f| f.span == span) else {
                 continue;
             };
+            let graph = crate::read(fence.body).ok().map(|parsed| parsed.graph);
             out.push(Listed {
                 version,
                 parent: taken.parent,
-                title: title_of(fence.body),
+                title: graph.as_ref().and_then(|g| g.title.clone()),
                 body: fence.body.to_string(),
+                about: graph.map(|g| g.summary()).unwrap_or_default(),
                 by_assistant: said.model,
                 end: true,
                 newest: false,
@@ -655,6 +661,286 @@ pub fn list(history: &[Said]) -> Vec<Listed> {
     out
 }
 
+/// Each text's pieces, with every graph labelled as the conversation holds
+/// it: the version with this graph's content, the one its fence names when
+/// that one holds it and otherwise the newest that does, or none.
+///
+/// A fence's own `version=` is only its word. A reply stored as written after
+/// a stalled freeze can hold a label the conversation never gave it, a
+/// person's sketch one that names no version, and a drawing above a
+/// compaction's summary one the carry did not draw. Content decides, as it
+/// does when a label is taken: two spellings of one graph are one version.
+pub fn numbered(texts: &[String], history: &[Said]) -> Vec<Vec<Piece>> {
+    let kept: Vec<(Listed, Option<String>)> = list(history)
+        .into_iter()
+        .map(|listed| {
+            let hash = hash_of(&listed.body);
+            (listed, hash)
+        })
+        .collect();
+    texts
+        .iter()
+        .map(|text| {
+            let mut cut = pieces(text);
+            for piece in &mut cut {
+                let Piece::Graph {
+                    body,
+                    version,
+                    parent,
+                    ..
+                } = piece
+                else {
+                    continue;
+                };
+                let hash = hash_of(body);
+                let holds = |held: &&(Listed, Option<String>)| hash.is_some() && held.1 == hash;
+                let same = kept
+                    .iter()
+                    .find(|held| Some(&held.0.version) == version.as_ref() && holds(held))
+                    .or_else(|| kept.iter().rev().find(holds));
+                *version = same.map(|held| held.0.version.clone());
+                *parent = same.and_then(|held| held.0.parent.clone());
+            }
+            cut
+        })
+        .collect()
+}
+
+/// The label a message refers to a version by: `graph login-flow@4` at the
+/// start of a line, which is how a prompt names a version it does not carry.
+/// A label ends where a word would, as in [`prose_labels`].
+pub fn referred(text: &str) -> Option<&str> {
+    text.lines().find_map(|line| {
+        let rest = line.strip_prefix("graph ")?;
+        let part = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '@';
+        let end = rest.find(|c| !part(c)).unwrap_or(rest.len());
+        let after = rest[end..].chars().next();
+        if after.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        version_of(&rest[..end]).map(|_| &rest[..end])
+    })
+}
+
+/// The line of a prompt the canvas wrote and [`mend`] numbered, if it is still
+/// there: `graph login-flow@4 — …`, outside any fence. A prompt that waited
+/// behind a reply is numbered again by it, and only the line's shape says
+/// which line that is by then.
+pub fn sent_line(text: &str) -> Option<&str> {
+    let inside: Vec<Range<usize>> = fences(text).into_iter().map(|f| f.span).collect();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let at = start;
+        start += line.len();
+        if inside.iter().any(|r| r.contains(&at)) {
+            continue;
+        }
+        let content = line.trim_end_matches(['\n', '\r']);
+        let numbered = content
+            .strip_prefix("graph ")
+            .and_then(|rest| rest.split_once(' '))
+            .is_some_and(|(label, tail)| version_of(label).is_some() && tail.starts_with("— "));
+        if numbered {
+            return Some(content);
+        }
+    }
+    None
+}
+
+/// What every answer says when there is nothing to resolve.
+///
+/// It names compaction because that is the surprising half: a compaction
+/// draws each version nothing was built on, its parent and its graph's first
+/// version, and any other version drawn before it is not in this conversation
+/// any more. That is the behaviour rather than a gap. A store that kept
+/// answering would resolve a label from an unrelated session, with none of the
+/// reasoning around it.
+const GONE: &str = "a version a /compact did not carry is not part of it";
+
+/// The version a word names: a label, or a graph's name alone for that graph's
+/// newest version, as `parent=` reads it.
+fn named<'a>(kept: &'a [Listed], word: &str) -> Option<&'a Listed> {
+    kept.iter().find(|l| l.version == word).or_else(|| {
+        kept.iter()
+            .find(|l| l.newest && version_of(&l.version).is_some_and(|(name, _)| name == word))
+    })
+}
+
+/// A word resolved against the conversation, for whoever asked: the person's
+/// `/graph login-flow`, a prompt that names a version, the model's `graph`
+/// tool.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct Shown {
+    /// The word, when it has a label's shape, whether or not there is such a
+    /// version here: a host that also opens files tells a label that names
+    /// nothing from a path by it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The version the word names. For no word, the newest that draws:
+    /// what a person who names nothing is shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<Listed>,
+    /// The versions newer than that one which do not draw, newest first, so
+    /// one graph the layout refuses does not take the rest with it unsaid.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
+    /// What the `graph` tool answers the model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
+    /// Why it answers nothing, in its place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deny: Option<String>,
+}
+
+/// What a word names in the conversation, and what the model is told of it:
+/// every version when the word is empty, the one it names as the
+/// conversation holds it, or why there is none.
+///
+/// A version is answered as a fence whose opening line says which version it
+/// is, so a name alone says which version it named. A line above the body
+/// instead would end up inside a fence the model copies it into, where it
+/// hides the title's frontmatter. It is the fence [`freeze`] writes, so what
+/// the model copies from here reads back as that version.
+pub fn show(history: &[Said], word: &str) -> Shown {
+    let kept = list(history);
+    let none = format!("no graph found in this conversation; {GONE}");
+    if word.is_empty() {
+        let rows: Vec<String> = kept
+            .iter()
+            .map(|l| {
+                let parent = l
+                    .parent
+                    .as_ref()
+                    .map_or(String::new(), |p| format!(" parent={p}"));
+                format!("{}{parent}: {}", l.version, l.about)
+            })
+            .collect();
+        let draws = |listed: &Listed| {
+            crate::read(&listed.body).is_ok_and(|parsed| {
+                crate::render::natural_within(&parsed.graph, &Look::default(), None).is_ok()
+            })
+        };
+        let stepped = kept
+            .iter()
+            .rev()
+            .take_while(|listed| !draws(listed))
+            .count();
+        return Shown {
+            version: kept.iter().rev().nth(stepped).cloned(),
+            skipped: kept
+                .iter()
+                .rev()
+                .take(stepped)
+                .map(|listed| listed.version.clone())
+                .collect(),
+            result: Some(if rows.is_empty() {
+                none
+            } else {
+                rows.join("\n")
+            }),
+            ..Shown::default()
+        };
+    }
+    let label = version_of(word).map(|_| word.to_string());
+    let Some(listed) = named(&kept, word) else {
+        let has: Vec<&str> = kept.iter().map(|l| l.version.as_str()).collect();
+        let deny = if has.is_empty() {
+            format!("no version {word}. {none}")
+        } else {
+            format!(
+                "no version {word} in this conversation, which has {}; {GONE}",
+                has.join(", ")
+            )
+        };
+        return Shown {
+            label,
+            deny: Some(deny),
+            ..Shown::default()
+        };
+    };
+    let info = labelled("mermaid", &listed.version, listed.parent.as_deref());
+    Shown {
+        label,
+        version: Some(listed.clone()),
+        result: Some(format!("```{info}\n{}\n```", listed.body.trim_end())),
+        ..Shown::default()
+    }
+}
+
+/// The canvas's own words in a prompt it filled, for [`mend`] to number as
+/// the prompt is sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Filled {
+    pub line: String,
+    pub graph: String,
+}
+
+/// The prompt a canvas send becomes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Fill {
+    pub text: String,
+    /// The version that already holds this content, which the prompt then
+    /// names in place of carrying the graph.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub same: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filled: Option<Filled>,
+}
+
+/// The prompt for a graph a canvas emitted, with what it changed, opened from
+/// `opened`. Nothing when the graph does not read as one.
+///
+/// By label when the conversation holds a version with its content, the
+/// opened one first, as a graph drawn again is taken: the label resolves from
+/// the earlier message and sending it twice is duplication. In full when it
+/// holds none, because the model needs it now and the message is the only
+/// durable copy: a canvas graph is in no transcript until a message carries it.
+///
+/// In full, the parent goes in the fence's info string, where lineage reads
+/// it: the canvas knows exactly which version it opened, so nothing is
+/// guessed. The version is numbered as the prompt is sent, by [`mend`], which
+/// puts it in the line's place of the graph's name. A file opened by path is
+/// no version, and so neither is what it became.
+///
+/// It ends on a line of its own, where the person's own words go: typed onto
+/// the fence's last line they would stop it closing, and the graph would be
+/// sent as a fence that never ends.
+pub fn fill(history: &[Said], graph: &str, changes: &str, opened: Option<&str>) -> Option<Fill> {
+    let hash = hash_of(graph)?;
+    let changed = if changes.is_empty() {
+        "edited"
+    } else {
+        changes
+    };
+    let kept = list(history);
+    let holds = |l: &&Listed| hash_of(&l.body).as_ref() == Some(&hash);
+    let same = kept
+        .iter()
+        .find(|l| Some(l.version.as_str()) == opened && holds(l))
+        .or_else(|| kept.iter().rev().find(holds));
+    if let Some(same) = same {
+        return Some(Fill {
+            text: format!("graph {} — {changed}", same.version),
+            same: Some(same.version.clone()),
+            filled: None,
+        });
+    }
+    let name = opened.and_then(version_of).map(|(name, _)| name);
+    let line = match (name, opened) {
+        (Some(name), Some(opened)) => format!("graph {name} — {changed} (parent {opened})"),
+        _ => format!("graph — {changed}"),
+    };
+    let parent = opened.map_or(String::new(), |opened| format!(" parent={opened}"));
+    Some(Fill {
+        text: format!("{line}\n\n```graph{parent}\n{}\n```\n", graph.trim_end()),
+        same: None,
+        filled: Some(Filled {
+            line,
+            graph: graph.to_string(),
+        }),
+    })
+}
+
 /// What a carry hands back: the message to put after a compaction's summary,
 /// empty when there is nothing to carry, and the versions nothing was built on
 /// that went in and that were left out for room, oldest first.
@@ -663,7 +949,22 @@ pub struct Carried {
     pub text: String,
     pub carried: Vec<String>,
     pub dropped: Vec<String>,
+    /// What to tell whoever writes the summary, when there is a message to
+    /// carry: [`SUMMARY_NOTE`].
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// How a carried message opens, [`CARRY_LEAD`]: a host that finds one
+    /// among the messages a compaction made adds no second.
+    #[serde(default)]
+    pub lead: String,
 }
+
+/// What the summarizer is told when there are graphs to carry. A message
+/// after the summary carries each graph exactly, so a fence copied into the
+/// summary spends its length on source the carry already holds.
+pub const SUMMARY_NOTE: &str = "A message from ligament after this summary carries the \
+     conversation's graphs (its ```mermaid and ```graph fences) exactly, with their history. \
+     Refer to a graph by its version, such as login-flow@2; do not copy a fence into the summary.";
 
 /// How much a carry puts back, in bytes of message, past which older graphs
 /// give up their parents' and first versions' drawings, and then go. Across
@@ -1266,9 +1567,14 @@ pub fn carry(history: &[Said], budget: usize) -> Carried {
             .collect()
     };
     Carried {
-        text,
+        note: match text.is_empty() {
+            true => String::new(),
+            false => SUMMARY_NOTE.to_string(),
+        },
+        lead: CARRY_LEAD.to_string(),
         carried: versions_of(true),
         dropped: versions_of(false),
+        text,
     }
 }
 
@@ -1639,6 +1945,311 @@ mod tests {
         assert_eq!(mend(&prompt, None, None, &[]), prompt);
         let wrong = fence(" parent=nope", A);
         assert_eq!(mend(&wrong, None, None, &[]), wrong);
+    }
+
+    /// `flow@1`, `flow@2` built on it, and `flow-chart@1`: a name that is
+    /// another's beginning.
+    fn three_versions() -> Vec<Said> {
+        drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B)),
+            fence("", &titled("Flow chart", C)),
+        ])
+    }
+
+    #[test]
+    fn a_drawn_graph_is_labelled_as_the_conversation_holds_it_not_as_its_fence_says() {
+        let history = drawn(&[
+            fence("", &titled("Flow", A)),
+            fence(" parent=flow", &titled("Flow", B)),
+        ]);
+        let labels = |text: String| -> Vec<(Option<String>, Option<String>)> {
+            numbered(&[text], &history)[0]
+                .iter()
+                .filter_map(|piece| match piece {
+                    Piece::Graph {
+                        version, parent, ..
+                    } => Some((version.clone(), parent.clone())),
+                    Piece::Prose { .. } => None,
+                })
+                .collect()
+        };
+        let some = |word: &str| Some(word.to_string());
+        // As stored, it is what it says.
+        assert_eq!(
+            labels(history[1].text.clone()),
+            [(some("flow@2"), some("flow@1"))]
+        );
+        // A label the conversation never gave this content is taken off.
+        assert_eq!(
+            labels(fence(" version=flow@9", &titled("Flow", &chain(5)))),
+            [(None, None)]
+        );
+        // The right content under the wrong label is the version that holds it.
+        assert_eq!(
+            labels(fence(" version=flow@9", &titled("Flow", A))),
+            [(some("flow@1"), None)]
+        );
+        // Another spelling of a graph is the same graph.
+        let respelled = titled("Flow", "flowchart LR\n  a --> b\n\n  b --> c\n");
+        assert_eq!(
+            labels(fence(" version=flow@2", &respelled)),
+            [(some("flow@2"), some("flow@1"))]
+        );
+        // With no label of its own it is named too, and prose is left alone.
+        let text = format!("before\n{}after\n", fence("", &titled("Flow", A)));
+        let cut = numbered(std::slice::from_ref(&text), &history);
+        assert_eq!(cut[0].len(), 3);
+        assert!(matches!(&cut[0][1], Piece::Graph { version: Some(v), .. } if v == "flow@1"));
+        let joined: String = cut[0]
+            .iter()
+            .map(|piece| match piece {
+                Piece::Prose { text } => text.as_str(),
+                Piece::Graph { fence, .. } => fence.as_str(),
+            })
+            .collect();
+        assert_eq!(joined, text, "the pieces are still the text");
+        // A conversation holding nothing labels nothing.
+        assert_eq!(
+            labels_in(&numbered(&[fence(" version=flow@1", &titled("Flow", A))], &[])[0]),
+            [None]
+        );
+    }
+
+    fn labels_in(cut: &[Piece]) -> Vec<Option<String>> {
+        cut.iter()
+            .filter_map(|piece| match piece {
+                Piece::Graph { version, .. } => Some(version.clone()),
+                Piece::Prose { .. } => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn with_no_word_the_newest_that_draws_is_shown() {
+        let history = three_versions();
+        let shown = show(&history, "");
+        assert_eq!(
+            shown.version.map(|l| l.version).as_deref(),
+            Some("flow-chart@1")
+        );
+        assert!(shown.skipped.is_empty());
+        assert_eq!(show(&[], "").version, None);
+    }
+
+    #[test]
+    fn a_carry_says_what_to_tell_the_summarizer_and_how_its_message_opens() {
+        let carried = carry(&three_versions(), CARRY_BYTES);
+        assert!(carried.text.starts_with(&carried.lead));
+        assert_eq!(carried.note, SUMMARY_NOTE);
+        let nothing = carry(&[], CARRY_BYTES);
+        assert_eq!(nothing.text, "");
+        assert_eq!(nothing.note, "", "nothing to carry, nothing to tell");
+        assert_eq!(nothing.lead, carried.lead);
+    }
+
+    #[test]
+    fn a_word_names_its_version_and_a_name_alone_the_newest() {
+        let history = three_versions();
+        let version = |word: &str| show(&history, word).version.map(|l| l.version);
+        assert_eq!(version("flow@1").as_deref(), Some("flow@1"));
+        assert_eq!(version("flow").as_deref(), Some("flow@2"));
+        assert_eq!(version("flow-chart").as_deref(), Some("flow-chart@1"));
+        assert_eq!(version("flo"), None, "a name's beginning is not the name");
+        assert_eq!(version("flow@9"), None);
+        // A label that names nothing is still a label, and a name is none:
+        // which of the two a host may take for a file.
+        assert_eq!(show(&history, "flow@9").label.as_deref(), Some("flow@9"));
+        assert_eq!(show(&history, "flow").label, None);
+        assert_eq!(show(&history, "notes/flow.mmd").label, None);
+    }
+
+    #[test]
+    fn the_tool_answers_a_version_as_the_fence_a_freeze_writes() {
+        let history = three_versions();
+        let shown = show(&history, "flow");
+        let result = shown.result.expect("flow names a version");
+        assert_eq!(
+            result,
+            format!(
+                "```mermaid version=flow@2 parent=flow@1\n{}\n```",
+                titled("Flow", B).trim_end()
+            )
+        );
+        // What the model copies from the answer reads back as that version.
+        let mut again = history.clone();
+        again.push(sent(format!("{result}\n")));
+        assert_eq!(list(&again).len(), 3, "a version shown is no new version");
+        assert_eq!(
+            show(&history, "flow@1").result.as_deref(),
+            Some(
+                format!(
+                    "```mermaid version=flow@1\n{}\n```",
+                    titled("Flow", A).trim_end()
+                )
+                .as_str()
+            )
+        );
+    }
+
+    #[test]
+    fn the_tool_asked_for_nothing_lists_every_version_and_its_parent() {
+        let history = three_versions();
+        let rows = show(&history, "").result.expect("a listing");
+        let rows: Vec<&str> = rows.lines().collect();
+        assert_eq!(rows.len(), 3);
+        assert!(rows[0].starts_with("flow@1: "), "{rows:?}");
+        assert!(rows[1].starts_with("flow@2 parent=flow@1: "), "{rows:?}");
+        assert!(rows[2].starts_with("flow-chart@1: "), "{rows:?}");
+        assert!(
+            rows.iter().all(|row| !row.ends_with(": ")),
+            "each says what it is: {rows:?}"
+        );
+        assert_eq!(
+            show(&[], "").result.as_deref(),
+            Some(
+                "no graph found in this conversation; a version a /compact did not carry is not part of it"
+            )
+        );
+    }
+
+    #[test]
+    fn the_tool_asked_for_a_version_there_is_none_of_says_which_there_are() {
+        let history = three_versions();
+        let shown = show(&history, "old@1");
+        assert_eq!(shown.result, None);
+        assert_eq!(
+            shown.deny.as_deref(),
+            Some(
+                "no version old@1 in this conversation, which has flow@1, flow@2, flow-chart@1; \
+                 a version a /compact did not carry is not part of it"
+            )
+        );
+        assert_eq!(
+            show(&[], "old@1").deny.as_deref(),
+            Some(
+                "no version old@1. no graph found in this conversation; \
+                 a version a /compact did not carry is not part of it"
+            )
+        );
+    }
+
+    #[test]
+    fn a_message_refers_to_a_version_by_a_line_that_starts_with_it() {
+        assert_eq!(
+            referred("graph login-flow@4 — renamed a to b"),
+            Some("login-flow@4")
+        );
+        assert_eq!(referred("first\ngraph flow@12\nlast"), Some("flow@12"));
+        assert_eq!(referred("first\r\ngraph flow@2\r\n"), Some("flow@2"));
+        for not in [
+            "the graph flow@1 is here",
+            "graph flow — edited",
+            "graph flow@1@2",
+            "graph flow@1-old",
+            "graph flow@1x",
+            "graph flow@0",
+            "graph Flow@1",
+            "graph  flow@1",
+        ] {
+            assert_eq!(referred(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn the_line_a_canvas_wrote_is_found_once_numbered_and_outside_a_fence() {
+        let line = "graph flow@2 — renamed a (parent flow@1)";
+        assert_eq!(
+            sent_line(&format!("{line}\n\n```graph parent=flow@1\n{A}```\n")),
+            Some(line)
+        );
+        assert_eq!(
+            sent_line("graph flow — renamed a (parent flow@1)\n"),
+            None,
+            "not numbered yet"
+        );
+        assert_eq!(sent_line("my own words"), None);
+        assert_eq!(
+            sent_line("graph flow@2 is the one I mean"),
+            None,
+            "a person's sentence"
+        );
+        assert_eq!(
+            sent_line(&format!("```mermaid\n{line}\n```\n")),
+            None,
+            "inside a graph's fence, it is the graph's and no line of the prompt's"
+        );
+    }
+
+    #[test]
+    fn an_edit_goes_in_the_prompt_whole_with_its_parent_for_mend_to_number() {
+        let history = three_versions();
+        let graph = titled("Flow", &chain(4));
+        let fill = fill(&history, &graph, "connected a to c", Some("flow@2")).expect("a graph");
+        let line = "graph flow — connected a to c (parent flow@2)";
+        assert_eq!(
+            fill.text,
+            format!(
+                "{line}\n\n```graph parent=flow@2\n{}\n```\n",
+                graph.trim_end()
+            )
+        );
+        assert_eq!(fill.same, None);
+        assert_eq!(
+            fill.filled,
+            Some(Filled {
+                line: line.to_string(),
+                graph: graph.clone()
+            })
+        );
+        // The two ends meet: what was filled, sent, is the next version.
+        let filled = fill.filled.expect("filled in full");
+        let mended = mend(
+            &fill.text,
+            Some(&filled.line),
+            Some(&filled.graph),
+            &history,
+        );
+        assert!(
+            mended.starts_with("graph flow@3 — connected a to c (parent flow@2)\n"),
+            "{mended}"
+        );
+        assert!(
+            mended.contains("```graph version=flow@3 parent=flow@2\n"),
+            "{mended}"
+        );
+        // And numbered again where it joins, the line is found by its shape.
+        assert_eq!(mend(&mended, sent_line(&mended), None, &history), mended);
+    }
+
+    #[test]
+    fn an_edit_of_a_file_is_no_version_and_names_no_parent() {
+        let graph = chain(4);
+        let fill = fill(&[], &graph, "", None).expect("a graph");
+        assert_eq!(
+            fill.text,
+            format!("graph — edited\n\n```graph\n{}\n```\n", graph.trim_end())
+        );
+        assert_eq!(
+            fill.filled.map(|f| f.line).as_deref(),
+            Some("graph — edited")
+        );
+        assert_eq!(super::fill(&[], "not a graph", "", None), None);
+    }
+
+    #[test]
+    fn a_send_the_conversation_holds_goes_by_its_label_alone() {
+        let history = three_versions();
+        let unchanged =
+            fill(&history, &titled("Flow", B), "edited", Some("flow@2")).expect("a graph");
+        assert_eq!(unchanged.text, "graph flow@2 — edited");
+        assert_eq!(unchanged.same.as_deref(), Some("flow@2"));
+        assert_eq!(unchanged.filled, None);
+        // Edited back to what an earlier version was.
+        let earlier =
+            fill(&history, &titled("Flow", A), "removed c", Some("flow@2")).expect("a graph");
+        assert_eq!(earlier.text, "graph flow@1 — removed c");
+        assert_eq!(earlier.same.as_deref(), Some("flow@1"));
     }
 
     #[test]

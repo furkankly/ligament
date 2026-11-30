@@ -1051,9 +1051,23 @@ graph's line. `labelled` rewrites its info string: any `version=`, `parent=`,
 `parent=<exact label>` are written; other words keep their place. Only info
 strings change, and freezing a frozen reply returns it unchanged.
 
+### `fill`: the prompt a canvas send becomes
+
+Input `{ history, emitted, opened? }`: the canvas's `emitted` line as it wrote
+it, and the version it was opened from. Output `{ text, same?, filled? }`.
+
+When the conversation already holds a version with the emitted graph's
+content, the opened one first and otherwise the latest, the prompt is its
+label alone, `graph <label> — <changes>`, and `same` names it. Otherwise it is
+the line `graph <name> — <changes> (parent <label>)`, a `graph` fence with
+`parent=<label>`, and a last line of its own for the person's words; `filled`
+is that line and the graph, which the host hands `mend` when the prompt is
+sent. A file opened by path names no parent. The writer is here because the
+reader is: `mend` parses the line and the fence's info string.
+
 ### `mend`: numbering a canvas send
 
-Input `{ text, filled?, canvas?, history }`; output the prompt text.
+Input `{ text, filled?, canvas?, again?, history }`; output the prompt text.
 
 The canvas fills the prompt with `graph <name> — <changes> (parent <label>)`
 and a fence with `parent=<label>`. Each fence is taken at `Sent`: one with a
@@ -1067,12 +1081,33 @@ one (or `…until it no longer reads as a graph` when it is no version), so the
 model knows the clauses are not the whole change. A line the person touched at
 all is theirs. Nothing else in the prompt changes.
 
+A prompt sent while a reply was being written is numbered a second time where
+it joins the conversation. The host has let the canvas's words go by then, so
+it passes `again` and the line is found by its shape (`sent_line`): the first
+line outside a graph fence that reads `graph <label> — …`.
+
 ### `list`: the conversation's versions
 
 Input `{ history }`; output one entry per version, in the order first drawn:
-`{ version, parent?, title?, body, by_assistant, end, newest }`. `end`:
-nothing was built on it yet; `newest`: what its graph's name alone resolves to.
-`/graph`, `/graph list` and the `graph` tool read this and nothing else, so
+`{ version, parent?, title?, body, about, by_assistant, end, newest }`. `end`:
+nothing was built on it yet; `newest`: what its graph's name alone resolves to;
+`about`: the line `hash` answers for that graph, so a listing costs no call a
+version.
+
+### `show`: what a word names
+
+Input `{ history, word?, text? }`; output `{ label?, version?, result?, deny? }`.
+`word` is a label or a graph's name alone, which names its newest version, as
+`parent=` reads one. `text` is a message, read for the first line that starts
+`graph <label>` (`referred`); one naming none answers `{}`. `label` is the word
+when it has a label's shape, whether or not it names a version here, which is
+how a host that also opens files tells `flow@9` from a path. `version` is the
+entry `list` answers. `result` and `deny` are what the `graph` tool tells the
+model: the version as a `mermaid` fence with `version=` and `parent=` in its
+info string, the fence `freeze` writes, or why there is none; with no word,
+`result` is a row per version, `version` the newest that draws, which is what
+`/graph` alone opens, and `skipped` the newer ones the layout refused. `/graph <word>`, the `graph` tool and a
+`graph login-flow@4` line in a message all resolve here, through `list`, so
 they agree with what `parent=` would resolve.
 
 ### `carry`: what a compaction keeps
@@ -1426,8 +1461,8 @@ as it is, with no host mocked:
 
 | File | Holds |
 | :- | :- |
-| `said.ts` | what the conversation says, as the engine is handed it: `requestTexts`, `compactedTexts`, `reminders`, and the patterns that decide a reply is frozen or a prompt mended |
-| `words.ts` | what ligament says and how it reads the engine: `readDescribed`, `versionLine`, `named`, `listing`, `toolAnswer`, `fillFor` |
+| `said.ts` | what the conversation says, as the engine is handed it: `requestTexts`, `compactedTexts`, `reminders`, and the tests made before anything is spawned: whether a reply may be frozen, a prompt mended, a message asked about for the version it names |
+| `words.ts` | what ligament says to the person and how it reads the engine: `readDescribed`, `versionLine`, `listing`, `storedOf`, `fillToast`. What the model is told and what goes into the prompt are the engine's (`lineage --show`, `--fill`) |
 | `frames.ts` | a drawing as the engine hands it over: `readFrame`, `fits`, `readChildLine`, `wholeLines`, the canvas's size limits, `wheelLines` |
 | `control.ts` | the lines a canvas child is sent: `control`, the sender, and `unseen`, which passes each of the overlay's lines on once |
 | `canvas.tsx` | the overlay on the picture: `keyLine`, `pointerLine` |
@@ -1466,7 +1501,7 @@ with the source on stdin and no `--listen`, so the child makes the socket's
 directory itself; the socket's name is one letter because a socket's
 whole path has about a hundred bytes. It reads stdout line by line:
 `listening <path>` says where the socket is and lets the first post go; every `emitted …` line
-goes to `fillPrompt`; of the frame lines in a chunk only the newest is painted,
+goes to `fillPrompt`, which hands it to `lineage --fill` unread; of the frame lines in a chunk only the newest is painted,
 the rest being behind the pointer. Stderr's last 200 characters become
 `canvasError`. When the child exits it clears the state, and removes
 nothing: a host has no `rm` on every system. The child removes its own socket
@@ -1645,23 +1680,24 @@ new one. Any failure stores the prompt as
 subagent's compaction, it does nothing. Otherwise:
 
 1. It reads the messages being compacted (`compactedTexts`: each message's
-   text), and if any holds a graph
-   fence, appends `SUMMARY_NOTE` to the summarizer's instructions, after any the
-   person typed.
+   text) and runs `lineage --carry` over them, before core compacts. With
+   something to carry, the answer's `note` is appended to the summarizer's
+   instructions, after any the person typed.
 2. It lets core compact (`next`). A skip, a precompute (installed later, when
-   its compaction runs) or a history with no graphs leaves the result alone.
-3. If a message core made already starts with `CARRY_LEAD`, it was carried
-   already. Otherwise it runs `lineage --carry` and inserts the message, as the
-   user's, after the summary and before the first message core kept.
+   its compaction runs) or nothing to carry leaves the result alone.
+3. If a message core made already starts with the answer's `lead`, it was
+   carried already. Otherwise the message is inserted, as the user's, after
+   the summary and before the first message core kept.
 4. A toast says how many versions went over and how many were left out. Any
    failure after `next` returns core's result untouched.
 
 **Reach.** Everything a person or the model can open, list, fetch or name is
 read from the api view, `$.session.messages({ as: 'api' })`: what the next
-request is built from. `graphsIn` runs `lineage --list` over it. `/graph`,
-`/graph list`, `/graph <label>`, `/graph <name>` (its newest), the `graph` tool
-(`{ version }`, a label or a name) and a `graph login-flow@4` line in a message
-(drawn in place, marked `↗`) all resolve through it. `/graph list` shows each
+request is built from. `graphsIn` runs `lineage --list` over it, for `/graph`
+and `/graph list`; `shownFor` runs `lineage --show`, for `/graph <label>`,
+`/graph <name>` (its newest), the `graph` tool (`{ version }`, a label or a
+name) and a `graph login-flow@4` line in a message (drawn in place, marked
+`↗`). The mod resolves no word itself. `/graph list` shows each
 version with its title, its parent when it has one, and `newest` on each
 graph's newest. A label not found says so and points at `/graph list`.
 Whatever was asked for, a name alone included, the answer names the version it
@@ -1674,17 +1710,18 @@ it into a fence would put ahead of the title's frontmatter.
 
 **The line over a drawing** (`versionLine`) is `login-flow@4 · Login flow ·
 parent login-flow@2`, and `· left out: …` when the reader skipped something.
-The label comes from the engine's listing of the conversation (`asNumbered`),
-the one `/graph` opens from: the version holding this graph's content, the
-fence's own when it is one, or none. So a label is always one `/graph` can
-open. A reply stored as written after a stall shows the number the engine
+The label comes from the engine, asked with the conversation (`asNumbered`
+runs `fences` with `{ texts, history }`): the version holding this graph's
+content, the fence's own when it is one, or none, with two spellings of one
+graph the same content. So a label is always one `/graph` can open. A reply stored as written after a stall shows the number the engine
 gave it; a person's sketch shows no label; a drawing above a compaction's
 summary keeps its label when the carry drew that version and shows none when
-it kept only a row. A message whose fences say no version is not looked up, so
-a reply streaming in reads nothing, and an empty listing changes nothing. The
-listing is kept (`numbered`) until a row is appended, a session starts, or a
-compaction starts or ends: a compaction's messages arrive by the hook's
-answer, not as appended rows.
+it kept only a row. A message whose fences say no version is not asked about,
+so a reply streaming in reads nothing, and an engine that does not answer
+leaves the fences' own words. One call answers for every message on hand that
+will ask, and each answer is kept (`numbered`, by the message's text) until a
+row is appended, a session starts, or a compaction starts or ends: a
+compaction's messages arrive by the hook's answer, not as appended rows.
 
 **Where the person is told things.** Each kind of message has one home,
 chosen by how long it has to last: a fact about one graph on that graph's line
@@ -1710,7 +1747,7 @@ stdout out, exit 1 on a refused input with the message on stderr (exit 2 for an
 unreadable file or an unknown command). Arguments are parsed by hand;
 `positional` skips the value of `--columns --rows --listen --theme --max-label
 --cell-aspect --fit`. The look flags, read by `render`, `canvas` and `look`:
-`--theme light|dark` (default dark), `--max-label N` (default 18), `--panel` /
+`--theme light|dark` (default dark), `--max-label N` (default 18, held to 6 through 80), `--panel` /
 `--no-panel` (the panel is on for `render` only by default).
 
 | Subcommand | Input | Output |
@@ -1720,8 +1757,8 @@ unreadable file or an unknown command). Arguments are parsed by hand;
 | `normalize` | the same | `to_mermaid()`, the canonical spelling |
 | `canvas --listen PATH [--columns --rows] [--svg [--cell-aspect A] \| --runs] [--fit N]` | mermaid or JSON | frames, `listening`, then `emitted` lines until `quit`; prints nothing at exit |
 | `version [--mod V]` | nothing | `ligament <version>`; and, for a mod of another version, `note <what to update>` (`out_of_step`) |
-| `fences` | JSON array of message texts | per text, its pieces (`{kind: prose, text}` / `{kind: graph, fence, body, version?, parent?}`) |
-| `lineage --freeze \| --mend \| --list \| --carry` | JSON | see §7 |
+| `fences` | JSON array of message texts, or `{ texts, history }` | per text, its pieces (`{kind: prose, text}` / `{kind: graph, fence, body, version?, parent?}`). The version and parent are the fence's own words, or, given the conversation, the version that holds that graph there (`lineage::numbered`) |
+| `lineage --freeze \| --mend \| --list \| --show \| --fill \| --carry` | JSON | see §7 |
 
 ### Reproducing a drawing without Claude Code
 

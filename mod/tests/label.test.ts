@@ -1,5 +1,6 @@
 import type { ApiMessage } from 'claude-code'
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
+import { showStub } from './world'
 
 type On = Parameters<TestBody>[1]
 
@@ -26,7 +27,13 @@ const fence = (info: string, body: string) => `\`\`\`mermaid${info}\n${body}\`\`
  * fence's own words, as the engine's `fences` does, and the listing numbers
  * only what the conversation holds and believes.
  */
-function conversation(on: On, held: { role: 'user' | 'assistant'; text: string }[], believed: string[]) {
+function conversation(
+  on: On,
+  held: { role: 'user' | 'assistant'; text: string }[],
+  believed: string[],
+  /** Whether the engine answers when asked to label against the conversation. */
+  labels = true,
+) {
   const request: ApiMessage[] = held.map(({ role, text }) => ({ role, content: [{ type: 'text', text }] }))
   const seen = { count: 0, statuses: [] as string[], debug: [] as string[], notices: [] as string[] }
   on('session.messages', (_, e) => {
@@ -50,22 +57,37 @@ function conversation(on: On, held: { role: 'user' | 'assistant'; text: string }
   on('process.run', (_, e) => {
     const stdin = String(e.init?.stdin)
     let stdout = ''
+    let exitCode = 0
+    // The versions the conversation holds and believes, as the engine lists them.
+    const listing = (history: { text: string }[]) => {
+      const bodies = history.flatMap(({ text }) => {
+        const body = text.match(/```mermaid[^\n]*\n([\s\S]*?)```/)?.[1]
+        return body !== undefined && believed.includes(body) ? [body] : []
+      })
+      return [...new Set(bodies)].map(body => ({
+        version: LISTED[body] ?? '',
+        parent: body === SECOND ? 'flow@1' : undefined,
+        body,
+        end: body === SECOND,
+        newest: body === SECOND,
+      }))
+    }
     if (e.argv[1] === 'fences') {
-      const texts = JSON.parse(stdin) as string[]
+      // A list of texts is cut by each fence's own words; with the
+      // conversation, each graph is labelled as the listing holds its body.
+      const asked = JSON.parse(stdin) as string[] | { texts: string[]; history: { text: string }[] }
+      const texts = Array.isArray(asked) ? asked : asked.texts
+      const listed = Array.isArray(asked) ? undefined : listing(asked.history)
+      if (listed !== undefined && !labels) exitCode = 1
       stdout = JSON.stringify(
         texts.map(text => {
           const found = text.match(/```mermaid([^\n]*)\n([\s\S]*?)```/)
           if (found === null) return [{ kind: 'prose', text }]
           const [, info = '', body = ''] = found
-          return [
-            {
-              kind: 'graph',
-              fence: found[0],
-              body,
-              version: info.match(/version=(\S+)/)?.[1],
-              parent: info.match(/parent=(\S+)/)?.[1],
-            },
-          ]
+          const own = { version: info.match(/version=(\S+)/)?.[1], parent: info.match(/parent=(\S+)/)?.[1] }
+          const held = listed?.find(l => l.body === body)
+          const said = listed === undefined ? own : { version: held?.version, parent: held?.parent }
+          return [{ kind: 'graph', fence: found[0], body, ...said }]
         }),
       )
     } else if (e.argv[1] === 'render') {
@@ -79,24 +101,12 @@ function conversation(on: On, held: { role: 'user' | 'assistant'; text: string }
         text: text.replace(' parent=nothing-here@4', ' version=orphan@1'),
         links: dropped ? [{ version: 'orphan@1', unresolved: 'nothing-here@4' }] : [],
       })
-    } else if (e.argv[1] === 'lineage' && e.argv[2] === '--list') {
-      const { history } = JSON.parse(stdin) as { history: { text: string }[] }
-      const bodies = history.flatMap(({ text }) => {
-        const body = text.match(/```mermaid[^\n]*\n([\s\S]*?)```/)?.[1]
-        return body !== undefined && believed.includes(body) ? [body] : []
-      })
-      stdout = JSON.stringify(
-        [...new Set(bodies)].map(body => ({
-          version: LISTED[body],
-          parent: body === SECOND ? 'flow@1' : undefined,
-          body,
-          end: body === SECOND,
-          newest: body === SECOND,
-        })),
-      )
+    } else if (e.argv[1] === 'lineage' && (e.argv[2] === '--list' || e.argv[2] === '--show')) {
+      const listed = listing((JSON.parse(stdin) as { history: { text: string }[] }).history)
+      stdout = e.argv[2] === '--list' ? JSON.stringify(listed) : showStub(listed, stdin)
     }
     return {
-      value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+      value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     }
   })
   return seen
@@ -195,13 +205,22 @@ test('a drawing whose version the carry drew keeps its label', async ($, on) => 
   expect(words).toContain('flow@1 · Flow')
 })
 
-test('an engine that lists nothing leaves every label as written', async ($, on) => {
+test('an engine that does not answer leaves every label as written', async ($, on) => {
+  const stalled = fence(' version=flow@9 parent=flow@1', SECOND)
+  conversation(on, [{ role: 'assistant', text: stalled }], [], false)
+
+  const words = await shown($, 'AssistantMessage', stalled)
+
+  expect(words).toContain('flow@9 · Flow · parent flow@1')
+})
+
+test('a conversation that holds no version labels nothing, whatever a fence says', async ($, on) => {
   const stalled = fence(' version=flow@9 parent=flow@1', SECOND)
   conversation(on, [{ role: 'assistant', text: stalled }], [])
 
   const words = await shown($, 'AssistantMessage', stalled)
 
-  expect(words).toContain('flow@9 · Flow · parent flow@1')
+  expect(words).not.toContain('flow@9')
 })
 
 test('a redraw with nothing new reads nothing, and a new row is read again', async ($, on) => {

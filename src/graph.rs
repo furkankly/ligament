@@ -123,6 +123,20 @@ pub struct Look {
     pub panel: bool,
 }
 
+/// The shortest and the longest a label's line may be set to. Under six a
+/// box holds a word of two letters a line; past eighty a label is a line of
+/// the transcript and wraps nothing.
+pub const MAX_LABEL: std::ops::RangeInclusive<usize> = 6..=80;
+
+impl Look {
+    /// The look with its labels wrapped at `cells`, held to [`MAX_LABEL`]: a
+    /// host passes on the number a person set, whatever it is.
+    pub fn with_max_label(mut self, cells: usize) -> Self {
+        self.max_label = cells.clamp(*MAX_LABEL.start(), *MAX_LABEL.end());
+        self
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Self {

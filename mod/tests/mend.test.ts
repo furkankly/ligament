@@ -80,7 +80,7 @@ test('a prompt numbered at Enter is numbered again as it joins, after the reply 
   // the reply, stored first, took `flow@2` too.
   const reply = `\`\`\`graph version=flow@2 parent=flow@1\n${BODY}  b --> c\n\`\`\``
   on('session.messages', () => ({ value: [{ role: 'assistant', content: [{ type: 'text', text: reply }] }] }))
-  const asked: { text: string; filled?: string; history: { text: string }[] }[] = []
+  const asked: { text: string; filled?: string; again?: boolean; history: { text: string }[] }[] = []
   on('process.run', (_, e) => {
     const input = JSON.parse(String(e.init?.stdin)) as (typeof asked)[number]
     asked.push(input)
@@ -100,7 +100,9 @@ test('a prompt numbered at Enter is numbered again as it joins, after the reply 
   await $.session.append(joins(sent))
 
   expect(asked.map(a => a.history.map(h => h.text))).toEqual([[reply]])
-  expect(asked[0]?.filled, 'the canvas line was not renumbered with its graph').toBe(sent.split('\n')[0])
+  // Which line is the canvas's by then, the engine finds by its shape.
+  expect(asked[0]?.again, 'the engine was not asked to find the canvas line again').toBe(true)
+  expect(asked[0]?.filled).toBeUndefined()
   const stored = session.appended().at(-1)?.message.content[0]
   expect(stored && 'text' in stored ? stored.text : undefined).toBe(sent.replaceAll('flow@2', 'flow@3'))
 })

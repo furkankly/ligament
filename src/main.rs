@@ -21,6 +21,9 @@ usage:
   ligament lineage --mend [file]            number a canvas send as it is sent
   ligament lineage --carry [file]           what a compaction keeps of every graph
   ligament lineage --list [file]            every version in a conversation
+  ligament lineage --show [file]            the version a word names, and what
+                                            the model is told of it
+  ligament lineage --fill [file]            the prompt a canvas send becomes
   ligament canvas [--listen PATH] [--svg [--cell-aspect A] | --runs] [--fit N] [f]
                                             a canvas that stays alive: input
                                             posted to a socket at PATH, frames
@@ -34,7 +37,8 @@ usage:
 render, canvas and look also take how a drawing looks:
   --theme dark|light   the palette (default dark); a host says which, since
                        nothing here can see a terminal's background
-  --max-label N        the longest line of a label before it wraps (default 18)
+  --max-label N        the longest line of a label before it wraps (default
+                       18), held to 6 through 80
   --panel, --no-panel  fill the drawing's own background or leave the
                        terminal's: on for render, off for canvas
 
@@ -65,28 +69,51 @@ reads stdin when no file is given.
              with a character two cells wide, or a graph listed
   fences  takes a JSON array of message texts; answers one array per text
           of its pieces in order, { kind: prose, text } or { kind: graph,
-          fence, body, version?, parent? }, which join back to the text
+          fence, body, version?, parent? }, which join back to the text.
+          The version and parent are the fence's own words. Given
+          { texts, history } instead, they are the conversation's: the
+          version that holds that graph there, the one the fence names if
+          it does and otherwise the newest that does, or none
   lineage --freeze takes { history, text }: the conversation, oldest first,
           as [{ text, model }] (model: whether the model wrote it), and
           a reply being stored; answers { text, links }, the reply with each
           graph's `version=` written into its fence and its `parent=` made
           exact; a `parent=` naming no version here is taken out and named in
           `links`
-  lineage --mend takes { text, filled?, canvas?, history }: a prompt, the
-          line and graph the canvas wrote into it, and the conversation so
-          far; answers the prompt as a JSON string with each graph that names
-          a parent here given its `version=`, and that line, if still exactly
-          as written, given the version; nothing else changes
+  lineage --mend takes { text, filled?, canvas?, again?, history }: a
+          prompt, the line and graph the canvas wrote into it, and the
+          conversation so far; answers the prompt as a JSON string with each
+          graph that names a parent here given its `version=`, and that line,
+          if still exactly as written, given the version; nothing else
+          changes. With `again`, for a prompt numbered once already, the line
+          is the one that reads `graph <version> — …`
   lineage --list takes { history }: answers every version in the
           conversation, in the order first drawn, as { version, parent?,
-          title?, body, by_assistant, end }
+          title?, body, about, by_assistant, end, newest }
+  lineage --show takes { history, word?, text? }: a label (login-flow@2) or
+          a graph's name alone for its newest version, or a message to read
+          for the line that names one (`graph login-flow@2 …`); answers
+          { label?, version?, skipped?, result?, deny? }: the word when it
+          has a label's shape, the version it names as --list answers one,
+          and what the `graph` tool tells the model, the version as a fence
+          or why there is none. With neither, `result` lists every version,
+          `version` is the newest that draws, and `skipped` the newer ones
+          that do not. A `text` naming no version answers {}
+  lineage --fill takes { history, emitted, opened? }: the line a canvas
+          wrote on `s`, as it wrote it, and the version it was opened from;
+          answers { text, same?, filled? }: the prompt, by label alone when
+          the conversation already holds that content as `same`, and
+          otherwise in full with the line and graph to hand --mend
   lineage --carry takes { history, budget? }: the conversation a compaction
           is about to replace, as for --freeze, and the bytes of message to
-          spend; answers { text, carried, dropped }, the message to put after
-          the summary (empty when there is nothing to carry): the history, a
-          row per version, each once, and each version nothing was built on
-          drawn with its parent and its graph's @1; and those versions that
-          went in and that did not fit, oldest first
+          spend; answers { text, carried, dropped, note?, lead }, the message
+          to put after the summary (empty when there is nothing to carry):
+          the history, a row per version, each once, and each version nothing
+          was built on drawn with its parent and its graph's @1; those
+          versions that went in and that did not fit, oldest first; `note`,
+          what to tell whoever writes the summary, when there is a message;
+          and `lead`, how a carried message opens, by which a host knows one
+          already there
   look    takes no source; answers `brand #rrggbb`, ligament's own colour in
           the --theme, and `fade` with the steps from it to the fade's far
           end, for a host that draws a version's label in words
@@ -126,7 +153,11 @@ fn main() {
     // already a surface of its own.
     let mut look = Look::default()
         .with_theme_named(text(rest, "--theme").map(String::as_str).unwrap_or("dark"));
-    look.max_label = number(rest, "--max-label", look.max_label as u16) as usize;
+    look = match text(rest, "--max-label").and_then(|n| n.parse::<f64>().ok()) {
+        // As a person set it, a fraction or a size out of range included.
+        Some(cells) if cells.is_finite() => look.with_max_label(cells.round().max(0.0) as usize),
+        _ => look,
+    };
     look.panel = !rest.iter().any(|a| a == "--no-panel")
         && (command == "render" || rest.iter().any(|a| a == "--panel"));
 
@@ -171,6 +202,8 @@ fn main() {
         "lineage" if rest.iter().any(|a| a == "--mend") => mend_command(&source),
         "lineage" if rest.iter().any(|a| a == "--carry") => carry_command(&source),
         "lineage" if rest.iter().any(|a| a == "--list") => list_command(&source),
+        "lineage" if rest.iter().any(|a| a == "--show") => show_command(&source),
+        "lineage" if rest.iter().any(|a| a == "--fill") => fill_command(&source),
         "lineage" => lineage_command(&source, rest.iter().any(|a| a == "--freeze")),
         "canvas" => canvas_command(
             &source,
@@ -291,8 +324,19 @@ fn render_command(
 }
 
 fn fences_command(source: &str) -> Result<String, String> {
-    let texts: Vec<String> = serde_json::from_str(source).map_err(|e| e.to_string())?;
-    let pieces: Vec<_> = texts.iter().map(|t| fence::pieces(t)).collect();
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Fences {
+        Texts(Vec<String>),
+        Numbered {
+            texts: Vec<String>,
+            history: Vec<lineage::Said>,
+        },
+    }
+    let pieces: Vec<_> = match serde_json::from_str(source).map_err(|e| e.to_string())? {
+        Fences::Texts(texts) => texts.iter().map(|t| fence::pieces(t)).collect(),
+        Fences::Numbered { texts, history } => lineage::numbered(&texts, &history),
+    };
     serde_json::to_string(&pieces).map_err(|e| e.to_string())
 }
 
@@ -305,15 +349,18 @@ fn mend_command(source: &str) -> Result<String, String> {
         filled: Option<String>,
         canvas: Option<String>,
         #[serde(default)]
+        again: bool,
+        #[serde(default)]
         history: Vec<lineage::Said>,
     }
     let mend: Mend = serde_json::from_str(source).map_err(|e| e.to_string())?;
-    let mended = lineage::mend(
-        &mend.text,
-        mend.filled.as_deref(),
-        mend.canvas.as_deref(),
-        &mend.history,
-    );
+    // Numbered once already, the line is known by its shape alone: the host
+    // that held the canvas's own words let them go when the prompt was sent.
+    let filled = match mend.again {
+        true => lineage::sent_line(&mend.text),
+        false => mend.filled.as_deref(),
+    };
+    let mended = lineage::mend(&mend.text, filled, mend.canvas.as_deref(), &mend.history);
     serde_json::to_string(&mended).map_err(|e| e.to_string())
 }
 
@@ -337,9 +384,55 @@ fn list_command(source: &str) -> Result<String, String> {
     serde_json::to_string(&lineage::list(&list.history)).map_err(|e| e.to_string())
 }
 
+fn show_command(source: &str) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Show {
+        history: Vec<lineage::Said>,
+        word: Option<String>,
+        text: Option<String>,
+    }
+    let show: Show = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let word = match (&show.word, &show.text) {
+        (Some(word), _) => word.trim(),
+        (None, Some(text)) => match lineage::referred(text) {
+            Some(label) => label,
+            None => return Ok("{}".into()),
+        },
+        (None, None) => "",
+    };
+    serde_json::to_string(&lineage::show(&show.history, word)).map_err(|e| e.to_string())
+}
+
+/// The canvas's line goes in as it was written, so a host passes it on
+/// unread; what is wrong with it is said in words a host can show.
+fn fill_command(source: &str) -> Result<String, String> {
+    #[derive(serde::Deserialize)]
+    struct Fill {
+        history: Vec<lineage::Said>,
+        emitted: String,
+        opened: Option<String>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Emitted {
+        graph: String,
+        changes: Option<String>,
+    }
+    let fill: Fill = serde_json::from_str(source).map_err(|e| e.to_string())?;
+    let emitted: Emitted = serde_json::from_str(&fill.emitted)
+        .map_err(|_| "the canvas sent something unreadable".to_string())?;
+    let filled = lineage::fill(
+        &fill.history,
+        &emitted.graph,
+        emitted.changes.as_deref().unwrap_or(""),
+        fill.opened.as_deref(),
+    )
+    .ok_or("the edited graph could not be read")?;
+    serde_json::to_string(&filled).map_err(|e| e.to_string())
+}
+
 fn lineage_command(source: &str, freeze: bool) -> Result<String, String> {
     if !freeze {
-        return Err("lineage needs --freeze, --mend, --carry or --list".into());
+        return Err("lineage needs --freeze, --mend, --carry, --list, --show or --fill".into());
     }
     let request: lineage::Request = serde_json::from_str(source).map_err(|e| e.to_string())?;
     serde_json::to_string(&lineage::freeze(&request)).map_err(|e| e.to_string())

@@ -4,13 +4,11 @@ import {
   compactedTexts,
   GRAPH_LINE,
   mayFence,
+  mayRefer,
   NAMES_A_PARENT,
   reminders,
   requestTexts,
   resultText,
-  sentLine,
-  VERSION_LINE,
-  VERSION_SHAPE,
 } from '../hooks/said'
 
 const FENCE = '```mermaid\nflowchart LR\n  a --> b\n```'
@@ -40,26 +38,15 @@ test('a prompt is mended only when its graph fence names a parent', () => {
   expect(NAMES_A_PARENT.test('```mermaid\n  a[ parent=x]\n```')).toBe(false)
 })
 
-test('a label is told from a path, and a line that names one from prose that does not', () => {
-  expect(VERSION_SHAPE.test('login-flow@4')).toBe(true)
-  for (const not of ['login-flow', 'login-flow@0', 'docs/flow@2.mmd', 'Flow@1', 'flow@1 ']) {
-    expect(VERSION_SHAPE.test(not), not).toBe(false)
-  }
-  expect('graph login-flow@4 — renamed a to b'.match(VERSION_LINE)?.[1]).toBe('login-flow@4')
-  expect('first\ngraph flow@12\nlast'.match(VERSION_LINE)?.[1]).toBe('flow@12')
-  // Mid-line, with no number, or running on into more of a word.
-  expect('the graph flow@1 is here'.match(VERSION_LINE)).toBeNull()
-  expect('graph flow — edited'.match(VERSION_LINE)).toBeNull()
-  expect('graph flow@1@2'.match(VERSION_LINE)).toBeNull()
-  expect('graph flow@1-old'.match(VERSION_LINE)).toBeNull()
-})
-
-test("the canvas's line is found once it is numbered, and not before", () => {
-  expect(sentLine('graph flow@2 — renamed a (parent flow@1)\n\n```graph parent=flow@1\n```')).toBe(
-    'graph flow@2 — renamed a (parent flow@1)',
-  )
-  expect(sentLine('graph flow — renamed a (parent flow@1)\n')).toBeUndefined()
-  expect(sentLine('my own words')).toBeUndefined()
+test('only a message that could name a version by a line is asked about', () => {
+  expect(mayRefer('graph login-flow@4 — renamed a to b')).toBe(true)
+  expect(mayRefer('first\ngraph flow@12\nlast')).toBe(true)
+  // Mid-line, or with no number: nothing is spawned for these.
+  expect(mayRefer('the graph flow@1 is here')).toBe(false)
+  expect(mayRefer('graph flow — edited')).toBe(false)
+  expect(mayRefer('a graph of the login flow')).toBe(false)
+  // Loose on purpose: what a label is, the engine says.
+  expect(mayRefer('graph flow@1@2')).toBe(true)
 })
 
 test("a tool result's text is read whether it is a string or blocks", () => {

@@ -27,14 +27,15 @@ export const GRAPH_LINE = /^ {0,3}(?:`{3,}|~{3,})(?:graph|mermaid)\b/m
  */
 export const NAMES_A_PARENT = /^ {0,3}(?:`{3,}|~{3,})(?:graph|mermaid)\b[^\n]*\sparent=/m
 
-/** The canvas's line once `mend` has numbered it: `graph login-flow@4 — …`. */
-export const SENT_LINE = /^graph [^ ]+@[0-9]+ — /
-
-/** What a version's label looks like, so a path is not mistaken for one. */
-export const VERSION_SHAPE = /^[a-z0-9-]+@[1-9][0-9]*$/
-
-/** The line a message refers to a version by. */
-export const VERSION_LINE = /^graph ([a-z0-9-]+@[1-9][0-9]*)(?![\w@-])/m
+/**
+ * Whether a text can refer to a version by a line, `graph login-flow@4 …`:
+ * tested before anything is spawned, as `mayFence` is, because most messages
+ * name none. What a label is, and which version one names, is the engine's to
+ * say (`ligament lineage --show`).
+ */
+export function mayRefer(text: string): boolean {
+  return /^graph \S*@\d/m.test(text)
+}
 
 /**
  * A run of text that can carry a graph, and whether the model wrote it, which
@@ -96,12 +97,4 @@ export function compactedTexts(messages: readonly SessionMessage[]): Said[] {
   return messages
     .map(message => ({ text: message.text, model: message.role === 'assistant' }))
     .filter(run => mayFence(run.text))
-}
-
-/**
- * The line of a prompt the canvas wrote and `mend` numbered, if it is still
- * there: a prompt that waited behind a reply is numbered again by it.
- */
-export function sentLine(text: string): string | undefined {
-  return text.split('\n').find(line => SENT_LINE.test(line))
 }

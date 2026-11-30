@@ -1,17 +1,13 @@
 import { expect, test } from 'claude-code/testing'
 import {
   carriedToast,
-  fillFor,
-  GONE,
+  fillToast,
   listing,
-  named,
-  NONE,
   openedLine,
   outOfStep,
   paneTitle,
   readDescribed,
-  readEmitted,
-  toolAnswer,
+  storedOf,
   versionLine,
   type Stored,
 } from '../hooks/words'
@@ -61,15 +57,6 @@ test('an answer with no hash is all picture, or all error', () => {
   expect(readDescribed('')).toEqual({ body: '' })
 })
 
-test("a label names its version, and a graph's name alone its newest", () => {
-  expect(named(KEPT, 'flow@1')?.version).toBe('flow@1')
-  expect(named(KEPT, 'flow')?.version).toBe('flow@2')
-  // A name that another graph's only starts with is not that graph.
-  expect(named(KEPT, 'flow-chart')?.version).toBe('flow-chart@1')
-  expect(named(KEPT, 'flo')).toBeUndefined()
-  expect(named(KEPT, 'flow@9')).toBeUndefined()
-})
-
 test('the line over a drawing says its version, title, parent, what was left out and what was found', () => {
   const said = { hash: 'g1', about: '', title: 'Flow', left: 'a click' }
   expect(versionLine(said, { version: 'flow@2', parent: 'flow@1' }, 'parent=x named no version')).toBe(
@@ -101,69 +88,27 @@ test('the listing is a count, then a row for each version with what tells it apa
   expect(listing([])).toBe('no graph in this conversation')
 })
 
-test('the tool answers a version as a fence that says which it is and what it was made from', () => {
-  expect(toolAnswer(KEPT, 'flow')).toEqual({
-    result: '```mermaid version=flow@2 parent=flow@1\nflowchart LR\n  flow_2 --> b\n```',
+test('a version the engine lists is held with its source and its line', () => {
+  expect(storedOf({ version: 'flow@2', parent: 'flow@1', body: 'flowchart LR', about: '2 nodes', end: true, newest: true })).toEqual({
+    version: 'flow@2',
+    parent: 'flow@1',
+    title: undefined,
+    source: 'flowchart LR',
+    about: '2 nodes',
+    end: true,
+    newest: true,
   })
-  expect(toolAnswer(KEPT, 'flow@1')).toEqual({
-    result: '```mermaid version=flow@1\nflowchart LR\n  flow_1 --> b\n```',
-  })
+  // An engine that says nothing about a graph leaves its line empty.
+  expect(storedOf({ version: 'flow@1', body: '', end: true, newest: true }).about).toBe('')
 })
 
-test('the tool asked for nothing lists every version and its parent', () => {
-  expect(toolAnswer(KEPT, '')).toEqual({
-    result: 'flow@1: 2 nodes, 1 edge\nflow@2 parent=flow@1: 2 nodes, 1 edge\nflow-chart@1: 2 nodes, 1 edge',
-  })
-  expect(toolAnswer([], '')).toEqual({ result: NONE })
-})
-
-test('the tool asked for a version there is none of says which there are, and why one may be gone', () => {
-  expect(toolAnswer(KEPT, 'old@1')).toEqual({
-    deny: `no version old@1 in this conversation, which has flow@1, flow@2, flow-chart@1; ${GONE}`,
-  })
-  expect(toolAnswer([], 'old@1')).toEqual({ deny: `no version old@1. ${NONE}` })
-})
-
-test("a canvas's send is read as its graph and what changed", () => {
-  expect(readEmitted('{"changes":"renamed a to b","graph":"flowchart LR"}')).toEqual({
-    graph: 'flowchart LR',
-    changed: 'renamed a to b',
-  })
-  expect(readEmitted('{"graph":"flowchart LR"}')?.changed).toBe('edited')
-  expect(readEmitted('{"changes":"","graph":"flowchart LR"}')?.changed).toBe('edited')
-  expect(readEmitted('{"changes":"x"}')).toBeUndefined()
-  expect(readEmitted('null')).toBeUndefined()
-  expect(() => readEmitted('{"graph":')).toThrow()
-})
-
-const EMITTED = { graph: 'flowchart LR\n  a --> c\n', changed: 'connected a to c' }
-
-test('an edit of a version goes in the prompt whole, its parent in the fence, for mend to number', () => {
-  const fill = fillFor(EMITTED, 'flow@2', undefined)
-  expect(fill.text).toBe(
-    'graph flow — connected a to c (parent flow@2)\n\n```graph parent=flow@2\nflowchart LR\n  a --> c\n```\n',
-  )
-  expect(fill.filled).toEqual({ line: 'graph flow — connected a to c (parent flow@2)', graph: EMITTED.graph })
-  expect(fill.toast).toContain('your edit of flow@2 is in the prompt')
-})
-
-test('an edit of a file is no version, and names no parent', () => {
-  const fill = fillFor(EMITTED, undefined, undefined)
-  expect(fill.text).toBe('graph — connected a to c\n\n```graph\nflowchart LR\n  a --> c\n```\n')
-  expect(fill.filled?.line).toBe('graph — connected a to c')
-  expect(fill.toast).toBe('ligament: your edit is in the prompt')
-})
-
-test('a send the conversation already holds goes by its label, with no line for mend to number', () => {
-  const unchanged = fillFor(EMITTED, 'flow@2', 'flow@2')
-  expect(unchanged.text).toBe('graph flow@2 — connected a to c')
-  expect(unchanged.filled).toBeUndefined()
-  expect(unchanged.toast).toContain('no changes to flow@2')
-
+test('a filled prompt is said as what it holds: an edit, a file, or a version there already is', () => {
+  const whole = { text: '…', filled: { line: 'graph flow — edited (parent flow@2)', graph: 'flowchart LR' } }
+  expect(fillToast(whole, 'flow@2')).toContain('your edit of flow@2 is in the prompt')
+  expect(fillToast(whole, undefined)).toBe('ligament: your edit is in the prompt')
+  expect(fillToast({ text: 'graph flow@2 — edited', same: 'flow@2' }, 'flow@2')).toContain('no changes to flow@2')
   // Edited back to what an earlier version was.
-  const earlier = fillFor(EMITTED, 'flow@2', 'flow@1')
-  expect(earlier.text).toBe('graph flow@1 — connected a to c')
-  expect(earlier.toast).toContain('your edit matches flow@1')
+  expect(fillToast({ text: 'graph flow@1 — edited', same: 'flow@1' }, 'flow@2')).toContain('your edit matches flow@1')
 })
 
 test('an engine of another version is said in its own words, and one too old to be asked as the older', () => {

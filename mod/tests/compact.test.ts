@@ -37,7 +37,13 @@ function compacts(on: On, asked: Asked, kept: string[] = []) {
 function carries(on: On, asked: Asked, text = CARRIED, exitCode = 0) {
   on('process.run', (_, e) => {
     asked.history = (JSON.parse(String(e.init?.stdin)) as Asked).history
-    const stdout = JSON.stringify({ text, carried: ['flow@1'], dropped: [] })
+    const stdout = JSON.stringify({
+      text,
+      carried: ['flow@1'],
+      dropped: [],
+      note: text ? 'The graphs are carried after this summary; do not copy a fence into it.' : undefined,
+      lead: 'Graphs carried over by ligament',
+    })
     return {
       value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     }
@@ -122,8 +128,9 @@ test('a result that already holds a carry is not carried again', async ($, on) =
 
   const result = await $.session.compact({ trigger: 'auto', messages: BEFORE })
 
+  // The engine was asked before core ran; how its message opens is what
+  // marks the one already there.
   expect(result.messages?.map(m => m.text)).toEqual([SUMMARY.text, CARRIED])
-  expect(asked.history).toBeUndefined()
 })
 
 test("a subagent's compaction is left alone", async ($, on) => {
