@@ -21,10 +21,12 @@ usage:
   ligament lineage --mend [file]            number a canvas send as it is sent
   ligament lineage --carry [file]           what a compaction keeps of every graph
   ligament lineage --list [file]            every version in a conversation
-  ligament canvas --listen PATH [--svg [--cell-aspect A] | --runs] [--fit N] [f]
+  ligament canvas [--listen PATH] [--svg [--cell-aspect A] | --runs] [--fit N] [f]
                                             a canvas that stays alive: input
                                             posted to a socket at PATH, frames
-                                            to stdout
+                                            to stdout. With no PATH, the socket
+                                            is in a directory it makes, and
+                                            says: `listening <path>`
   ligament look                             ligament's own colours in a theme
 
 render, canvas and look also take how a drawing looks:
@@ -391,12 +393,15 @@ fn canvas_command(
     listen: Option<&String>,
     options: canvas::Options,
 ) -> Result<String, String> {
-    let path = listen.ok_or("canvas needs --listen PATH")?;
     let graph = read(source).map_err(|e| e.to_string())?.graph;
-    let socket = std::path::Path::new(path);
-    let lines = canvas::listen(socket).map_err(|e| format!("cannot listen at {path}: {e}"))?;
+    let (socket, lines) = canvas::listen(listen.map(std::path::Path::new)).map_err(|e| {
+        format!(
+            "cannot listen{}: {e}",
+            listen.map_or(String::new(), |path| format!(" at {path}"))
+        )
+    })?;
     let ran = canvas::run(&graph, options, &lines);
-    canvas::forget(socket);
+    canvas::forget(&socket);
     ran.map_err(|e| e.to_string())?;
     Ok(String::new())
 }

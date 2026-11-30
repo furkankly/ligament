@@ -9,7 +9,7 @@ export type Engine = Parameters<TestBody>[0]
 // child.
 
 export const BODY = '---\ntitle: Flow\n---\nflowchart LR\n  a --> b\n'
-export const DIR = '/tmp/ligament-test'
+export const DIR = '/tmp/ligament.0123abcd'
 export const SOCKET = `${DIR}/s`
 
 /** Ten by three blank cells, as `render --cells` packs them. */
@@ -48,16 +48,9 @@ export function world(on: On) {
   ]
   on('session.messages', (_, e) => ({ value: e.as === 'api' ? request : [] }))
   const runs: string[][] = []
-  let hasDirectory = true
   on('process.run', (_, e) => {
     runs.push([...e.argv])
     let stdout = ''
-    if (e.argv[0] === 'mktemp') {
-      if (!hasDirectory) {
-        return { value: { exitCode: 1, stdout: '', stderr: 'mktemp: no', isStdoutTruncated: false, isStderrTruncated: false } }
-      }
-      stdout = `${DIR}\n`
-    }
     if (e.argv[1] === 'lineage' && e.argv[2] === '--list') {
       stdout = JSON.stringify([{ version: 'flow@1', body: BODY, end: true, newest: true }])
     } else if (e.argv[1] === 'render') stdout = `hash ${hashOf(e.init?.stdin)}\ntitle Flow\nabout a graph\n10 3 ${BLANK}\n`
@@ -107,7 +100,7 @@ export function world(on: On) {
   let isSilent = false
   on('process.spawn', async function* (_, e) {
     spawned.push([...e.argv])
-    if (!isSilent) yield { stream: 'stdout' as const, text: `listening\n10 3 normal ${BLANK}\n` }
+    if (!isSilent) yield { stream: 'stdout' as const, text: `listening ${SOCKET}\n10 3 normal ${BLANK}\n` }
     for (;;) {
       while (said.length === 0) await new Promise<void>(resolve => (wake = resolve))
       const next = said.shift()
@@ -130,10 +123,6 @@ export function world(on: On) {
     runs,
     /** Every child started, as its words. */
     spawned,
-    /** `mktemp` fails from here on. */
-    loseDirectory() {
-      hasDirectory = false
-    },
     /** The next child says nothing until the test has it speak. */
     startSilent() {
       isSilent = true

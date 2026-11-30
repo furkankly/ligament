@@ -99,7 +99,15 @@ test("a child's output is cut into whole lines, the last part kept until its end
 })
 
 test('each line a child writes is one of the four things it says, or nothing', () => {
-  expect(readChildLine('listening')).toEqual({ says: 'listening' })
+  expect(readChildLine('listening /tmp/ligament.0123abcd/s')).toEqual({
+    says: 'listening',
+    socket: '/tmp/ligament.0123abcd/s',
+  })
+  expect(readChildLine('listening C:\\Users\\A B\\Temp\\ligament.0123abcd\\s'), 'a path may hold a space').toEqual({
+    says: 'listening',
+    socket: 'C:\\Users\\A B\\Temp\\ligament.0123abcd\\s',
+  })
+  expect(readChildLine('listening'), 'a child that says no path is nowhere to post').toBeUndefined()
   expect(readChildLine('close')).toEqual({ says: 'close' })
   expect(readChildLine('emitted {"graph":"flowchart LR"}')).toEqual({
     says: 'emitted',

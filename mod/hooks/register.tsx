@@ -779,7 +779,10 @@ async function closePane($: EngineInterface) {
  *
  * The loop is the child's life: leaving it kills the canvas, so it runs on
  * after the command that started it returns. Its socket lives in a
- * directory `mktemp` makes private to this user, removed when the child exits.
+ * directory the child makes private to this user and says the path of, since
+ * a host has nothing to make one with on every system, nor to remove one: the
+ * child takes it away when it ends, and what one that was killed left, the
+ * next does.
  */
 async function start($: EngineInterface, source: string, columns: number, rows: number) {
   if (sender !== undefined) return
@@ -803,18 +806,6 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
     $.ui.invalidate('ui.render')
   }
 
-  const made = await $.process
-    .run(['mktemp', '-d', '-t', 'ligament.XXXXXX'], { timeoutMs: 5000 })
-    .catch(() => undefined)
-  const dir = made?.exitCode === 0 ? made.stdout.trim() : ''
-  if (!dir.startsWith('/')) {
-    canvasError = 'canvas failed to start: no private directory for its socket'
-    ended()
-    return
-  }
-  // A short name: a socket's whole path has about a hundred bytes.
-  socketPath = `${dir}/s`
-
   let buffered = ''
   try {
     const child = $.process.spawn({
@@ -825,8 +816,6 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
         String(columns),
         '--rows',
         String(rows),
-        '--listen',
-        socketPath,
         ...(drawnIn.has(source) ? ['--fit', String(drawnIn.get(source))] : []),
         ...(canvasSurface === 'terminal'
           ? []
@@ -850,7 +839,10 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
       let newest: CanvasFrame | undefined
       for (const line of lines) {
         const said = readChildLine(line)
-        if (said?.says === 'listening') toChild.listens()
+        if (said?.says === 'listening') {
+          socketPath = said.socket
+          toChild.listens()
+        }
         else if (said?.says === 'emitted') await filling($, said.payload)
         else if (said?.says === 'close') await closePane($)
         else if (said?.says === 'frame') newest = said.frame
@@ -861,7 +853,6 @@ async function start($: EngineInterface, source: string, columns: number, rows: 
     canvasError = `canvas failed to start: ${String(err).slice(0, 120)}`
   }
   ended()
-  await $.process.run(['rm', '-rf', dir], { timeoutMs: 5000 }).catch(() => undefined)
 }
 
 /** A drawn graph as the element its kind is drawn with. */

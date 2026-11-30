@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { applied, BODY, DIR, opened, PANE, post, settle, SOCKET } from './world'
+import { applied, BODY, opened, PANE, post, settle, SOCKET } from './world'
 
 // A canvas from `/graph` to its child's end: what starts it, what the person
 // does on the picture reaching it, and what is left when it goes.
@@ -7,13 +7,13 @@ import { applied, BODY, DIR, opened, PANE, post, settle, SOCKET } from './world'
 /** What the child has applied, in order. */
 const toChild = (posts: string[]) => applied(posts).map(l => l.line)
 
-test('the child is started on the socket in a directory of its own, at the size the pane drew', async ($, on) => {
+test('the child is started with no socket named, since it makes its own, at the size the pane drew', async ($, on) => {
   const { files } = await opened($, on)
 
   expect(files.spawned.length).toBe(1)
   const argv = files.spawned[0] ?? []
   expect(argv.slice(1, 2)).toEqual(['canvas'])
-  expect(argv[argv.indexOf('--listen') + 1]).toBe(SOCKET)
+  expect(argv).not.toContain('--listen')
   // The pane's body, less the two rows of the legend and the open version's line.
   expect(argv[argv.indexOf('--columns') + 1]).toBe('80')
   expect(argv[argv.indexOf('--rows') + 1]).toBe('27')
@@ -64,22 +64,15 @@ test('a pane given a new size tells the child, once the size watcher next looks'
   files.say('exit')
 })
 
-test('with no directory for its socket no child is started, and the pane says why', async ($, on) => {
-  const { ui, files } = await opened($, on, world => world.loseDirectory())
-
-  expect(files.spawned).toEqual([])
-  expect(files.posts).toEqual([])
-  expect(await ui.find({ text: /canvas failed to start: no private directory/ })).toBeDefined()
-})
-
-test("a child that ends takes its directory with it, and the pane shows no graph", async ($, on) => {
+test('a child that ends leaves its directory to the engine, and the pane shows no graph', async ($, on) => {
   const { ui, files } = await opened($, on)
   expect(await ui.find({ key: 'graph' }), 'the frame was drawn').toBeDefined()
 
   files.say('exit')
   await settle()
 
-  expect(files.runs).toContainEqual(['rm', '-rf', DIR])
+  // The child took it away, or the next one will: a host has no `rm` everywhere.
+  expect(files.runs.filter(run => run[0] !== 'ligament')).toEqual([])
   expect(await ui.find({ key: 'graph' })).toBeUndefined()
   expect(await ui.find({ text: 'no graph open' })).toBeDefined()
 })
@@ -103,7 +96,7 @@ test('a line sent before the child listens waits for it, and then goes', async (
   await settle()
   expect(files.posts, 'posted to a socket that is not there yet').toEqual([])
 
-  files.say('listening')
+  files.say(`listening ${SOCKET}`)
   await settle()
   expect(toChild(files.posts)).toEqual(['resize 60 17'])
   files.say('exit')

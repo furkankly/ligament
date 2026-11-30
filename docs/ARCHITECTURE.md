@@ -450,9 +450,12 @@ express a drag.
 So `ligament canvas` holds a live `Flow` for as long as the pane is open. Two
 channels, because a child's stdin is written once and closed:
 
-- **In: a Unix socket**, in a directory `mktemp -d` makes private to the
-  user and the host removes when the child exits; a child whose host ended
-  first takes both with it. The child listens there and
+- **In: a Unix socket**, in a directory the child makes private to the
+  user, as `mktemp -d` would, and says the path of: a host has nothing to
+  make one with on every system, Windows having Unix sockets and no
+  `mktemp`. The child takes socket and directory with it when it ends, and
+  what a child that was killed left, the next canvas takes: the host removes
+  nothing, having no `rm` on every system either. The child listens there and
   the host posts to it with `$.http.fetch` and a `socketPath`, the one way a
   mod has to reach a running child and be told the message arrived. A post's
   body is lines, `<seq> <verb> [args]`, and its answer says the child's loop

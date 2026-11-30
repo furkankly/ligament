@@ -158,8 +158,8 @@ export function wholeLines(buffered: string): { lines: string[]; rest: string } 
 
 /** What a canvas child says on a line of its output. */
 export type ChildLine =
-  /** Its socket is there. */
-  | { says: 'listening' }
+  /** Its socket is there, at this path. */
+  | { says: 'listening'; socket: string }
   /** On `s`: the graph as it now stands, and what changed, as JSON. */
   | { says: 'emitted'; payload: string }
   /** On `q`: the pane should close. */
@@ -168,7 +168,7 @@ export type ChildLine =
 
 /** A line of a canvas child's output, or nothing for one that says nothing. */
 export function readChildLine(line: string): ChildLine | undefined {
-  if (line === 'listening') return { says: 'listening' }
+  if (line.startsWith('listening ')) return { says: 'listening', socket: line.slice('listening '.length) }
   if (line === 'close') return { says: 'close' }
   if (line.startsWith('emitted ')) return { says: 'emitted', payload: line.slice('emitted '.length) }
   const frame = readCanvasFrame(line)

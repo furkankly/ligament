@@ -25,6 +25,11 @@ ratatui = { version = "0.30", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# The standard library has a Unix socket everywhere but Windows, which has had
+# them since 2018: the canvas's socket there is this one's.
+[target.'cfg(windows)'.dependencies]
+socket2 = "0.6"
+
 [features]
 # `canvas --applied FILE`: the canvas writes which lines each post had
 # applied, for the check of the real child against the model of its socket

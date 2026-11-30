@@ -1184,9 +1184,13 @@ detail's title says saves. The desktop is started with `select-next=`, Tab
 being the app's own there, and `save-name=ctrl+s,enter`, Enter after a letter
 being held back about a second.
 
-**Input: the socket.** `listen` binds a Unix socket at `--listen PATH`, makes it
-its owner's alone (`0600`), prints
-`listening`, and serves each connection on a thread of its own: `request`
+**Input: the socket.** `listen` binds a Unix socket at `--listen PATH`, or
+with none given at `s` in a directory it makes under the system's temporary
+one (`own_directory`: `ligament.<8 hex digits>`, mode `0700`), makes the
+socket its owner's alone (`0600`), prints `listening <path>`, and serves each
+connection on a thread of its own. On Windows the socket is `socket2`'s, the
+standard library having none there, and nothing is set on it or its
+directory: the temporary directory is inside the user's own. `request`
 reads a request line, headers and a body of the `Content-Length` given, and
 `serve` hands the body to the loop over a channel before it answers `200`, so
 an answer means the lines are held. `run` waits on that channel, so a line
@@ -1210,7 +1214,10 @@ by, since a post paints once and a frame shows only its last line.
 
 Nothing polls. With no line arriving the loop wakes once a second
 (`HOST_CHECK`) to see whether the process that started it is still its parent,
-and returns when it is not: a host that died sent no `quit`.
+and returns when it is not: a host that died sent no `quit`. Windows has no
+parent to ask after, so there the loop writes the host an empty line, which
+the host reads as nothing, and returns when the write fails: a host that is
+gone has closed the pipe (`is_hosted`).
 
 **Keys.** A key with no ctrl or alt is first offered to the canvas's own
 handling, then to rataflow:
@@ -1446,25 +1453,30 @@ legend, minus a row for a `left` line, minus one on the desktop, clamped 4 to
 256), and `sync` acts: with a pending source and a real size it calls `start`;
 with a running child and a changed size it sends `resize cols rows`.
 
-**`start`.** Makes a private directory with `mktemp -d -t ligament.XXXXXX`
-(refusing to run if the answer is not an absolute path) and spawns
+**`start`.** Spawns
 
 ```
-ligament canvas --columns C --rows R --listen <dir>/s [--fit <drawnIn>]
+ligament canvas --columns C --rows R [--fit <drawnIn>]
                 [--runs | --svg --cell-aspect 2.43]   # desktop only
                 [--bind select-next= --bind save-name=ctrl+s,enter]   # desktop only
                 --theme <light|dark> --max-label <n>
 ```
 
-with the source on stdin; the socket's name is one letter because a socket's
-whole path has about a hundred bytes. It reads stdout line by line: `listening`
-lets the first post go; every `emitted …` line
+with the source on stdin and no `--listen`, so the child makes the socket's
+directory itself; the socket's name is one letter because a socket's
+whole path has about a hundred bytes. It reads stdout line by line:
+`listening <path>` says where the socket is and lets the first post go; every `emitted …` line
 goes to `fillPrompt`; of the frame lines in a chunk only the newest is painted,
 the rest being behind the pointer. Stderr's last 200 characters become
-`canvasError`. When the child exits it clears the state and `rm -rf`s the
-directory. A host that ended first does neither, so the child, which then
-ends by itself (`HOST_CHECK`), removes its own socket and the directory when
-that leaves it empty (`canvas::forget`).
+`canvasError`. When the child exits it clears the state, and removes
+nothing: a host has no `rm` on every system. The child removes its own socket
+and the directory when that leaves it empty (`canvas::forget`), as it ends by
+a `quit` or, its host gone first, by itself (`HOST_CHECK`). What a child that
+was killed left, the next canvas takes as it makes its own directory
+(`canvas::sweep`): any `ligament.<8 hex digits>` under the temporary
+directory that has stood a minute (`LEFT_BEHIND_AFTER`) and whose socket
+takes no connection, by the same `forget`, so nothing but a socket and its
+empty directory ever goes.
 
 **The sender (`control.ts`).** `start` makes one `control` for the child,
 before the socket exists, so a line sent while the child starts waits for it.

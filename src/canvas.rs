@@ -11,6 +11,8 @@
 //! A host can write a child's stdin once and it closes, so input comes as HTTP
 //! requests on a Unix socket in a directory private to the user: the one
 //! channel a host has to a running child that says whether a message arrived.
+//! Windows has Unix sockets too, so it is the same there. The host names the
+//! socket's path, or the canvas makes the directory and says where it listens.
 //! A request's body is lines, each
 //!
 //! ```text
@@ -50,8 +52,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::path::Path;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 /// How often a canvas with nothing arriving looks whether its host is still
@@ -941,7 +943,7 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
         let text = match lines.recv_timeout(HOST_CHECK) {
             Ok(text) => text,
             // A host that died without a `quit` leaves nobody to send one.
-            Err(RecvTimeoutError::Timeout) if host() == started_by => continue,
+            Err(RecvTimeoutError::Timeout) if is_hosted(started_by) => continue,
             Err(_) => return Ok(()),
         };
         let mut is_dirty = false;
@@ -1216,44 +1218,215 @@ fn host() -> u32 {
     0
 }
 
-/// Listens on a Unix socket at `path` and hands each request's body to the
-/// receiver, answering once it has: `listening` on stdout says the socket is
-/// there to post to.
+/// Whether the host that started this canvas is still there.
+#[cfg(unix)]
+fn is_hosted(started_by: u32) -> bool {
+    host() == started_by
+}
+
+/// Whether the host that started this canvas is still there.
+///
+/// Nothing here says whose child a process is, so the host is written an
+/// empty line, which it reads as nothing: a host that is gone has closed the
+/// pipe, and the write fails.
+#[cfg(not(unix))]
+fn is_hosted(_: u32) -> bool {
+    let mut out = std::io::stdout().lock();
+    out.write_all(b"\n").and_then(|()| out.flush()).is_ok()
+}
+
+/// Listens on a Unix socket and hands each request's body to the receiver,
+/// answering once it has: `listening <path>` on stdout says the socket is
+/// there to post to, and the path is answered with too.
+///
+/// The socket is at `path`, or with none given, in a directory made for it
+/// that is its user's alone: a host that cannot make one, having no `mktemp`
+/// to run, starts a canvas this way.
 ///
 /// HTTP because that is what a host can speak to a socket, and no more of it
 /// than a host sends: a request line, headers, and a body of the length given.
+pub fn listen(path: Option<&Path>) -> std::io::Result<(PathBuf, Receiver<String>)> {
+    let path = match path {
+        Some(path) => path.to_path_buf(),
+        None => own_directory()?.join(SOCKET_NAME),
+    };
+    let (heard, lines) = std::sync::mpsc::channel();
+    if let Err(error) = on_socket(&path, heard) {
+        forget(&path);
+        return Err(error);
+    }
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "listening {}", path.display())?;
+    out.flush()?;
+    Ok((path, lines))
+}
+
+/// What a socket is called in a directory made for it. One letter, because a
+/// socket's whole path has about a hundred bytes.
+const SOCKET_NAME: &str = "s";
+
+/// How long a directory made for a socket has stood before one nothing
+/// listens in is taken for left behind. A canvas binds its socket in the call
+/// after the one that makes the directory, so there is no gap to wait out:
+/// a minute is for a clock that is wrong, not for a canvas that is slow.
+const LEFT_BEHIND_AFTER: Duration = Duration::from_secs(60);
+
+/// Whether `name` is one [`own_directory`] gives: `ligament.` and eight hex
+/// digits.
+fn is_own_directory(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .and_then(|name| name.strip_prefix("ligament."))
+        .is_some_and(|digits| {
+            digits.len() == 8
+                && digits
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
+/// Takes away, from under `temp`, what canvases that were killed left: a
+/// directory made for a socket, `after` old, that nothing listens in.
+///
+/// A canvas that ends takes its own ([`forget`]), and one killed cannot. A
+/// host could remove it and has no `rm` on every system, so the next canvas
+/// does, here, and a host removes nothing. Only what `forget` would take
+/// goes: the socket, and the directory when that leaves it empty. Another
+/// user's is refused by the system, and that is all that happens.
+fn sweep(temp: &Path, after: Duration) {
+    let Ok(entries) = std::fs::read_dir(temp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !is_own_directory(&entry.file_name()) {
+            continue;
+        }
+        let stood = entry
+            .metadata()
+            .and_then(|about| about.modified())
+            .ok()
+            .and_then(|made| made.elapsed().ok());
+        if stood.is_none_or(|stood| stood < after) {
+            continue;
+        }
+        let socket = entry.path().join(SOCKET_NAME);
+        if !is_listened(&socket) {
+            forget(&socket);
+        }
+    }
+}
+
+/// Whether anything takes a connection to the socket at `path`.
 #[cfg(unix)]
-pub fn listen(path: &Path) -> std::io::Result<Receiver<String>> {
+fn is_listened(path: &Path) -> bool {
+    std::os::unix::net::UnixStream::connect(path).is_ok()
+}
+
+/// Whether anything takes a connection to the socket at `path`.
+#[cfg(windows)]
+fn is_listened(path: &Path) -> bool {
+    use socket2::{Domain, SockAddr, Socket, Type};
+    Socket::new(Domain::UNIX, Type::STREAM, None)
+        .and_then(|socket| socket.connect(&SockAddr::unix(path)?))
+        .is_ok()
+}
+
+/// Nothing listens where there is no socket to listen on; and nothing is
+/// taken away either, [`on_socket`] having made nothing.
+#[cfg(not(any(unix, windows)))]
+fn is_listened(_: &Path) -> bool {
+    true
+}
+
+/// Makes a directory under the system's temporary one that is its user's
+/// alone, as `mktemp -d` would, and answers with it, having first taken away
+/// what canvases that were killed left there ([`sweep`]).
+///
+/// On Windows nothing is set: the temporary directory is inside the user's
+/// own, and a directory made there is as private as that one.
+fn own_directory() -> std::io::Result<PathBuf> {
+    use std::hash::{BuildHasher, Hasher};
+    sweep(&std::env::temp_dir(), LEFT_BEHIND_AFTER);
+    let mut builder = std::fs::DirBuilder::new();
+    let builder = {
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        &mut builder
+    };
+    loop {
+        // A name nothing else has, and no secret: the directory's mode is
+        // what keeps others out. Eight digits, the path being short.
+        let name = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        let dir = std::env::temp_dir().join(format!("ligament.{:08x}", name & 0xffff_ffff));
+        match builder.create(&dir) {
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            made => return made.map(|()| dir),
+        }
+    }
+}
+
+/// Serves a Unix socket at `path`, its owner's alone.
+#[cfg(unix)]
+fn on_socket(path: &Path, heard: Sender<String>) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let listener = std::os::unix::net::UnixListener::bind(path)?;
     // The directory is what keeps other users out; this is so one made too
     // open does not leave the socket open with it.
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    let (heard, lines) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let heard = heard.clone();
             std::thread::spawn(move || serve(stream, &heard));
         }
     });
-    let mut out = std::io::stdout().lock();
-    writeln!(out, "listening")?;
-    out.flush()?;
-    Ok(lines)
+    Ok(())
 }
 
-#[cfg(not(unix))]
-pub fn listen(_: &Path) -> std::io::Result<Receiver<String>> {
+/// Serves a Unix socket at `path`, as open as the directory it is in.
+///
+/// The standard library has no Unix socket on Windows, so the socket is
+/// `socket2`'s; a host posts to it as to any other.
+#[cfg(windows)]
+fn on_socket(path: &Path, heard: Sender<String>) -> std::io::Result<()> {
+    use socket2::{Domain, SockAddr, Socket, Type};
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionReset, Interrupted};
+    let listener = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+    listener.bind(&SockAddr::unix(path)?)?;
+    listener.listen(128)?;
+    std::thread::spawn(move || {
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let heard = heard.clone();
+                    std::thread::spawn(move || serve(stream, &heard));
+                }
+                // A connection that went before it was taken costs itself.
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ConnectionAborted | ConnectionReset | Interrupted
+                    ) => {}
+                Err(_) => return,
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn on_socket(_: &Path, _: Sender<String>) -> std::io::Result<()> {
     Err(std::io::Error::other("the canvas needs a Unix socket"))
 }
 
 /// Takes away the socket a canvas listened on, and the directory it was in
 /// when that leaves it empty.
 ///
-/// The host removes both once the canvas ends, but a host that ended first
-/// removes nothing: a session closed with a canvas open leaves the canvas to
-/// notice and go, and what it listened on with it. The directory goes only
-/// empty, so one made for this socket alone goes and any other stays.
+/// A host removes neither: a canvas that ends takes its own, a session
+/// closed with a canvas open leaves the canvas to notice and go, and what a
+/// canvas that was killed left the next one takes ([`sweep`]). The directory
+/// goes only empty, so one made for this socket alone goes and any other
+/// stays.
 pub fn forget(path: &Path) {
     let _ = std::fs::remove_file(path);
     if let Some(dir) = path.parent() {
@@ -1262,8 +1435,7 @@ pub fn forget(path: &Path) {
 }
 
 /// Answers every request on one connection until it closes.
-#[cfg(unix)]
-fn serve(stream: std::os::unix::net::UnixStream, heard: &std::sync::mpsc::Sender<String>) {
+fn serve(stream: impl std::io::Read + Write, heard: &Sender<String>) {
     let mut reader = std::io::BufReader::new(stream);
     while let Some(body) = request(&mut reader) {
         // Answered only once the loop holds the lines: the answer is what lets
@@ -4623,19 +4795,37 @@ mod tests {
         assert_eq!(request(&mut short), None);
     }
 
+    /// A connection to the socket at `path`, as a host makes one.
     #[cfg(unix)]
+    fn connect(path: &Path) -> impl std::io::Read + Write {
+        std::os::unix::net::UnixStream::connect(path).unwrap()
+    }
+
+    #[cfg(windows)]
+    fn connect(path: &Path) -> impl std::io::Read + Write {
+        use socket2::{Domain, SockAddr, Socket, Type};
+        let stream = Socket::new(Domain::UNIX, Type::STREAM, None).unwrap();
+        stream.connect(&SockAddr::unix(path).unwrap()).unwrap();
+        stream
+    }
+
+    #[cfg(any(unix, windows))]
     #[test]
     fn lines_posted_to_the_socket_are_held_before_they_are_answered() {
         use std::io::Read;
         let dir = std::env::temp_dir().join(format!("ligament-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("s");
-        let lines = listen(&path).unwrap();
-        let mode = std::os::unix::fs::PermissionsExt::mode(
-            &std::fs::metadata(&path).unwrap().permissions(),
-        );
-        assert_eq!(mode & 0o777, 0o600, "the socket is its owner's alone");
-        let mut stream = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        let (at, lines) = listen(Some(&path)).unwrap();
+        assert_eq!(at, path, "it listens where it was told to");
+        #[cfg(unix)]
+        {
+            let mode = std::os::unix::fs::PermissionsExt::mode(
+                &std::fs::metadata(&path).unwrap().permissions(),
+            );
+            assert_eq!(mode & 0o777, 0o600, "the socket is its owner's alone");
+        }
+        let mut stream = connect(&path);
         for body in ["1 key a\n", "2 key b\n3 quit\n"] {
             write!(
                 stream,
@@ -4655,10 +4845,89 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A host with no `mktemp` names no path, so the canvas makes the
+    /// directory: its user's alone, and gone with the socket.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_canvas_told_no_path_listens_in_a_directory_it_makes_and_takes_away() {
+        use std::io::Read;
+        let (path, lines) = listen(None).unwrap();
+        let dir = path.parent().unwrap().to_path_buf();
+        assert!(dir.starts_with(std::env::temp_dir()));
+        assert!(
+            path.as_os_str().len() < 100,
+            "a socket's path has about a hundred bytes: {path:?}"
+        );
+        #[cfg(unix)]
+        {
+            let mode = std::os::unix::fs::PermissionsExt::mode(
+                &std::fs::metadata(&dir).unwrap().permissions(),
+            );
+            assert_eq!(mode & 0o777, 0o700, "the directory is its owner's alone");
+        }
+        let mut stream = connect(&path);
+        write!(
+            stream,
+            "POST / HTTP/1.1\r\nContent-Length: 7\r\n\r\n1 quit\n"
+        )
+        .unwrap();
+        let mut answer = [0; 38];
+        stream.read_exact(&mut answer).unwrap();
+        assert_eq!(lines.try_recv().as_deref(), Ok("1 quit\n"));
+        drop(stream);
+        forget(&path);
+        assert!(!dir.exists(), "the directory it made goes with the socket");
+    }
+
+    /// A canvas that was killed leaves its socket and directory, and no host
+    /// has an `rm` on every system: the next canvas takes them, and nothing
+    /// that is listened in, just made, or not a canvas's.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_canvas_takes_away_what_one_that_was_killed_left() {
+        let temp = std::env::temp_dir().join(format!("ligament-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        let made = |name: &str| {
+            let dir = temp.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        };
+        // Killed: its socket is there and nothing listens on it.
+        let killed = made("ligament.0000dead");
+        std::fs::write(killed.join(SOCKET_NAME), "").unwrap();
+        // Killed before it bound: a directory and nothing in it.
+        let unbound = made("ligament.00000bad");
+        // Alive: one that answers.
+        let alive = made("ligament.000a11fe");
+        let _lines = listen(Some(&alive.join(SOCKET_NAME))).unwrap();
+        // Not a canvas's, though nothing listens in it.
+        let other = made("ligament-test");
+        std::fs::write(other.join(SOCKET_NAME), "").unwrap();
+        // Seven digits, where a canvas's has eight.
+        let named_alike = made("ligament.0000dea");
+        std::fs::write(named_alike.join(SOCKET_NAME), "").unwrap();
+
+        sweep(&temp, LEFT_BEHIND_AFTER);
+        assert!(
+            killed.exists(),
+            "one just made is not taken for left behind"
+        );
+
+        sweep(&temp, Duration::ZERO);
+        assert!(!killed.exists(), "the socket and its directory go");
+        assert!(!unbound.exists(), "and a directory nothing was bound in");
+        assert!(alive.join(SOCKET_NAME).exists(), "one listened in stays");
+        assert!(other.join(SOCKET_NAME).exists(), "and what no canvas made");
+        assert!(named_alike.join(SOCKET_NAME).exists());
+
+        forget(&alive.join(SOCKET_NAME));
+        std::fs::remove_dir_all(&temp).unwrap();
+    }
+
     /// A session closed with a canvas open removes nothing, so the canvas
     /// takes what it listened on with it: the socket, and its directory when
     /// that was all it held.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn a_canvas_that_ends_takes_its_socket_and_its_empty_directory() {
         let made = |name: &str| {
@@ -4668,7 +4937,7 @@ mod tests {
             dir
         };
         let alone = made("alone");
-        let _ = listen(&alone.join("s")).unwrap();
+        let _ = listen(Some(&alone.join("s"))).unwrap();
         forget(&alone.join("s"));
         assert!(
             !alone.exists(),
@@ -4677,7 +4946,7 @@ mod tests {
 
         let shared = made("shared");
         std::fs::write(shared.join("kept"), "theirs").unwrap();
-        let _ = listen(&shared.join("s")).unwrap();
+        let _ = listen(Some(&shared.join("s"))).unwrap();
         forget(&shared.join("s"));
         assert!(!shared.join("s").exists());
         assert!(shared.join("kept").exists(), "anything else there stays");
