@@ -85,6 +85,14 @@ pub struct Options {
     pub fit: Option<u16>,
     /// The keys that do each thing here, which a host may say otherwise.
     pub keys: crate::keys::Bindings,
+    /// A file that is told which lines were applied, a line for each post
+    /// taken: `{"applied":[3,4]}`, and `{"applied":[]}` for a post of lines
+    /// all applied before. What a frame shows is the last line of a post, so
+    /// a line applied twice or passed over is seen only here, by a check of
+    /// the canvas against the model of its socket. A post that ends the
+    /// canvas with `quit` is not written. `None` writes nothing.
+    #[cfg(feature = "conformance")]
+    pub applied: Option<std::path::PathBuf>,
 }
 
 impl Default for Options {
@@ -97,6 +105,8 @@ impl Default for Options {
             cell_aspect: 2.0,
             fit: None,
             keys: crate::keys::Bindings::default(),
+            #[cfg(feature = "conformance")]
+            applied: None,
         }
     }
 }
@@ -892,6 +902,14 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
     render::center(&mut flow);
 
     let mut applied = 0u64;
+    #[cfg(feature = "conformance")]
+    let mut told = options.applied.as_ref().and_then(|path| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+    });
     let mut screen = Screen {
         painted: String::new(),
         picture: options.picture,
@@ -927,11 +945,15 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
             Err(_) => return Ok(()),
         };
         let mut is_dirty = false;
+        #[cfg(feature = "conformance")]
+        let mut took: Vec<String> = Vec::new();
         for (seq, command) in commands(&text) {
             if seq <= applied {
                 continue;
             }
             applied = seq;
+            #[cfg(feature = "conformance")]
+            took.push(seq.to_string());
             match command {
                 Command::Quit => return Ok(()),
                 Command::Resize {
@@ -1163,6 +1185,12 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
                 }
             }
             is_dirty = true;
+        }
+        #[cfg(feature = "conformance")]
+        if let Some(told) = &mut told {
+            // Whole, in one write: a reader between two would see half a line.
+            let line = format!("{{\"applied\":[{}]}}\n", took.join(","));
+            let _ = told.write_all(line.as_bytes());
         }
         if is_dirty {
             paint(

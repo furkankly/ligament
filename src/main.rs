@@ -174,6 +174,8 @@ fn main() {
                 },
                 cell_aspect: number(rest, "--cell-aspect", 2.0),
                 fit: text(rest, "--fit").and_then(|c| c.parse().ok()),
+                #[cfg(feature = "conformance")]
+                applied: text(rest, "--applied").map(std::path::PathBuf::from),
                 keys: {
                     let said: Vec<String> = rest
                         .windows(2)
@@ -337,10 +339,12 @@ fn lineage_command(source: &str, freeze: bool) -> Result<String, String> {
 /// Worth spelling out rather than filtering on a leading `--`: `--rows 16`
 /// would otherwise leave `16` looking exactly like a filename.
 fn positional(args: &[String]) -> Option<&String> {
-    const TAKES_VALUE: [&str; 8] = [
+    const TAKES_VALUE: &[&str] = &[
         "--columns",
         "--rows",
         "--listen",
+        #[cfg(feature = "conformance")]
+        "--applied",
         "--theme",
         "--max-label",
         "--cell-aspect",

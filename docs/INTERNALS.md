@@ -1193,7 +1193,12 @@ an answer means the lines are held. `run` waits on that channel, so a line
 wakes it, and parses every complete line of a body as `<seq> <verb> [args]`
 (`commands`). A line applies once, when its `seq` exceeds the highest applied:
 the host sends again what it was not answered for, and an answer can be lost
-after the lines were taken. An unreadable verb costs its own line.
+after the lines were taken. An unreadable verb costs its own line. Built
+with the `conformance` feature, and only then, `canvas` takes `--applied
+FILE` and `run` appends a line there for each post taken, the seqs it applied
+from it: `{"applied":[3,4]}`. It is what
+`verify-control-socket/model/conform.mjs` checks the child against its model
+by, since a post paints once and a frame shows only its last line.
 
 | Verb | Args | Effect |
 | :- | :- | :- |
