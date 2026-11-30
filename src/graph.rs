@@ -1110,7 +1110,10 @@ pub(crate) fn columns(text: &str) -> usize {
 ///
 /// Greedy and word-aware, with one exception: a single word longer than `max`
 /// is cut, because an unbroken identifier would otherwise widen the box as far
-/// as it liked and defeat the point.
+/// as it liked and defeat the point. It is cut at the last [`seam`] that fits
+/// on the line when it has one: a rule's name, `EverySentLineApplied`, is one
+/// word of several, and cut by count alone it reads `EverySentLineAppli`,
+/// `ed`.
 pub(crate) fn wrap(text: &str, max: usize) -> String {
     let max = max.max(1);
     let mut lines: Vec<String> = Vec::new();
@@ -1126,13 +1129,21 @@ pub(crate) fn wrap(text: &str, max: usize) -> String {
             // As many characters as fit, and one at least: a character
             // wider than a line still has to go somewhere.
             let mut across = 0;
-            let cut = word
-                .char_indices()
-                .find(|(at, c)| {
-                    across += columns(c.encode_utf8(&mut [0; 4]));
-                    across > max && *at > 0
-                })
-                .map_or(word.len(), |(at, _)| at);
+            let mut cut = word.len();
+            let mut last_seam = None;
+            let mut before: Option<char> = None;
+            for (at, c) in word.char_indices() {
+                across += columns(c.encode_utf8(&mut [0; 4]));
+                if across > max && at > 0 {
+                    cut = at;
+                    break;
+                }
+                if before.is_some_and(|b| seam(b, c)) {
+                    last_seam = Some(at);
+                }
+                before = Some(c);
+            }
+            let cut = last_seam.unwrap_or(cut);
             lines.push(word[..cut].to_string());
             word = &word[cut..];
         }
@@ -1159,6 +1170,14 @@ pub(crate) fn wrap(text: &str, max: usize) -> String {
         return String::new();
     }
     lines.join("\n")
+}
+
+/// Whether a word reads as two between `before` and `after`: where a small
+/// letter or a digit meets a capital, as in `camelCase`, and after a mark
+/// that joins words, as in `snake_case`, `a-b`, `a.b` and `a/b`.
+fn seam(before: char, after: char) -> bool {
+    ((before.is_lowercase() || before.is_numeric()) && after.is_uppercase())
+        || (matches!(before, '_' | '-' | '.' | '/' | ':') && after.is_alphanumeric())
 }
 
 /// An edge's label as it is drawn: broken onto lines no longer than `max`,
@@ -1892,6 +1911,22 @@ mod tests {
     #[test]
     fn a_word_longer_than_the_line_is_cut_rather_than_widening_the_box() {
         assert_eq!(wrap("supercalifragilistic", 8), "supercal\nifragili\nstic");
+    }
+
+    /// A `/statechart` legend names its rules, and a rule's name is one word.
+    #[test]
+    fn a_word_longer_than_the_line_is_cut_where_it_reads_as_two() {
+        assert_eq!(
+            wrap("Path to the EverySentLineApplied bug", 18),
+            "Path to the\nEverySentLine\nApplied bug"
+        );
+        assert_eq!(
+            wrap("every_sent_line_applied", 18),
+            "every_sent_line_\napplied"
+        );
+        assert_eq!(wrap("src/render/cells.rs", 12), "src/render/\ncells.rs");
+        // No seam on the line: as many characters as fit, as before.
+        assert_eq!(wrap("Supercalifragilistic", 8), "Supercal\nifragili\nstic");
     }
 
     /// A summary counts what the parser sees, not what a regex over `[...]`

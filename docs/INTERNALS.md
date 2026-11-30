@@ -527,7 +527,8 @@ order. A regression file lives in `proptest-regressions/`.
 **Leaf nodes.** `FlowNode::from_text(id, (0,0), label)` where `label` is
 `wrap(prefix_of(class) + title, max_label)`; the glyph counts toward the first
 line. `wrap` is greedy at spaces and cuts a single word longer than the line
-across lines. `from_text` sizes the box to the widest line plus two border
+across lines, at the last seam that fits when the word has one: where a small
+letter or a digit meets a capital, and after `_`, `-`, `.`, `/` or `:`. `from_text` sizes the box to the widest line plus two border
 cells, and a row per line plus two. Then:
 
 - `border_type = border_of(shape)`; `paint_node` sets `border_style` and
