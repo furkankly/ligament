@@ -141,7 +141,7 @@ const EMITTED = { graph: 'flowchart LR\n  a --> c\n', changed: 'connected a to c
 test('an edit of a version goes in the prompt whole, its parent in the fence, for mend to number', () => {
   const fill = fillFor(EMITTED, 'flow@2', undefined)
   expect(fill.text).toBe(
-    'graph flow — connected a to c (parent flow@2)\n\n```graph parent=flow@2\nflowchart LR\n  a --> c\n```',
+    'graph flow — connected a to c (parent flow@2)\n\n```graph parent=flow@2\nflowchart LR\n  a --> c\n```\n',
   )
   expect(fill.filled).toEqual({ line: 'graph flow — connected a to c (parent flow@2)', graph: EMITTED.graph })
   expect(fill.toast).toContain('your edit of flow@2 is in the prompt')
@@ -149,7 +149,7 @@ test('an edit of a version goes in the prompt whole, its parent in the fence, fo
 
 test('an edit of a file is no version, and names no parent', () => {
   const fill = fillFor(EMITTED, undefined, undefined)
-  expect(fill.text).toBe('graph — connected a to c\n\n```graph\nflowchart LR\n  a --> c\n```')
+  expect(fill.text).toBe('graph — connected a to c\n\n```graph\nflowchart LR\n  a --> c\n```\n')
   expect(fill.filled?.line).toBe('graph — connected a to c')
   expect(fill.toast).toBe('ligament: your edit is in the prompt')
 })

@@ -217,7 +217,9 @@ export function fillFor(emitted: Emitted, opened: string | undefined, same: stri
   const line = name ? `graph ${name} — ${changed} (parent ${opened})` : `graph — ${changed}`
   const parent = opened ? ` parent=${opened}` : ''
   return {
-    text: `${line}\n\n\`\`\`graph${parent}\n${graph.trimEnd()}\n\`\`\``,
+    // It ends on a line of its own, where the person's own words go: typed onto the fence's last line they
+    // would stop it closing, and the graph would be sent as a fence that never ends.
+    text: `${line}\n\n\`\`\`graph${parent}\n${graph.trimEnd()}\n\`\`\`\n`,
     toast: opened
       ? `ligament: your edit of ${opened} is in the prompt — sending it makes the next version`
       : 'ligament: your edit is in the prompt',
