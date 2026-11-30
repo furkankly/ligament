@@ -109,13 +109,14 @@ Done ==
 
 SomeChildTakes == \E p \in flight : ChildTakes(p)
 SomeAnswerArrives == \E p \in flight : AnswerArrives(p)
+SomeAnswerLost == \E p \in flight : AnswerLost(p)
 
 Next ==
     \/ \E k \in 1..Burst : HostSends(k)
     \/ PostBegins
     \/ SomeChildTakes
     \/ SomeAnswerArrives
-    \/ \E p \in flight : AnswerLost(p)
+    \/ SomeAnswerLost
     \/ Done
 
 (* The host may stop sending at any point; a post begins, is taken and is  *)

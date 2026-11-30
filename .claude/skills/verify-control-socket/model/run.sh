@@ -1,21 +1,20 @@
 #!/usr/bin/env bash
-# The check: runs TLC on every config of the control-socket model and compares
-# each verdict with the one this skill expects. Exit status 0 means every
-# config came out as expected, broken rules included.
+# The check: runs everystate, a TLA+ model checker with TLC's command line, on
+# every config of the control-socket model and compares each verdict with the
+# one this skill expects. Exit status 0 means every config came out as
+# expected, broken rules included.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../.." && pwd)
-jar="$root/target/tla/tla2tools.jar"
-# TLC 1.7.4, the version /statechart pins.
-url=https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
-sum=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+# everystate 0.4.3: the version whose verdicts, state counts and traces were
+# compared with TLC 1.7.4's on every config here. EVERYSTATE names another.
+version=0.4.3
+checker=${EVERYSTATE:-$root/target/tla/everystate/bin/everystate}
 
-if [ ! -f "$jar" ]; then
-  mkdir -p "$(dirname "$jar")"
-  curl -fsSL -o "$jar" "$url"
+if [ -z "${EVERYSTATE:-}" ] && ! "$checker" -h 2>/dev/null | grep -q "^everystate $version "; then
+  cargo install everystate --version "$version" --locked --root "$root/target/tla/everystate" >&2
 fi
-echo "$sum  $jar" | shasum -a 256 -c - >/dev/null || { echo "run.sh: $jar is not TLC 1.7.4" >&2; exit 1; }
 
 # The rules each config breaks, checked one rule at a time so one broken rule
 # cannot hide another. Change a line here only with the model, and say why in
@@ -40,13 +39,16 @@ verdict() { # config, rule
     EverySentLineApplied) echo "PROPERTY $2" >>"$work/check.cfg" ;;
     *) echo "INVARIANT $2" >>"$work/check.cfg" ;;
   esac
-  # TLC reads a config only from beside the spec, so the spec is copied in.
   cp "$here/ControlSocket.tla" "$work/"
-  (cd "$work" && java -XX:+UseParallelGC -cp "$jar" tlc2.TLC -workers 1 -metadir states \
-    -config check.cfg ControlSocket.tla >tlc.out 2>&1) || true
-  if grep -q 'No error has been found' "$work/tlc.out"; then echo holds
-  elif grep -qE 'is violated|Temporal properties were violated' "$work/tlc.out"; then echo breaks
-  else echo "error"; fi
+  local status=0
+  (cd "$work" && "$checker" -workers 1 -config check.cfg ControlSocket.tla >tlc.out 2>&1) || status=$?
+  # The checker's exit status, which is TLC's: 12 a rule that must always
+  # hold, 13 one that must hold in the end.
+  case "$status" in
+    0) echo holds ;;
+    12 | 13) echo breaks ;;
+    *) echo "error" ;;
+  esac
 }
 
 status=0
@@ -62,7 +64,7 @@ for config in ControlSocket Together NoResend NoFilter GivesUp; do
   if [ "$got" = "$(expected "$config")" ]; then
     printf 'as expected  %-13s breaks: %s\n' "$config" "$got"
   else
-    printf 'CHANGED      %-13s breaks: %s; expected %s (TLC output: target/tla/run/%s/)\n' \
+    printf 'CHANGED      %-13s breaks: %s; expected %s (checker output: target/tla/run/%s/)\n' \
       "$config" "$got" "$(expected "$config")" "$config"
     status=1
   fi

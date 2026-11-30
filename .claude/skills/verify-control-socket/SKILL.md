@@ -25,11 +25,27 @@ in the model:
 | `NoLineTwice` | No line is applied twice. | A key repeats on its own: an undo takes two steps. |
 | `EverySentLineApplied` | Once the host stops sending, every line it sent is applied. | The last gesture, often `s` (send) or a release, sits unapplied until the next input. |
 
-The tool is TLA+ with TLC, because the question is about the order in which
+The tool is TLA+, because the question is about the order in which
 independent actors act, which is what a model checker searches exhaustively and
-tests reach by luck. Read every result with the **/statechart** skill: it turns
-a broken rule into its shortest path in plain words and charts the states. Its
-pinned TLC jar is the one `model/run.sh` fetches, `target/tla/tla2tools.jar`.
+tests reach by luck. The checker is [everystate](https://github.com/mattzcarey/everystate),
+which has TLC's command line, output and exit status and needs no Java:
+`model/run.sh` installs 0.4.3 with cargo into `target/tla/everystate/`. On the
+five configs here, each whole and each rule alone, it gave TLC 1.7.4's
+verdict, state counts and search depth in all 20 runs (2026-11-30).
+
+Read every result with the **/statechart** skill: it turns a broken rule into
+its shortest path in plain words and charts the states. It runs `java`, and
+`model/java` stands in for it with the same checker, through `everystate
+java`, which answers as the TLC that /statechart pins does:
+
+```sh
+TLA2TOOLS=/none JAVA=$PWD/.claude/skills/verify-control-socket/model/java \
+  <statechart> ControlSocket.tla --config NoResend.cfg --view view.mjs
+```
+
+That gives TLC's chart and report for every config but `NoResend.cfg`, where
+everystate's path to `EverySentLineApplied` is 5 steps and TLC's 9: both are
+ways the rule breaks.
 
 ## Run it
 
@@ -37,11 +53,11 @@ pinned TLC jar is the one `model/run.sh` fetches, `target/tla/tla2tools.jar`.
 .claude/skills/verify-control-socket/model/run.sh
 ```
 
-It fetches TLC 1.7.4 into `target/tla/` if missing (checked by sha256), checks
+It installs everystate into `target/tla/` if missing (45 seconds, once), checks
 each rule alone against each config, so one broken rule cannot hide another,
 and prints `as expected` or `CHANGED` per config with the rules it breaks.
 Exit status 0 means every config broke exactly the rules `run.sh` expects.
-About five seconds.
+Half a second.
 
 | Config | Models | Expected |
 |---|---|---|
@@ -51,20 +67,47 @@ About five seconds.
 | `NoFilter.cfg` | broken on purpose: the child skips its seq check | `NoLineTwice` breaks: a line sent again is applied again |
 | `GivesUp.cfg` | as many posts lost as a post is tried | `EverySentLineApplied` breaks: the host stops trying |
 
-To check the real child against a trace:
+## Check the real child against the model
+
+A pass above is about the model. `model/conform.mjs` asks whether the real
+child behaves like it: the script is the model's host, posts to a real
+`ligament canvas` as that host would, records each step with the lines the
+child says it applied, and has `everystate conform` say whether that run is
+one the model allows.
 
 ```sh
-.claude/skills/verify-control-socket/model/replay.sh once     # a line posted again is applied once
-.claude/skills/verify-control-socket/model/replay.sh gap      # what the child does with a post above a line it never had
-.claude/skills/verify-control-socket/model/replay.sh answer   # a post is answered 200 and its line applied
+.claude/skills/verify-control-socket/model/conform.mjs            # every scenario: two seconds, once the child is built
+.claude/skills/verify-control-socket/model/conform.mjs random 7   # one random walk, by its seed
 ```
 
-Each runs `ligament canvas` (or `$LIGAMENT`), posts to its socket with `curl`,
-and reads the child's stdout: a `resize` draws a frame of that size and a
-`key s` prints `emitted`. Exit status 0 means the child did what the trace
-says. `gap` posts what the current host cannot: it shows the child has no
-defence of its own against a missing line, which is why the host's half
-matters.
+| Scenario | What the host does | Expected |
+|---|---|---|
+| `once` | an answer is lost after the child took the line, so it goes again | conforms |
+| `retries` | a post lost on its way, then one lost three times and carried by the next send | conforms |
+| `random-1` to `random-20` | a seeded walk over whatever the host may do: 30 lines, up to 8 posts lost | conforms |
+| `gap` | under `Resend = FALSE`, drops two lines and posts the third | conforms and breaks `NoLineSkipped`: the real child applies 3 with 1 and 2 never applied |
+| `twice-doctored` | `once`, with the child's report changed to say line 1 was applied again | does not conform: the check seen failing |
+
+It prints `as expected` or `CHANGED` per scenario, and exit status 0 means
+every one came out as expected. The checker's words are in
+`target/tla/conform/<scenario>/out.txt`, beside the run as recorded,
+`trace.jsonl`. Against a child built without its seq check, `once` and 19 of
+the 20 walks stop conforming, at the post where a line is applied again
+(2026-11-30).
+
+What is real in it is the child. The host's steps are the script's own,
+written from the model; `mod/tests/control.test.ts` holds `send` and `post`
+to them.
+
+The child says what it applied only when built with the `conformance`
+feature, which gives it `canvas --applied FILE`: a line there for each post
+taken, `{"applied":[3,4]}`. A frame cannot say it, since a post paints once,
+after its last line. `conform.mjs` builds that child itself, into
+`target/conformance/`; the `ligament` anyone installs has no such flag.
+`LIGAMENT` names another binary built so.
+
+`gap` posts what the current host cannot: it shows the child has no defence
+of its own against a missing line, which is why the host's half matters.
 
 The host's half is checked by `mod/tests/control.test.ts`, under `claude
 plugin test mod`: a post waits for the one before it, and a line whose post
@@ -128,8 +171,8 @@ the model still describes the code at the new commit.
    makes `InTurn = FALSE`; dropping a post's lines on failure makes
    `Resend = FALSE`; the child noticing a gap is a new action and a new rule.
 3. Run `model/run.sh`. A `CHANGED` line is a question: replay the new
-   counterexample against the real code with a `replay.sh` scenario, step for
-   step. If a step cannot happen in the code, the model is wrong: fix it. If
+   counterexample against the real code as a scenario in `conform.mjs`, step
+   for step. If a step cannot happen in the code, the model is wrong: fix it. If
    every step can, it is a bug: report the path in the code's words and the
    commit that brought it.
 4. Update the `expected` table in `run.sh` and the table above only for a

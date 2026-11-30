@@ -36,7 +36,7 @@ export const step = (action) => {
       return "the child takes a post and applies it";
     case "SomeAnswerArrives":
       return "the answer reaches the host";
-    case "AnswerLost":
+    case "SomeAnswerLost":
       return "a post goes unanswered";
     default:
       return null;
