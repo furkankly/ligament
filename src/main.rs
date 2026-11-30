@@ -28,6 +28,8 @@ usage:
                                             is in a directory it makes, and
                                             says: `listening <path>`
   ligament look                             ligament's own colours in a theme
+  ligament version [--mod V]                this engine's version, and for a mod
+                                            of another what to update: `note …`
 
 render, canvas and look also take how a drawing looks:
   --theme dark|light   the palette (default dark); a host says which, since
@@ -104,6 +106,13 @@ fn main() {
 
     let command = args[0].clone();
     let rest = &args[1..];
+    if command == "version" {
+        println!("ligament {}", ligament::VERSION);
+        if let Some(note) = text(rest, "--mod").and_then(|theirs| ligament::out_of_step(theirs)) {
+            println!("note {note}");
+        }
+        return;
+    }
     let wants_cells = rest.iter().any(|a| a == "--cells");
     let wants_svg = rest.iter().any(|a| a == "--svg");
     let wants_runs = rest.iter().any(|a| a == "--runs");
@@ -347,6 +356,7 @@ fn positional(args: &[String]) -> Option<&String> {
         "--listen",
         #[cfg(feature = "conformance")]
         "--applied",
+        "--mod",
         "--theme",
         "--max-label",
         "--cell-aspect",

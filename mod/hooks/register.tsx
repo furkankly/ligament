@@ -40,6 +40,7 @@ import {
   listing,
   named,
   openedLine as lineFor,
+  outOfStep,
   paneTitle,
   readDescribed,
   readEmitted,
@@ -296,6 +297,26 @@ async function asNumbered($: EngineInterface, parts: Piece[]): Promise<Piece[]> 
 let look: { theme: string; maxLabel: number; fade?: string[]; canvas?: string } = {
   theme: 'dark',
   maxLabel: 18,
+}
+
+/**
+ * The version this mod is, and the engine it shipped with: a test of the
+ * engine's holds this line to the engine's own version.
+ */
+const VERSION = '0.1.0'
+
+/**
+ * Says so when the engine is not the one this mod shipped with, each session:
+ * it may have been put right since the last.
+ */
+async function resolveVersion($: EngineInterface) {
+  try {
+    const answer = await $.process.run([binary, 'version', '--mod', VERSION], { timeoutMs: 5000 })
+    const note = outOfStep(answer, VERSION)
+    if (note !== undefined) $.ui.toast(note)
+  } catch {
+    // An engine that cannot be run is not one of another version.
+  }
 }
 
 /** The engine's look flags, for any invocation. */
@@ -1328,6 +1349,7 @@ export const register: Register = (on, options) => {
     numbered = undefined
     await resolveLook($, options)
     await resolveBrand($)
+    await resolveVersion($)
 
     // The other half of a reference: a graph travels in the message that
     // carries it, and this points back at one.

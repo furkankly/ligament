@@ -226,6 +226,23 @@ export function fillFor(emitted: Emitted, opened: string | undefined, same: stri
 }
 
 /** What the person is told a compaction carried. */
+/**
+ * What to tell the person when the engine is not the one this mod shipped
+ * with, from what it answered `version --mod <version>`: nothing for the same
+ * version, the engine's own words for another, and for an engine that does
+ * not know the question, that it is the older.
+ */
+export function outOfStep(answer: { exitCode: number; stdout: string }, version: string): string | undefined {
+  if (answer.exitCode !== 0) {
+    return (
+      `ligament: the engine is older than the mod (${version}), and they ship together: ` +
+      'update the engine with `cargo install ligament`'
+    )
+  }
+  const note = /^note (.+)$/m.exec(answer.stdout)?.[1]
+  return note === undefined ? undefined : `ligament: ${note}`
+}
+
 export function carriedToast(carried: number, dropped: number): string {
   return (
     `ligament: ${carried} graph${carried === 1 ? '' : 's'} carried through the compaction` +

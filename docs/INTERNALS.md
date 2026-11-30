@@ -1719,6 +1719,7 @@ unreadable file or an unknown command). Arguments are parsed by hand;
 | `hash` | the same | those header lines only |
 | `normalize` | the same | `to_mermaid()`, the canonical spelling |
 | `canvas --listen PATH [--columns --rows] [--svg [--cell-aspect A] \| --runs] [--fit N]` | mermaid or JSON | frames, `listening`, then `emitted` lines until `quit`; prints nothing at exit |
+| `version [--mod V]` | nothing | `ligament <version>`; and, for a mod of another version, `note <what to update>` (`out_of_step`) |
 | `fences` | JSON array of message texts | per text, its pieces (`{kind: prose, text}` / `{kind: graph, fence, body, version?, parent?}`) |
 | `lineage --freeze \| --mend \| --list \| --carry` | JSON | see §7 |
 

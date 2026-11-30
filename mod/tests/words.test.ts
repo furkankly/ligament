@@ -7,6 +7,7 @@ import {
   named,
   NONE,
   openedLine,
+  outOfStep,
   paneTitle,
   readDescribed,
   readEmitted,
@@ -163,6 +164,15 @@ test('a send the conversation already holds goes by its label, with no line for 
   const earlier = fillFor(EMITTED, 'flow@2', 'flow@1')
   expect(earlier.text).toBe('graph flow@1 — connected a to c')
   expect(earlier.toast).toContain('your edit matches flow@1')
+})
+
+test('an engine of another version is said in its own words, and one too old to be asked as the older', () => {
+  expect(outOfStep({ exitCode: 0, stdout: 'ligament 0.2.0\n' }, '0.2.0')).toBeUndefined()
+  expect(
+    outOfStep({ exitCode: 0, stdout: 'ligament 0.2.0\nnote the engine is 0.2.0 and the mod 0.3.0: update it\n' }, '0.3.0'),
+  ).toBe('ligament: the engine is 0.2.0 and the mod 0.3.0: update it')
+  // `unknown command`: an engine from before it could be asked.
+  expect(outOfStep({ exitCode: 2, stdout: '' }, '0.3.0')).toContain('the engine is older than the mod (0.3.0)')
 })
 
 test('what a compaction carried is said in the singular and the plural, with what was left out', () => {
