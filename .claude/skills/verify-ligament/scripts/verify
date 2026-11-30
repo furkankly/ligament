@@ -197,9 +197,15 @@ launch)
   stamp=$(date +%Y%m%d-%H%M%S)
   RUN="$EVIDENCE/$stamp"
   mkdir -p "$RUN/screens" "$RUN/transcript"
-  dir=$(cd "$(mktemp -d -t ligament-verify)" && pwd -P)
+  # A recording wants a folder with a name worth showing: VERIFY_DIR is made
+  # and used, and removed by cleanup as the temporary one is.
+  if [ -n "${VERIFY_DIR:-}" ]; then mkdir -p "$VERIFY_DIR"; dir=$(cd "$VERIFY_DIR" && pwd -P)
+  else dir=$(cd "$(mktemp -d -t ligament-verify)" && pwd -P); fi
   project="$HOME/.claude/projects/$(printf '%s' "$dir" | sed 's/[^A-Za-z0-9]/-/g')"
   args=(claude)
+  # VERIFY_PLAIN=1 starts it as if outside Rex, so no hook of Rex's own speaks
+  # in the session: for a recording, where the terminal is nobody's business.
+  [ -z "${VERIFY_PLAIN:-}" ] || args=(env -u REX_SESSION -u REX_BLOCK -u REX_SERVER claude)
   [ "$model" = default ] || args+=(--model "$model")
   # Extra words for claude, such as `--plugin-dir <probe>` to load a plugin
   # into this session alone.
@@ -214,8 +220,12 @@ launch)
   printf 'SESSION=%q\nBLOCK=%q\nWINDOW=%q\nDIR=%q\nPROJECT=%q\nMODEL=%q\n' \
     "$SESSION" "$BLOCK" "$WINDOW" "$dir" "$project" "$model" > "$RUN/run.env"
   ln -sfn "$stamp" "$EVIDENCE/latest"
-  for _ in $(seq 1 40); do nap 0.5; grab | grep -q 'Yes, I trust this folder' && break; done
-  grab | grep -q 'Yes, I trust this folder' || die "no trust prompt; see \`verify screen\`"
+  # A folder named by VERIFY_DIR may have been trusted by an earlier take, and
+  # then the prompt is there with no question before it.
+  for _ in $(seq 1 40); do nap 0.5; grab | grep -qE 'Yes, I trust this folder|^❯' && break; done
+  if ! grab | grep -q 'Yes, I trust this folder'; then
+    grab | grep -q '^❯' || die "no trust prompt; see \`verify screen\`"
+  else
   # The prompt defaults to "No, exit", and is drawn before it takes a key: a
   # `down enter` sent at once has left it on No, or exited on it. So move,
   # see that Yes is the one marked, and only then confirm.
@@ -227,6 +237,7 @@ launch)
   done
   grab | grep -q "$marked" || die "the trust prompt did not move to Yes; see \`verify screen\`"
   rex send-key -s "$SESSION" -b "$BLOCK" enter
+  fi
   # Startup runs SessionStart hooks first, which can take most of a minute.
   for _ in $(seq 1 240); do nap 0.5; grab | grep -q '^❯' && ! isBusy && break; done
   grab | grep -q '^❯' || die "no prompt after trusting the folder; see \`verify screen\`"
@@ -302,6 +313,15 @@ drag)
   done
   mouse "0;$(px "$tc" "$tr")m"
   nap 0.8
+  ;;
+
+# The wheel, turned over a cell: `scroll up|down <col> <row> [notches]`.
+scroll)
+  load
+  button=64; [ "$1" = down ] && button=65
+  at=$(px "$2" "$3")
+  for _ in $(seq "${4:-1}"); do mouse "$button;${at}M"; done
+  nap 0.3
   ;;
 
 paste)
