@@ -1,7 +1,15 @@
 {
   "name": "ligament",
   "version": "0.1.0",
-  "description": "Draws fenced node-link graphs in the transcript instead of leaving them as source",
+  "description": "Draws the graphs an agent writes in the transcript where they stood, and opens them as a canvas you can rewire and hand back",
+  "author": {
+    "name": "Furkan Kalaycioglu",
+    "url": "https://github.com/furkankly"
+  },
+  "homepage": "https://ligament.furkankly.dev",
+  "repository": "https://github.com/furkankly/ligament",
+  "license": "MIT",
+  "keywords": ["mermaid", "diagram", "graph", "flowchart", "canvas"],
   "userConfig": {
     "binary": {
       "type": "string",
