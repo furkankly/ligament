@@ -329,7 +329,7 @@ let look: { theme: string; maxLabel: number; fade?: string[]; canvas?: string } 
  * The version this mod is, and the engine it shipped with: a test of the
  * engine's holds this line to the engine's own version.
  */
-const VERSION = '0.1.0'
+const VERSION = '0.1.1'
 
 /**
  * Says so when the engine is not the one this mod shipped with, each session:
