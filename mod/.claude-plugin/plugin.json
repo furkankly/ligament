@@ -1,6 +1,6 @@
 {
   "name": "ligament",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Draws the graphs an agent writes in the transcript where they stood, and opens them as a canvas you can rewire and hand back",
   "author": {
     "name": "Furkan Kalaycioglu",
