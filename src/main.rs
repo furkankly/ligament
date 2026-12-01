@@ -96,6 +96,11 @@ fn main() {
         return;
     }
 
+    // Refused before anything is read: a word that is no command would
+    // otherwise wait on stdin for a graph it has no use for.
+    if usage::of(&command).is_none() {
+        fail(&format!("unknown command `{command}`\n\n{USAGE}"), 2);
+    }
     let source = match slurp(path.map(String::as_str)) {
         Ok(source) => source,
         Err(message) => fail(&message, 2),
@@ -146,7 +151,7 @@ fn main() {
                 look: look.clone(),
             },
         ),
-        other => fail(&format!("unknown command `{other}`\n\n{USAGE}"), 2),
+        _ => unreachable!("a command with help and no arm in main"),
     };
 
     match out {
