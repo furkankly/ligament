@@ -1,0 +1,14 @@
+# configuration for https://github.com/crate-ci/typos
+
+[default.extend-words]
+# The dictionary reads it as a misspelling of "ratatouille". It is the library
+# rataflow, and so this crate, draws through.
+ratatui = "ratatui"
+# The two bytes a base64 test encodes, and a vector in the film's shader.
+fo = "fo"
+ba = "ba"
+
+[files]
+# Recordings of real sessions: a prompt caught half typed and a spinner's word
+# split across its colours are full of fragments nobody wrote as words.
+extend-exclude = ["site/src/take.json", "site/art/session/**"]

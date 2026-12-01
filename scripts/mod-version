@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# The engine and the mod carry one version number, the crate's, and the mod
+# says so in two places: its manifest, and the constant it asks the engine
+# about (`ligament version --mod`). Cargo.toml is the one a release bumps.
+#
+#   scripts/mod-version --check   fails when either differs from Cargo.toml
+#   scripts/mod-version --write   sets both to Cargo.toml's
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+version=$(sed -nE 's/^version = "(.+)"$/\1/p' Cargo.toml | head -1)
+manifest=mod/.claude-plugin/plugin.json
+hooks=mod/hooks/register.tsx
+
+case "${1:-}" in
+  --write)
+    sed -i.bak -E "s/^(  \"version\": \")[^\"]+/\1${version}/" "$manifest"
+    sed -i.bak -E "s/^(const VERSION = ')[^']+/\1${version}/" "$hooks"
+    rm -f "$manifest.bak" "$hooks.bak"
+    ;;
+  --check) ;;
+  *)
+    echo "usage: scripts/mod-version --check|--write" >&2
+    exit 2
+    ;;
+esac
+
+in_manifest=$(sed -nE 's/^  "version": "([^"]+)".*/\1/p' "$manifest")
+in_hooks=$(sed -nE "s/^const VERSION = '([^']+)'.*/\1/p" "$hooks")
+if [[ "$in_manifest" != "$version" || "$in_hooks" != "$version" ]]; then
+  echo "the crate is $version, $manifest says ${in_manifest:-nothing} and $hooks says ${in_hooks:-nothing}" >&2
+  echo "run scripts/mod-version --write" >&2
+  exit 1
+fi
+echo "engine and mod are both $version"
