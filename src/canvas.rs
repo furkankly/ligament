@@ -1424,7 +1424,7 @@ fn on_socket(_: &Path, _: Sender<String>) -> std::io::Result<()> {
 ///
 /// A host removes neither: a canvas that ends takes its own, a session
 /// closed with a canvas open leaves the canvas to notice and go, and what a
-/// canvas that was killed left the next one takes ([`sweep`]). The directory
+/// canvas that was killed left the next one takes (`sweep`). The directory
 /// goes only empty, so one made for this socket alone goes and any other
 /// stays.
 pub fn forget(path: &Path) {

@@ -708,7 +708,7 @@ pub fn numbered(texts: &[String], history: &[Said]) -> Vec<Vec<Piece>> {
 
 /// The label a message refers to a version by: `graph login-flow@4` at the
 /// start of a line, which is how a prompt names a version it does not carry.
-/// A label ends where a word would, as in [`prose_labels`].
+/// A label ends where a word would, as in `prose_labels`.
 pub fn referred(text: &str) -> Option<&str> {
     text.lines().find_map(|line| {
         let rest = line.strip_prefix("graph ")?;
@@ -953,7 +953,7 @@ pub struct Carried {
     /// carry: [`SUMMARY_NOTE`].
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub note: String,
-    /// How a carried message opens, [`CARRY_LEAD`]: a host that finds one
+    /// How a carried message opens, `CARRY_LEAD`: a host that finds one
     /// among the messages a compaction made adds no second.
     #[serde(default)]
     pub lead: String,

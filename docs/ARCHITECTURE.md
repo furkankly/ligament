@@ -11,8 +11,8 @@ boundary**, and **derive it, don't keep it**. They are not a theory the rest
 descends from, and most of what follows is not an instance of either.
 
 No account of how any of it came to be: what was tried, what was measured and
-what was rejected belong in `docs/DECISIONS.md`. How each part works, function
-by function, is `docs/INTERNALS.md`. Keep this file in the present tense.
+what was rejected are not this file's. How each part works, function by
+function, is `docs/INTERNALS.md`.
 
 ## The problem
 
@@ -61,7 +61,7 @@ One format in the middle, one layout engine, four emitters, two seams.
 | Module | What it is |
 | :- | :- |
 | `src/graph.rs` | the canonical format, and every choice a drawing is made with |
-| `src/mermaid.rs` | an importer and an exporter, because models emit mermaid unprompted |
+| `src/mermaid.rs`, `src/mermaid/` | an importer and an exporter, because models emit mermaid unprompted; state diagrams, and a model check's chart |
 | `src/fence.rs` | which runs of a message are graph fences, for every caller |
 | `src/lineage.rs` | each version's label and parent, and what a compaction carries |
 | `src/paint.rs` | the colours `classDef`, `style` and `linkStyle` ask for |
@@ -70,12 +70,13 @@ One format in the middle, one layout engine, four emitters, two seams.
 | `src/render/mod.rs` | `natural` (crop to ink), `in_area`, `center`, the `Drawing` type |
 | `src/canvas.rs` | a process that holds a live flow |
 | `src/input.rs` | the person's pointer and keys, handed to that flow |
-| `src/main.rs` | the CLI: six subcommands, and no logic of its own |
+| `src/keys.rs` | which keys do what on the canvas, and a host's own bindings |
+| `src/main.rs` | the CLI: eight subcommands (`ligament --help`), and no logic of its own |
 | `mod/` | the Claude Code plugin |
 | `mod/skills/draw/` | when a graph is worth drawing, which is judgement, not code |
 
 `graph` is the format and `mermaid` sits in front of it. Nothing in `graph`
-knows what a diagram is *for*: see **Two open channels** in `CLAUDE.md`.
+knows what a diagram is *for*: see **Two open channels** in `docs/INTERNALS.md`.
 
 ### What crosses each boundary
 
@@ -148,12 +149,11 @@ context small and the dereference should not undo that. That graph, measured:
 
 ```
 mermaid                161 bytes
-our ASCII drawing      729 bytes
-minimal SVG          1,063 bytes   ← unstyled, no markers, from the real layout
+our drawing, as text   907 bytes   ← `ligament render --text`
+our drawing, as SVG  5,385 bytes   ← `ligament render --svg`
 ```
 
-A real SVG with styling and markers is several times that, and box drawing
-tokenises badly on top of being long.
+Box drawing tokenises badly on top of being long.
 
 And it makes an edit *local*. One line is one fact, so a model can change a
 graph by changing a line and compare two graphs by comparing lines. In any
@@ -178,8 +178,9 @@ Two things follow from that one fact, and they are the whole case:
 - **Invocation comes free.** The model reaches for a graph at the moment the
   conversation is about one. If the format were `ligament.json`, every graph in
   existence would need a skill or a system prompt to exist, and the first of the
-  two problems above would have exactly one path instead of several. So: **the model keeps deciding *when*, a fence says *what*, and
-  ligament decides where every box and line goes.** A model is good at the
+  two problems above would have exactly one path instead of several. So:
+  **the model keeps deciding *when*, a fence says *what*, and ligament
+  decides where every box and line goes.** A model is good at the
   first and cannot do the third; a layout engine is the reverse.
 - **No schema in context.** `flowchart TB` needs nothing known in advance. JSON
   needs field names and enum spellings, and a model writing them from memory
@@ -192,12 +193,12 @@ Two things follow from that one fact, and they are the whole case:
 **Two smaller reasons that do not come from fluency**, and the credit for both
 belongs to the format's *shape* rather than to mermaid:
 
-- **Failure is line-scoped, not document-scoped.** That one wrong enum value
-  rejected the whole document. A malformed mermaid line costs its own line —
+- **Failure is line-scoped, not document-scoped.** In JSON, one wrong enum
+  value rejects the whole document. A malformed mermaid line costs its own line —
   `Graph::edges` is explicit about it, a bad id costs its own edge and nothing
   else. For output that sometimes drifts, the difference between losing an edge
   and losing a graph is the difference between a correction and a retry.
-- **Density.** The graph above is 161 bytes as mermaid and 351 as `Graph` JSON,
+- **Density.** The graph above is 161 bytes as mermaid and 409 as `Graph` JSON,
   and it is re-read from context every turn it stays relevant.
 
 Both of those are properties of being line-oriented and terse, not of being
@@ -232,7 +233,7 @@ Mermaid appears exactly twice in the engine, at the two ends of the same pipe:
 | Where | What it does |
 | :- | :- |
 | `mermaid::parse` | text in, at the boundary |
-| `Graph::to_mermaid` | text out, for the agent-facing channel and for a hash's identity |
+| `Graph::to_mermaid` | text out, for the agent-facing channel and for telling two graphs apart |
 
 Everything between them is a graph, and a renderer attaches to whichever form
 suits it. So the terminal gets box drawing today because that is what a terminal
@@ -249,8 +250,9 @@ display. See **Rendering: one layout, many emitters**.
   normal use nobody reads it, because the whole job of the renderer is that they
   do not have to. A private format would make the transcript useless the moment
   the plugin is not there, which is a cost avoided rather than a benefit gained.
-- **It is the identity.** A graph's hash is computed from the mermaid text, so the text is
-  the name. See **Hashes name graphs; they do not carry them**.
+- **It is what tells two graphs apart.** A graph's content hash is computed
+  from its canonical mermaid text, so two fences that spell one graph are one
+  graph. See **The content hash**.
 
 What it costs: every feature has to be sayable in mermaid or it goes one-way.
 `detail` is how that gets paid: mermaid has nothing for it, so it rides in a
@@ -344,7 +346,7 @@ only thing every answer shares is the layout.
 Two seams, and they are at different heights on purpose.
 
 **Below the raster.** `Drawing` is a rataflow `Buffer` plus the region that has
-ink in it. Anything that wants a grid of characters branches here, and two
+ink in it. Anything that wants a grid of characters branches here, and four
 things do:
 
 | Emitter | Output | Where it goes |
@@ -354,9 +356,10 @@ things do:
 | `render::runs` | rows of same-coloured runs, as JSON | the desktop canvas, as text |
 | `render::svg` | one `<svg>`, a text element per run of cells | `Svg` — desktop, in colour, projected from the cell grid so a click lands on the cell it looks like |
 
-Two drawings of one layout, because the element tables differ by surface.
-`Raster` is the terminal's alone; everywhere else the same graph goes into
-`Code`, which keeps the box drawing and loses the colour.
+Four drawings of one layout, because what a surface can show differs.
+`Raster` is the terminal's alone and `Svg` the desktop's; anywhere neither
+is there the same graph goes into `Code`, which keeps the box drawing and
+loses the colour.
 
 **Above the raster.** A vector renderer does not want a cell buffer — it wants
 the geometry. That is the second seam, and it already exists as data:
@@ -397,6 +400,7 @@ Sixteen hooks in `mod/hooks/register.tsx`, by job:
 | `session.compact` | carry each graph and its history into what the conversation becomes |
 | `ui.render{Pane, requestId=ligament}` | the canvas pane, and the only place a real pane size exists |
 | `ui.message`, `ui.scroll` | pointer and key events from the pane into control lines |
+| `prompt.edit` | leave a rename the canvas has open when the person goes back to the prompt |
 | `command.run{graph}` | `/graph`, `/graph list`, `/graph <version>`, `/graph <name>`, `/graph <path>`, `/graph close` |
 | `tool.call{mcp__ligament__graph}` | the model fetching a version by label, or a graph's newest by name |
 | `session.start` | resolve the theme, register the tool and the command |
@@ -431,7 +435,9 @@ showed it. Each entry is a function of its key, written once on a miss and
 never changed, so none can go stale and a compaction leaves nothing to fix: an
 entry for a graph the conversation no longer holds is unused, not wrong, and
 every lookup by label reads the conversation. What is in the conversation is
-never answered from here. Each cache forgets its oldest entry past
+never answered from these. The one memo of the conversation, the listing
+drawings are labelled by, is thrown away whenever a row is appended, and the
+freeze, `mend`, the `graph` tool and the carry never read it. Each cache forgets its oldest entry past
 `CACHE_MAX` (256), which bounds memory, since a cells or SVG frame can run to
 128 KB; forgetting costs a spawn, never an answer. All are module-level and
 emptied by a reload.
@@ -463,13 +469,15 @@ channels, because a child's stdin is written once and closed:
   posts them all, one post at a time; a post that is not answered is tried
   again, and the child applies each line once, by sequence number, since an
   answer can be lost after the lines were taken. The line wakes the loop, so
-  nothing polls: a key reaches the child in about 1 ms, where the file this
-  replaced was read every 16 ms. It is lines rather than JSON because a line
+  nothing polls: a key reaches the child in about 1 ms. It is lines rather
+  than JSON because a line
   is what the loop already applies one at a time.
-- **Out: frames on stdout.** `<cols> <rows> <mode> <base64 cells>`, emitted only
+- **Out: frames on stdout.** `<cols> <rows> <mode> <picture>`, emitted only
   when the drawing changed — the host repaints in place, so an unchanged frame
-  is a wasted write and a wasted blit. `mode` is `graph` or `editing`, for the
-  host's hint. And, when `s` is pressed and nothing is being typed, one line
+  is a wasted write and a wasted blit. The picture is what the host can draw:
+  packed cells, SVG, or rows of styled text. `mode` says what the canvas is
+  doing (`graph`, `node`, `group` or `edge` by what is selected, `editing`,
+  `dragging`, `several`), for the host's hint. And, when `s` is pressed and nothing is being typed, one line
   `emitted {"changes": …, "graph": …}`: the diff line and the mermaid,
   JSON-encoded so a multi-line graph fits one line; on `q`, likewise, `close`.
   The child decides because only it knows the mode: `a` then `q` can reach the
@@ -590,22 +598,22 @@ The engine computes it — `Graph::hash_of` over `to_mermaid`'s output — and
 already parsed the text and the parse is the work. A host that hashed the text
 it was handed would be naming spellings, and would need a parser of its own to
 stop. So nothing outside the engine hashes: the host keeps a cache of
-source-to-hash and never computes one. `ligament hash` covers the single case a
-drawing cannot, a canvas send, which is compared with the conversation's
-versions before any message carries it.
+source-to-hash and never computes one. A canvas send is compared with the
+conversation's versions by the engine too (`ligament lineage --fill`), before
+any message carries it.
 
 **Within that spelling, what is hashed** is the graph, not the fence: not the
 markers, not the language word, not the info string. `hash_of` trims every line
 of the canonical text and drops the blank ones. So:
 
 ```
-g49107b    baseline
-g49107b    ```graph instead of ```mermaid
-g49107b    reindented, blank lines added
-g6f3618    a title changed
-g721d2b    a class added
-g85fd10    a %% detail comment added
-g880eb7    direction LR instead of TB
+ga23fe0    the graph above
+ga23fe0    ```graph instead of ```mermaid
+ga23fe0    reindented, blank lines added
+gaa20b9    a title changed
+g609395    a class added
+g4a92f5    a %% detail comment added
+gcd6c54    direction LR instead of TB
 ```
 
 Everything the format carries in text is in the hash; everything that is
@@ -614,7 +622,7 @@ agree across a seam: the transcript holds a message's raw text while a render
 hook is handed the text as it will be drawn, and those are not promised to be
 the same string.
 
-### The conversation is the counter
+### The conversation is the store
 
 A number needs somewhere to keep the count, and there is nowhere right outside
 the conversation. `$.state` is the session's, and `/clear`, `/resume` and
@@ -634,10 +642,9 @@ or raced; a resume reads the same transcript and gets the same numbers.
 
 **Resolution** reads the live conversation, which is the only record that
 belongs to this conversation alone and survives a resume: `lineage --list`
-answers every version in it with its label, parent and source.
-Measured, for the scan the listing replaced — the hot path is two substring
-scans and no I/O at 0.31 µs, a full scan is 0.17 ms at 200 messages and 3.4 ms
-at the 4,096 the API caps it to.
+answers every version in it with its label, parent and source, and
+`lineage --show` the one a word names, with what the `graph` tool tells the
+model of it.
 
 **A label is scoped to a conversation, and a compaction decides what the
 conversation still holds.** A compaction replaces the messages before it with
@@ -665,7 +672,7 @@ surprising half.
 
 **The collision story.** Twenty-four bits is about seven in a hundred thousand
 for a conversation with fifty graphs. A label is unique by construction, so a
-collision can no longer answer the `graph` tool wrongly; at worst a changed
+collision cannot answer the `graph` tool wrongly; at worst a changed
 graph whose content hashes alike reads as drawn again, and keeps its old label.
 
 ## Versions

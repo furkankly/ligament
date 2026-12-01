@@ -432,7 +432,7 @@ pub struct Node {
     /// A class, as mermaid's `:::name` carries one.
     ///
     /// Open on purpose: the format should not have opinions about what a graph
-    /// is for. [`GLYPHS`] decides which classes draw as something; the rest are
+    /// is for. `GLYPHS` decides which classes draw as something; the rest are
     /// kept so they survive a round trip and mean whatever the author meant.
     ///
     /// One, not many: `:::` takes a single class, and a `Vec` here would need
@@ -455,7 +455,7 @@ pub struct Node {
     /// closed set, so a state machine, an architecture and a plan can each
     /// bring their own words and lose nothing on the way through.
     ///
-    /// [`BORDERS`] decides which shapes draw as something; the rest are kept so
+    /// `BORDERS` decides which shapes draw as something; the rest are kept so
     /// they survive a round trip and mean whatever the author meant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shape: Option<String>,
@@ -497,7 +497,7 @@ pub struct Edge {
     /// or `thick`, and absent for an ordinary line.
     ///
     /// Closed, unlike [`Node::shape`]: mermaid spells a stroke in the link
-    /// itself and has nowhere to carry one it does not know, so [`STROKES`]
+    /// itself and has nowhere to carry one it does not know, so `STROKES`
     /// is the whole vocabulary and [`Graph::check`] refuses the rest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stroke: Option<String>,
@@ -616,7 +616,7 @@ impl Graph {
     /// A title can hold anything, because it is written quoted. An id, a class
     /// and a shape are written bare — mermaid has no quoting for them — so each
     /// is held to letters, digits, `_` and single `-`. A stroke is spelled by
-    /// the link itself, so only one in [`STROKES`] can be written.
+    /// the link itself, so only one in `STROKES` can be written.
     pub fn check(&self) -> Result<(), Error> {
         // One line, since frontmatter holds it as one.
         if let Some(title) = self
@@ -2113,7 +2113,7 @@ mod tests {
     }
 
     /// What a model changes when it redraws a graph, beyond what the canvas
-    /// edits: in the revisions measured (TODO, Carrying graphs), a quarter
+    /// edits: in the revisions measured, a quarter
     /// changed only details or colours and read as unchanged.
     #[test]
     fn a_title_reads_from_frontmatter_and_writes_back() {

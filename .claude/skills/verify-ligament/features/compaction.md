@@ -11,7 +11,7 @@ was.
 - `carry-message-user` a version the person sent is a row too: `verify-one@2 parent=verify-one@1, by the user: …`.
 - `carry-on-screen` the carry is drawn in the transcript, just above `/compact ⎿ Compacted`: its header, the history rows, then each carried version under its label.
 - `carry-numbering` a revision after the compaction takes the next number after every version before it.
-- `carry-second-message`, `carry-second-on-screen` the same after a second compaction, which `docs/TODO.md` reported missing from the screen.
+- `carry-second-message`, `carry-second-on-screen` the same after a second compaction, where the carry was once missing from the screen.
 - `carry-large-drawn`, `carry-large-second-drawn` with three graphs of 120 steps each, every graph's newest version is drawn in the carry after the first compaction and after the second.
 - `carry-rebuild-stored`, `carry-rebuild-row` a version the carry left out for room, rebuilt with `parent=` that version, is stored so, and the next carry's row names it as the parent.
 - `carry-resume` after leaving and resuming the session, every version still resolves.

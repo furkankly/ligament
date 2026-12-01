@@ -15,7 +15,7 @@ check carry-on-screen "$V" expect-screen --scroll 4 'verify-one@2 parent=verify-
 "$V" paste "$(typed 'parent=verify-one' 'ship --> done[done]')" after >/dev/null
 check carry-numbering "$V" expect-label '^user: ```mermaid version=verify-one@3 parent=verify-one@2$'
 
-# docs/TODO.md: the second compaction's carry was not seen on screen.
+# A second compaction: its carry was once missing from the screen.
 "$V" ask '/compact' compact-again >/dev/null
 check carry-second-message "$V" expect-carry 'verify-one@3 parent=verify-one@2, by the user'
 check carry-second-on-screen "$V" expect-screen --scroll 4 'verify-one@3 parent=verify-one@2, by the user'

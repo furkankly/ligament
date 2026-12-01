@@ -1,6 +1,6 @@
 ---
 name: verify-ligament
-description: Drive a real Claude Code session with the ligament mod loaded, in a background Rex tab, and prove what a person sees — graphs drawn in the transcript, version labels, the compaction carry, and the /graph canvas with mouse and keys. Use to verify a change to the engine or the mod end to end, to run a live check from docs/TODO.md, or whenever a test with `$` mocked is not enough.
+description: Drive a real Claude Code session with the ligament mod loaded, in a background Rex tab, and prove what a person sees — graphs drawn in the transcript, version labels, the compaction carry, and the /graph canvas with mouse and keys. Use to verify a change to the engine or the mod end to end, to run a live check, or whenever a test with `$` mocked is not enough.
 ---
 
 # Verify ligament

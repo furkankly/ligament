@@ -33,7 +33,7 @@ use ratatui::buffer::Buffer;
 use crate::graph::Flow;
 
 /// What a cell costs to cross, in units where a step is [`STEP`]. Each weight
-/// was tuned against eight corpus graphs; `docs/DECISIONS.md` has the sweep.
+/// was tuned against the eight `route-*` graphs in `corpus/`.
 ///
 /// A turn is worth three steps: enough that a route takes a detour of a
 /// couple of cells to stay straight, not so much that it swings wide around

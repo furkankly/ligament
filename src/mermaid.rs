@@ -17,7 +17,7 @@
 //! first mentioned inside it, nested as written. Its own `direction` is not
 //! read, because the layout lays a group out in the graph's.
 //!
-//! A `stateDiagram` is a node graph in mermaid's own model, and [`state`]
+//! A `stateDiagram` is a node graph in mermaid's own model, and `state`
 //! reads it as one. A sequence or class diagram is not, and is refused by
 //! name: drawing one anyway would show something that is not what was
 //! written. Inside a diagram, a statement this cannot read is left out
