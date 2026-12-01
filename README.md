@@ -170,7 +170,8 @@ ligament canvas [file]                          # a live canvas: input on a sock
 ```
 
 `ligament --help` lists the rest, the calls the mod makes to find the graphs
-in a message and to number their versions, and
+in a message and to number their versions. `ligament help <command>` has
+each one's flags and what it takes and answers, and
 [the CLI page](https://ligament.furkankly.dev/docs/cli/) describes each.
 Mermaid that cannot be read costs only its own line: the rest is drawn, and
 what was left out is named beside the drawing.

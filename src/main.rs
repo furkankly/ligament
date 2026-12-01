@@ -1,124 +1,16 @@
 //! The CLI a host drives. Every subcommand but `canvas` is a filter, stdin or
-//! a file to stdout; `canvas` runs until told to stop. See `USAGE`.
+//! a file to stdout; `canvas` runs until told to stop. What each takes and
+//! answers is in `usage`, which is what `--help` prints.
 //!
-//! Arguments are parsed by hand: six subcommands and a handful of flags do not
+//! Arguments are parsed by hand: eight subcommands, `help` and a handful of flags do not
 //! justify a dependency, and the engine stays small enough to spawn per call.
 
 use std::io::Read;
 
 use ligament::{Parsed, canvas, fence, graph::Look, lineage, read, render};
 
-const USAGE: &str = "\
-ligament — graphs as an interaction surface for coding agents
-
-usage:
-  ligament render [--text|--cells|--svg] [--hash] [--columns N] [f]
-                                            draw a graph (default --text)
-  ligament normalize [file]                 one graph's canonical mermaid
-  ligament hash [file]                      one graph's content hash and what it is
-  ligament fences [file]                    which parts of messages are graphs
-  ligament lineage --freeze [file]          write each version's label and parent
-  ligament lineage --mend [file]            number a canvas send as it is sent
-  ligament lineage --carry [file]           what a compaction keeps of every graph
-  ligament lineage --list [file]            every version in a conversation
-  ligament lineage --show [file]            the version a word names, and what
-                                            the model is told of it
-  ligament lineage --fill [file]            the prompt a canvas send becomes
-  ligament canvas [--listen PATH] [--svg [--cell-aspect A] | --runs] [--fit N] [f]
-                                            a canvas that stays alive: input
-                                            posted to a socket at PATH, frames
-                                            to stdout. With no PATH, the socket
-                                            is in a directory it makes, and
-                                            says: `listening <path>`
-  ligament look                             ligament's own colours in a theme
-  ligament version [--mod V]                this engine's version, and for a mod
-                                            of another what to update: `note …`
-
-render, canvas and look also take how a drawing looks:
-  --theme dark|light   the palette (default dark); a host says which, since
-                       nothing here can see a terminal's background
-  --max-label N        the longest line of a label before it wraps (default
-                       18), held to 6 through 80
-  --panel, --no-panel  fill the drawing's own background or leave the
-                       terminal's: on for render, off for canvas
-
-canvas also takes the keys that do each thing on it, where its host's differ:
-  --bind ACTION=K,K    the keys for an action from then on, the first the one
-                       a person is told of; none after the `=` for no key.
-                       Given once for each action to change. A desktop that
-                       keeps tab and holds enter back after a letter says
-                       `--bind select-next= --bind save-name=ctrl+s,enter`.
-                       The actions: add, connect, reverse, group, rename,
-                       save-name, cancel, detail, remove, undo, redo, send,
-                       close, keys, select-next
-
-reads stdin when no file is given.
-  render     takes the native JSON graph, or mermaid flowchart or state
-             diagram source
-  normalize  the same, and answers the one spelling that graph has
-  hash       the same, and answers two lines: `hash <g…>` and `about <line>`,
-             and a third, `left <what> · <what>`, when mermaid it could not
-             read was left out of the graph
-  --hash     prefixes render's output with those lines, so a caller that
-             draws a graph learns what it is without parsing it twice,
-             and with `columns <n>` when what follows is text, its width
-  --columns  the room the drawing has: one wider than that is drawn the
-             other way round as well, and the narrower kept; still too
-             wide, the graph is listed, a row a node and a row a link
-  --cells    answers text where cells cannot say the drawing: a label
-             with a character two cells wide, or a graph listed
-  fences  takes a JSON array of message texts; answers one array per text
-          of its pieces in order, { kind: prose, text } or { kind: graph,
-          fence, body, version?, parent? }, which join back to the text.
-          The version and parent are the fence's own words. Given
-          { texts, history } instead, they are the conversation's: the
-          version that holds that graph there, the one the fence names if
-          it does and otherwise the newest that does, or none
-  lineage --freeze takes { history, text }: the conversation, oldest first,
-          as [{ text, model }] (model: whether the model wrote it), and
-          a reply being stored; answers { text, links }, the reply with each
-          graph's `version=` written into its fence and its `parent=` made
-          exact; a `parent=` naming no version here is taken out and named in
-          `links`
-  lineage --mend takes { text, filled?, canvas?, again?, history }: a
-          prompt, the line and graph the canvas wrote into it, and the
-          conversation so far; answers the prompt as a JSON string with each
-          graph that names a parent here given its `version=`, and that line,
-          if still exactly as written, given the version; nothing else
-          changes. With `again`, for a prompt numbered once already, the line
-          is the one that reads `graph <version> — …`
-  lineage --list takes { history }: answers every version in the
-          conversation, in the order first drawn, as { version, parent?,
-          title?, body, about, by_assistant, end, newest }
-  lineage --show takes { history, word?, text? }: a label (login-flow@2) or
-          a graph's name alone for its newest version, or a message to read
-          for the line that names one (`graph login-flow@2 …`); answers
-          { label?, version?, skipped?, result?, deny? }: the word when it
-          has a label's shape, the version it names as --list answers one,
-          and what the `graph` tool tells the model, the version as a fence
-          or why there is none. With neither, `result` lists every version,
-          `version` is the newest that draws, and `skipped` the newer ones
-          that do not. A `text` naming no version answers {}
-  lineage --fill takes { history, emitted, opened? }: the line a canvas
-          wrote on `s`, as it wrote it, and the version it was opened from;
-          answers { text, same?, filled? }: the prompt, by label alone when
-          the conversation already holds that content as `same`, and
-          otherwise in full with the line and graph to hand --mend
-  lineage --carry takes { history, budget? }: the conversation a compaction
-          is about to replace, as for --freeze, and the bytes of message to
-          spend; answers { text, carried, dropped, note?, lead }, the message
-          to put after the summary (empty when there is nothing to carry):
-          the history, a row per version, each once, and each version nothing
-          was built on drawn with its parent and its graph's @1; those
-          versions that went in and that did not fit, oldest first; `note`,
-          what to tell whoever writes the summary, when there is a message;
-          and `lead`, how a carried message opens, by which a host knows one
-          already there
-  look    takes no source; answers `brand #rrggbb`, ligament's own colour in
-          the --theme, and `fade` with the steps from it to the fade's far
-          end, for a host that draws a version's label in words
-  canvas  takes the same source as render, and --columns/--rows for its size;
-          --fit N lays it out the way round render --columns N drew it";
+mod usage;
+use usage::USAGE;
 
 /// Steps of the fade `look` hands a host: a label is a dozen letters or two,
 /// and past this many a step is not seen.
@@ -126,13 +18,35 @@ const FADE_STEPS: u32 = 12;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "-h" || a == "--help") || args.is_empty() {
+    let Some(command) = args.first().cloned() else {
+        println!("{USAGE}");
+        return;
+    };
+    let rest = &args[1..];
+    // Help is asked for three ways, and each answers for the command it was
+    // asked of: `help render`, `render --help`, and `--help` alone for the
+    // list of them.
+    let asks_help = |a: &String| a == "-h" || a == "--help";
+    let topic = match command.as_str() {
+        "help" => rest.first(),
+        _ if rest.iter().any(asks_help) => Some(&command),
+        _ => None,
+    };
+    if asks_help(&command) || (command == "help" && topic.is_none()) {
         println!("{USAGE}");
         return;
     }
-
-    let command = args[0].clone();
-    let rest = &args[1..];
+    if let Some(topic) = topic {
+        match usage::of(topic) {
+            Some(help) => println!("{help}"),
+            None => fail(&format!("unknown command `{topic}`\n\n{USAGE}"), 2),
+        }
+        return;
+    }
+    if command == "-V" || command == "--version" {
+        println!("ligament {}", ligament::VERSION);
+        return;
+    }
     if command == "version" {
         println!("ligament {}", ligament::VERSION);
         if let Some(note) = text(rest, "--mod").and_then(|theirs| ligament::out_of_step(theirs)) {

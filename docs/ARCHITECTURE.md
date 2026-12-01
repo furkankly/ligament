@@ -71,7 +71,8 @@ One format in the middle, one layout engine, four emitters, two seams.
 | `src/canvas.rs` | a process that holds a live flow |
 | `src/input.rs` | the person's pointer and keys, handed to that flow |
 | `src/keys.rs` | which keys do what on the canvas, and a host's own bindings |
-| `src/main.rs` | the CLI: eight subcommands (`ligament --help`), and no logic of its own |
+| `src/main.rs` | the CLI: eight subcommands and `help` (`ligament --help`), and no logic of its own |
+| `src/usage.rs` | what `--help` and `help <command>` say, a row a command |
 | `mod/` | the Claude Code plugin |
 | `mod/skills/draw/` | when a graph is worth drawing, which is judgement, not code |
 
