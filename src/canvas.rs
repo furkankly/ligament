@@ -68,6 +68,7 @@ use crate::graph::{
     Direction, Edge, Error, Graph, Look, Node, UNCHANGED, fold, prefix_of, quoted, unfold,
 };
 use crate::input::Event;
+use crate::keys::read_for;
 use crate::render;
 
 /// How the canvas runs.
@@ -141,34 +142,34 @@ enum Command {
 }
 
 /// The key that starts and ends renaming the selected node.
-const EDIT_KEY: &str = "enter";
+const EDIT_KEY: &str = read_for("rename");
 
 /// The chord that gives up what is being typed, as [`line_key`] names it. `esc`
 /// does too where a host delivers it; Claude Code keeps Escape, and ctrl+c, for
 /// itself, and of the chords it does pass on this is the one free of a meaning
 /// in a shell's line: "revert".
-const GIVE_UP_KEY: &str = "ctrl+r";
+const GIVE_UP_KEY: &str = read_for("cancel");
 
 /// The keys that step back and forward through the edits, as rataflow's
 /// `undo_redo` example has them. Unbound in rataflow's keymap, and text while a
 /// name is being typed.
-const UNDO_KEY: &str = "u";
-const REDO_KEY: &str = "U";
+const UNDO_KEY: &str = read_for("undo");
+const REDO_KEY: &str = read_for("redo");
 
 /// The key that reads and edits the selected node's detail. Unbound in rataflow's
 /// keymap, and text while something is being typed.
-const DETAIL_KEY: &str = "d";
+const DETAIL_KEY: &str = read_for("detail");
 
 /// The keys that send the graph to the prompt and close the pane, which only the
 /// host can do. Decided here rather than there, since whether one is a command or
 /// a letter of a name depends on keys ahead of it the host has not yet heard the
 /// answer to: `a` then `q` in one post would close the pane.
-const SEND_KEY: &str = "s";
-const CLOSE_KEY: &str = "q";
+const SEND_KEY: &str = read_for("send");
+const CLOSE_KEY: &str = read_for("close");
 
 /// The key that adds a node. Unbound in rataflow's keymap, and text while a name
 /// is being typed.
-const ADD_KEY: &str = "a";
+const ADD_KEY: &str = read_for("add");
 
 /// Cells between a node and one added from it, room for the arrow to read as one.
 const ADD_GAP: f64 = 6.0;
@@ -178,14 +179,14 @@ const ADD_GAP: f64 = 6.0;
 ///
 /// A key because the other way in is a press on a handle, one cell of a node's
 /// border: easy to miss, and a miss drags the node instead.
-const CONNECT_KEY: &str = "e";
+const CONNECT_KEY: &str = read_for("connect");
 
 /// The key that shows every key. Unbound in rataflow's keymap, and text while a
 /// name is being typed.
-const KEYMAP_KEY: &str = "?";
+const KEYMAP_KEY: &str = read_for("keys");
 
 /// Draws a group round the selected nodes, its name open, as `a` adds a node.
-const GROUP_KEY: &str = "g";
+const GROUP_KEY: &str = read_for("group");
 
 /// The room a group keeps round what it holds, as the layout draws one: its
 /// border, then its name and a row under it above, and two cells beside.
@@ -194,7 +195,7 @@ const GROUP_PAD: (f64, f64, f64) = (3.0, 3.0, 2.0);
 /// Turns the selected edge to point the other way. An arrow drawn backwards is
 /// the commonest thing wrong with a link, and costs a delete and a new link
 /// without a key.
-const REVERSE_KEY: &str = "r";
+const REVERSE_KEY: &str = read_for("reverse");
 
 /// A blank that is no space to a wrap: the empty braille cell. A no-break space
 /// will not do, being white space to Rust, and the wrap splits on that.
@@ -880,30 +881,329 @@ fn is_edit(response: &rataflow::EventResponse) -> bool {
     })
 }
 
+/// A canvas while its pane is open: the graph as it was opened, the flow the
+/// person edits, and what is under way on it.
+struct Canvas<'a> {
+    /// The graph as written, which stays so; only its layout is turned.
+    opened: &'a Graph,
+    look: Look,
+    keys: crate::keys::Bindings,
+    flow: Flow,
+    /// The way the layout runs, which a node added follows.
+    runs: Direction,
+    titles: Titles,
+    classes: Classes,
+    as_opened: HashMap<String, Was>,
+    /// What is being typed, while something is.
+    editing: Option<Editing>,
+    /// Where a link being made by key starts, while one is.
+    connecting: Option<String>,
+    history: History,
+    columns: u16,
+    rows: u16,
+    screen: Screen,
+}
+
+impl<'a> Canvas<'a> {
+    fn open(graph: &'a Graph, options: Options) -> Result<Self, Error> {
+        let (mut flow, _, runs) =
+            render::natural_with_direction(graph, &options.look, options.fit)?;
+        let titles = Titles::of(graph);
+        let as_opened = edges_as_opened(&flow);
+        // A link being pulled is ligament's own thing and fades like one made; one
+        // that cannot land keeps rataflow's colour for a mistake.
+        flow.set_preview_style(Some(
+            rataflow::EdgePreviewStyle::default()
+                .with_valid_color(PULLED)
+                .with_no_target_color(PULLED),
+        ));
+        let history = History::new(&flow, &titles);
+        render::center(&mut flow);
+        let screen = Screen {
+            painted: String::new(),
+            picture: options.picture,
+            cell_aspect: options.cell_aspect,
+            shows_keymap: false,
+            keys: options.keys.listed(),
+            saves: options
+                .keys
+                .of("save-name")
+                .first()
+                .map_or(EDIT_KEY, String::as_str)
+                .to_string(),
+            dragged: None,
+        };
+        Ok(Self {
+            opened: graph,
+            look: options.look,
+            keys: options.keys,
+            flow,
+            runs,
+            titles,
+            classes: classes_of(graph),
+            as_opened,
+            editing: None,
+            connecting: None,
+            history,
+            columns: options.columns,
+            rows: options.rows,
+            screen,
+        })
+    }
+
+    /// Takes one line, and says whether the picture may have changed. Nothing
+    /// for the line that ends the canvas.
+    fn take(&mut self, command: Command) -> Option<bool> {
+        Some(match command {
+            Command::Quit => return None,
+            Command::Resize { columns, rows } => {
+                self.columns = columns.max(1);
+                self.rows = rows.max(1);
+                true
+            }
+            Command::Cancel => match self.editing.clone() {
+                Some(renamed) if self.edit("esc") => {
+                    self.named(&renamed);
+                    true
+                }
+                _ => false,
+            },
+            Command::Paste(text) => paste(
+                &mut self.flow,
+                &mut self.editing,
+                &self.classes,
+                &text,
+                &self.look,
+            ),
+            Command::Input(event) => self.input(event),
+        })
+    }
+
+    /// Hands a key to what is being typed, or opens it, and says whether the
+    /// key was taken.
+    fn edit(&mut self, key: &str) -> bool {
+        edit(
+            &mut self.flow,
+            &mut self.editing,
+            &mut self.titles,
+            &self.classes,
+            key,
+            &self.look,
+        )
+    }
+
+    fn named(&mut self, renamed: &Editing) {
+        named(&mut self.history, renamed, &mut self.flow, &mut self.titles);
+    }
+
+    /// What the person did, by pointer or by key, and whether the picture may
+    /// have changed.
+    ///
+    /// In the order of who a key belongs to: the host, an open keymap, a link
+    /// under way, a line being typed, the canvas's own keys, and then the flow.
+    fn input(&mut self, event: Event) -> bool {
+        // From here a key is the one its action is read by, whichever the
+        // person pressed for it.
+        let Some(event) = self.keys.bound(event, self.editing.is_some()) else {
+            return false;
+        };
+        let key = typed(&event);
+        let host_key = key.as_deref().and_then(|key| {
+            for_the_host(
+                key,
+                self.editing.is_some(),
+                &self.flow,
+                self.opened,
+                &self.titles,
+                &self.classes,
+            )
+        });
+        if let Some(line) = host_key {
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush();
+            return false;
+        }
+        // Open, the keymap covers the graph, so whatever comes next only
+        // closes it: a key or a click must not act on what the person cannot
+        // see.
+        if self.screen.shows_keymap {
+            self.screen.shows_keymap = false;
+            return true;
+        }
+        // The box a detail is typed in covers the graph, so the pointer has
+        // nothing there it could mean.
+        let is_in_box = matches!(
+            &self.editing,
+            Some(Editing {
+                target: Typing::Detail(_),
+                ..
+            })
+        );
+        if is_in_box && key.is_none() {
+            return false;
+        }
+        if let (Some(from), Some(key)) = (self.connecting.clone(), key.as_deref())
+            && self.link_key(&from, key)
+        {
+            return true;
+        }
+        // While renaming, keys are text and the graph does not see them; the
+        // pointer still belongs to the canvas. A press elsewhere while a name
+        // or a label is open keeps it, as a click away from a field does, and
+        // then is the press it was: what was typed is never lost to a click.
+        let is_press = matches!(
+            &event,
+            Event::Pointer {
+                action: crate::input::PointerAction::Down,
+                ..
+            }
+        );
+        let mut is_dirty = false;
+        if is_press
+            && let Some(open) = self.editing.clone()
+            && self.edit(EDIT_KEY)
+        {
+            self.named(&open);
+            is_dirty = true;
+        }
+        let renaming = self.editing.clone();
+        let as_text = if self.editing.is_some() {
+            line_key(&event)
+        } else {
+            key.clone()
+        };
+        if let Some(text) = as_text
+            && self.edit(&text)
+        {
+            // A rename is one step, taken when it is committed, and an add is
+            // the same step as the name it is given.
+            if let (Some(renamed), None) = (&renaming, &self.editing) {
+                self.named(renamed);
+            }
+            return true;
+        }
+        if let Some(changed) = key.as_deref().and_then(|key| self.own_key(key)) {
+            return is_dirty | changed;
+        }
+        if matches!(key.as_deref(), Some("delete" | "backspace")) {
+            dissolve_selected_groups(&mut self.flow);
+        }
+        let response = event.apply_to(&mut self.flow);
+        crate::input::settle(&mut self.flow, &response);
+        hold_to_nodes(&mut self.flow);
+        for event in response.events() {
+            match event {
+                rataflow::FlowEvent::NodeDragStarted { node_id } => {
+                    self.screen.dragged = Some(node_id.clone());
+                }
+                rataflow::FlowEvent::NodeDragEnded { .. } => {
+                    self.screen.dragged = None;
+                    regroup(&mut self.flow, &self.history.now.flow);
+                }
+                _ => {}
+            }
+        }
+        let mut is_linked = false;
+        if let Some(from) = self.connecting.clone() {
+            is_linked = follow(&mut self.flow, &from, &event, &response);
+            let is_ours = self
+                .flow
+                .edge_preview()
+                .is_some_and(|p| p.from_node_id == from);
+            if is_linked || !is_ours {
+                self.connecting = None;
+            }
+        }
+        // Mid-rename the flow holds the caret, which is no step to come back
+        // to.
+        if self.editing.is_none() && (is_linked || is_edit(&response)) {
+            self.history.record(&self.flow, &self.titles);
+        }
+        true
+    }
+
+    /// A key while a link is being made from `from`, and whether it was the
+    /// link's to take.
+    ///
+    /// A link under way takes `enter`, which would rename, and ends at any key
+    /// that edits the graph some other way, which then acts on the node the
+    /// person sees selected. The keys that move the selection or the view are
+    /// left alone: they are how its other end is found.
+    fn link_key(&mut self, from: &str, key: &str) -> bool {
+        match key {
+            EDIT_KEY => {
+                if finish_connecting(&mut self.flow, from) {
+                    self.connecting = None;
+                    self.history.record(&self.flow, &self.titles);
+                }
+                true
+            }
+            // The same key gives it up, since a host may keep `esc` for
+            // itself, as Claude Code does.
+            "esc" | CONNECT_KEY => {
+                stop_connecting(&mut self.flow, from);
+                self.connecting = None;
+                true
+            }
+            ADD_KEY | GROUP_KEY | DETAIL_KEY | UNDO_KEY | REDO_KEY | "delete" | "backspace" => {
+                self.flow.clear_edge_preview();
+                self.connecting = None;
+                false
+            }
+            _ => false,
+        }
+    }
+
+    /// A key the canvas reads itself and the flow never sees, and whether the
+    /// picture may have changed. Nothing for any other key.
+    fn own_key(&mut self, key: &str) -> Option<bool> {
+        Some(match key {
+            ADD_KEY => {
+                add(
+                    &mut self.flow,
+                    &mut self.editing,
+                    &mut self.titles,
+                    &self.classes,
+                    self.opened,
+                    self.runs,
+                    &self.look,
+                );
+                true
+            }
+            CONNECT_KEY => {
+                self.connecting = begin_connecting(&mut self.flow);
+                true
+            }
+            GROUP_KEY => group(
+                &mut self.flow,
+                &mut self.editing,
+                &mut self.titles,
+                &self.classes,
+                self.opened,
+                &self.look,
+            ),
+            REVERSE_KEY => {
+                let is_turned = reverse_selected(&mut self.flow);
+                if is_turned {
+                    self.history.record(&self.flow, &self.titles);
+                }
+                is_turned
+            }
+            KEYMAP_KEY => {
+                self.screen.shows_keymap = true;
+                true
+            }
+            UNDO_KEY => self.history.undo(&mut self.flow, &mut self.titles),
+            REDO_KEY => self.history.redo(&mut self.flow, &mut self.titles),
+            _ => return None,
+        })
+    }
+}
+
 /// Runs until a line says `quit` or the host goes away. `lines` is what
 /// [`listen`] hands over: each item the body of one request.
 pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<(), Error> {
-    // The graph stays as written, `graph` below; only its layout is turned.
-    let (mut flow, _, runs) = render::natural_with_direction(graph, &options.look, options.fit)?;
-    let mut titles = Titles::of(graph);
-    let as_opened = edges_as_opened(&flow);
-    // A link being pulled is ligament's own thing and fades like one made; one
-    // that cannot land keeps rataflow's colour for a mistake.
-    flow.set_preview_style(Some(
-        rataflow::EdgePreviewStyle::default()
-            .with_valid_color(PULLED)
-            .with_no_target_color(PULLED),
-    ));
-    let classes = classes_of(graph);
-    let mut editing: Option<Editing> = None;
-    // Where a link being made by key starts, while one is.
-    let mut connecting: Option<String> = None;
-    let mut history = History::new(&flow, &titles);
-    let mut columns = options.columns;
-    let mut rows = options.rows;
-    render::center(&mut flow);
-
-    let mut applied = 0u64;
     #[cfg(feature = "conformance")]
     let mut told = options.applied.as_ref().and_then(|path| {
         std::fs::OpenOptions::new()
@@ -912,32 +1212,11 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
             .open(path)
             .ok()
     });
-    let mut screen = Screen {
-        painted: String::new(),
-        picture: options.picture,
-        cell_aspect: options.cell_aspect,
-        shows_keymap: false,
-        keys: options.keys.listed(),
-        saves: options
-            .keys
-            .of("save-name")
-            .first()
-            .map_or(EDIT_KEY, String::as_str)
-            .to_string(),
-        dragged: None,
-    };
-    paint(
-        &mut flow,
-        &titles,
-        graph,
-        &as_opened,
-        columns,
-        rows,
-        None,
-        None,
-        &mut screen,
-    );
+    let mut canvas = Canvas::open(graph, options)?;
+    canvas.paint();
 
+    // The last line taken: a host sends again what it heard no answer to.
+    let mut applied = 0u64;
     let started_by = host();
     loop {
         let text = match lines.recv_timeout(HOST_CHECK) {
@@ -956,237 +1235,10 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
             applied = seq;
             #[cfg(feature = "conformance")]
             took.push(seq.to_string());
-            match command {
-                Command::Quit => return Ok(()),
-                Command::Resize {
-                    columns: c,
-                    rows: r,
-                } => {
-                    columns = c.max(1);
-                    rows = r.max(1);
-                }
-                Command::Cancel => {
-                    let renaming = editing.clone();
-                    if let Some(renamed) = &renaming
-                        && edit(
-                            &mut flow,
-                            &mut editing,
-                            &mut titles,
-                            &classes,
-                            "esc",
-                            &options.look,
-                        )
-                    {
-                        named(&mut history, renamed, &mut flow, &mut titles);
-                        is_dirty = true;
-                    }
-                    continue;
-                }
-                Command::Paste(text) => {
-                    if paste(&mut flow, &mut editing, &classes, &text, &options.look) {
-                        is_dirty = true;
-                    }
-                    continue;
-                }
-                Command::Input(event) => {
-                    // From here a key is the one its action is read by,
-                    // whichever the person pressed for it.
-                    let Some(event) = options.keys.bound(event, editing.is_some()) else {
-                        continue;
-                    };
-                    let host_key = typed(&event).and_then(|key| {
-                        for_the_host(&key, editing.is_some(), &flow, graph, &titles, &classes)
-                    });
-                    if let Some(line) = host_key {
-                        let mut out = std::io::stdout().lock();
-                        let _ = writeln!(out, "{line}");
-                        let _ = out.flush();
-                        continue;
-                    }
-                    // Open, the keymap covers the graph, so whatever comes next
-                    // only closes it: a key or a click must not act on what the
-                    // person cannot see.
-                    if screen.shows_keymap {
-                        screen.shows_keymap = false;
-                        is_dirty = true;
-                        continue;
-                    }
-                    // The box a detail is typed in covers the graph, so the
-                    // pointer has nothing there it could mean.
-                    let is_in_box = matches!(
-                        &editing,
-                        Some(Editing {
-                            target: Typing::Detail(_),
-                            ..
-                        })
-                    );
-                    if is_in_box && typed(&event).is_none() {
-                        continue;
-                    }
-                    // A link under way takes `enter`, which would rename, and
-                    // ends at any key that edits the graph some other way, which
-                    // then acts on the node the person sees selected. The keys
-                    // that move the selection or the view are left alone: they
-                    // are how its other end is found.
-                    if let (Some(from), Some(key)) = (connecting.clone(), typed(&event)) {
-                        match key.as_str() {
-                            EDIT_KEY => {
-                                if finish_connecting(&mut flow, &from) {
-                                    connecting = None;
-                                    history.record(&flow, &titles);
-                                }
-                                is_dirty = true;
-                                continue;
-                            }
-                            // The same key gives it up, since a host may keep
-                            // `esc` for itself, as Claude Code does.
-                            "esc" | CONNECT_KEY => {
-                                stop_connecting(&mut flow, &from);
-                                connecting = None;
-                                is_dirty = true;
-                                continue;
-                            }
-                            ADD_KEY | GROUP_KEY | DETAIL_KEY | UNDO_KEY | REDO_KEY | "delete"
-                            | "backspace" => {
-                                flow.clear_edge_preview();
-                                connecting = None;
-                            }
-                            _ => {}
-                        }
-                    }
-                    // While renaming, keys are text and the graph does not see
-                    // them; the pointer still belongs to the canvas.
-                    // A press elsewhere while a name or a label is open keeps
-                    // it, as a click away from a field does, and then is the
-                    // press it was: what was typed is never lost to a click.
-                    let is_press = matches!(
-                        &event,
-                        Event::Pointer {
-                            action: crate::input::PointerAction::Down,
-                            ..
-                        }
-                    );
-                    if is_press
-                        && let Some(open) = editing.clone()
-                        && edit(
-                            &mut flow,
-                            &mut editing,
-                            &mut titles,
-                            &classes,
-                            EDIT_KEY,
-                            &options.look,
-                        )
-                    {
-                        named(&mut history, &open, &mut flow, &mut titles);
-                        is_dirty = true;
-                    }
-                    let renaming = editing.clone();
-                    let as_text = if editing.is_some() {
-                        line_key(&event)
-                    } else {
-                        typed(&event)
-                    };
-                    if let Some(key) = as_text
-                        && edit(
-                            &mut flow,
-                            &mut editing,
-                            &mut titles,
-                            &classes,
-                            &key,
-                            &options.look,
-                        )
-                    {
-                        // A rename is one step, taken when it is committed, and
-                        // an add is the same step as the name it is given.
-                        if let (Some(renamed), None) = (&renaming, &editing) {
-                            named(&mut history, renamed, &mut flow, &mut titles);
-                        }
-                        is_dirty = true;
-                        continue;
-                    }
-                    if typed(&event).as_deref() == Some(ADD_KEY) {
-                        add(
-                            &mut flow,
-                            &mut editing,
-                            &mut titles,
-                            &classes,
-                            graph,
-                            runs,
-                            &options.look,
-                        );
-                        is_dirty = true;
-                        continue;
-                    }
-                    if typed(&event).as_deref() == Some(CONNECT_KEY) {
-                        connecting = begin_connecting(&mut flow);
-                        is_dirty = true;
-                        continue;
-                    }
-                    if typed(&event).as_deref() == Some(GROUP_KEY) {
-                        is_dirty |= group(
-                            &mut flow,
-                            &mut editing,
-                            &mut titles,
-                            &classes,
-                            graph,
-                            &options.look,
-                        );
-                        continue;
-                    }
-                    if typed(&event).as_deref() == Some(REVERSE_KEY) {
-                        if reverse_selected(&mut flow) {
-                            history.record(&flow, &titles);
-                            is_dirty = true;
-                        }
-                        continue;
-                    }
-                    if typed(&event).as_deref() == Some(KEYMAP_KEY) {
-                        screen.shows_keymap = true;
-                        is_dirty = true;
-                        continue;
-                    }
-                    if typed(&event).as_deref() == Some(UNDO_KEY) {
-                        is_dirty |= history.undo(&mut flow, &mut titles);
-                        continue;
-                    }
-                    if typed(&event).as_deref() == Some(REDO_KEY) {
-                        is_dirty |= history.redo(&mut flow, &mut titles);
-                        continue;
-                    }
-                    if matches!(typed(&event).as_deref(), Some("delete" | "backspace")) {
-                        dissolve_selected_groups(&mut flow);
-                    }
-                    let response = event.apply_to(&mut flow);
-                    crate::input::settle(&mut flow, &response);
-                    hold_to_nodes(&mut flow);
-                    for event in response.events() {
-                        match event {
-                            rataflow::FlowEvent::NodeDragStarted { node_id } => {
-                                screen.dragged = Some(node_id.clone());
-                            }
-                            rataflow::FlowEvent::NodeDragEnded { .. } => {
-                                screen.dragged = None;
-                                regroup(&mut flow, &history.now.flow);
-                            }
-                            _ => {}
-                        }
-                    }
-                    let mut is_linked = false;
-                    if let Some(from) = connecting.clone() {
-                        is_linked = follow(&mut flow, &from, &event, &response);
-                        let is_ours = flow.edge_preview().is_some_and(|p| p.from_node_id == from);
-                        if is_linked || !is_ours {
-                            connecting = None;
-                        }
-                    }
-                    // Mid-rename the flow holds the caret, which is no step to
-                    // come back to.
-                    if editing.is_none() && (is_linked || is_edit(&response)) {
-                        history.record(&flow, &titles);
-                    }
-                }
-            }
-            is_dirty = true;
+            let Some(changed) = canvas.take(command) else {
+                return Ok(());
+            };
+            is_dirty |= changed;
         }
         #[cfg(feature = "conformance")]
         if let Some(told) = &mut told {
@@ -1195,17 +1247,7 @@ pub fn run(graph: &Graph, options: Options, lines: &Receiver<String>) -> Result<
             let _ = told.write_all(line.as_bytes());
         }
         if is_dirty {
-            paint(
-                &mut flow,
-                &titles,
-                graph,
-                &as_opened,
-                columns,
-                rows,
-                editing.as_ref(),
-                connecting.as_deref(),
-                &mut screen,
-            );
+            canvas.paint();
         }
     }
 }
@@ -1500,139 +1542,147 @@ struct Screen {
     dragged: Option<String>,
 }
 
-/// Draws, and writes the frame only when it differs from the one before.
-///
-/// The host repaints in place, so an unchanged frame is a wasted write and a
-/// wasted blit; a flow has no "has anything moved" to ask instead.
-#[expect(clippy::too_many_arguments, reason = "the loop's whole state, drawn")]
-fn paint(
-    flow: &mut Flow,
-    titles: &Titles,
-    opened: &Graph,
-    was: &HashMap<String, Was>,
-    columns: u16,
-    rows: u16,
-    editing: Option<&Editing>,
-    connecting: Option<&str>,
-    screen: &mut Screen,
-) {
-    // Not under a drag: a border that stays put is what shows a node leaving.
-    if screen.dragged.is_none() {
-        fit_groups(flow);
-    }
-    // Before the handles, which take their node's border colour.
-    let changed = pending(flow, opened, titles, was);
-    let marked = show_pending(flow, opened, was, &changed);
-    reveal_selection(flow);
-    let selected = flow.nodes().find(|n| n.selected).map(|n| n.id.clone());
-    let title = selected.as_deref().and_then(|id| titles.get(id));
-    let detail = selected
-        .as_deref()
-        .and_then(|id| titles.details.get(id))
-        .map(String::as_str);
-    let edge = edge_strip(flow, titles);
-    let link = connecting.map(|from| connecting_strip(flow, titles, from));
-    let several = several_strip(flow);
-    let dropping = screen
-        .dragged
-        .as_deref()
-        .and_then(|id| dropping_strip(flow, titles, id));
-    let strip = match (title, &edge) {
-        _ if dropping.is_some() => dropping.as_ref().map(|(node, says)| render::Strip {
-            title: node,
-            detail: Some(says),
-            cut: "…",
-        }),
-        _ if link.is_some() => link.as_ref().map(|(ends, hint)| render::Strip {
-            title: ends,
-            detail: Some(hint),
-            cut: "…",
-        }),
-        _ if several.is_some() => several.as_ref().map(|(says, hint)| render::Strip {
-            title: says,
-            detail: Some(hint),
-            cut: "…",
-        }),
-        (Some(title), _) => Some(render::Strip {
-            title,
-            detail,
-            cut: "… d for the rest",
-        }),
-        (None, Some((ends, label))) => Some(render::Strip {
-            title: ends,
-            detail: Some(label),
-            cut: "…",
-        }),
-        (None, None) => None,
-    };
-    let with_detail: Vec<String> = flow
-        .nodes()
-        .filter(|n| titles.details.contains_key(&n.id))
-        .map(|n| n.id.clone())
-        .collect();
-    let mut drawing = render::in_area_with_strip(flow, columns, rows, strip, &with_detail);
-    fade_pending(&mut drawing, flow, &marked);
-    // What `s` would send, counted, in the colour the changes are drawn in.
-    let note = match changed.count() {
-        0 => None,
-        1 => Some("1 change · s sends".to_string()),
-        n => Some(format!("{n} changes · s sends")),
-    };
-    if let Some(note) = note {
-        let theme = flow.theme;
-        render::bar_note(&mut drawing, flow, &note, |along| {
-            crate::graph::fade(&theme, along)
-        });
-    }
-    if let Some(open) = editing
-        && let Typing::Detail(id) = &open.target
-    {
-        let name = titles.get(id).map_or(id.as_str(), String::as_str);
-        let title = format!(
-            " detail of {name} · {} saves · ctrl+r cancels ",
-            screen.saves
-        );
-        render::text_box(&mut drawing, flow, &title, &open.shown());
-    }
-    if screen.shows_keymap {
-        let keys: Vec<(&str, &str)> = screen
-            .keys
-            .iter()
-            .map(|(key, does)| (key.as_str(), does.as_str()))
-            .collect();
-        render::keymap(&mut drawing, flow, &keys);
-    }
-    let mode = mode_of(flow, editing.is_some(), screen.dragged.is_some());
-    // `<columns> <rows> <mode> <picture>`: packed cells, markup starting
-    // `<svg`, or rows starting `[`, neither of which base64 can.
-    let picture = match screen.picture {
-        Picture::Svg => {
-            let palette = flow.theme.palette();
-            render::svg::emit(
-                &drawing,
-                palette.text,
-                palette.canvas_bg,
-                render::svg::Fit::Fill {
-                    cell_aspect: screen.cell_aspect,
-                },
-            )
+impl Canvas<'_> {
+    /// Draws, and writes the frame only when it differs from the one before.
+    ///
+    /// The host repaints in place, so an unchanged frame is a wasted write and
+    /// a wasted blit; a flow has no "has anything moved" to ask instead.
+    fn paint(&mut self) {
+        let Self {
+            opened,
+            flow,
+            titles,
+            as_opened,
+            editing,
+            connecting,
+            columns,
+            rows,
+            screen,
+            ..
+        } = self;
+        let opened: &Graph = opened;
+        // Not under a drag: a border that stays put is what shows a node leaving.
+        if screen.dragged.is_none() {
+            fit_groups(flow);
         }
-        // A grid of cells cannot say a character two cells wide, so a frame
-        // with one, a label in Chinese or an emoji, goes as text for as long
-        // as it holds one: a host tells the two apart by how a frame starts.
-        Picture::Cells if render::cells::holds(&drawing) => render::cells::emit(&drawing).base64,
-        Picture::Runs | Picture::Cells => render::runs::emit(&drawing),
-    };
-    let area = drawing.area;
-    let frame = format!("{} {} {mode} {picture}", area.width, area.height);
-    if frame == screen.painted {
-        return;
+        // Before the handles, which take their node's border colour.
+        let changed = pending(flow, opened, titles, as_opened);
+        let marked = show_pending(flow, opened, as_opened, &changed);
+        reveal_selection(flow);
+        let selected = flow.nodes().find(|n| n.selected).map(|n| n.id.clone());
+        let title = selected.as_deref().and_then(|id| titles.get(id));
+        let detail = selected
+            .as_deref()
+            .and_then(|id| titles.details.get(id))
+            .map(String::as_str);
+        let edge = edge_strip(flow, titles);
+        let link = connecting
+            .as_deref()
+            .map(|from| connecting_strip(flow, titles, from));
+        let several = several_strip(flow);
+        let dropping = screen
+            .dragged
+            .as_deref()
+            .and_then(|id| dropping_strip(flow, titles, id));
+        let strip = match (title, &edge) {
+            _ if dropping.is_some() => dropping.as_ref().map(|(node, says)| render::Strip {
+                title: node,
+                detail: Some(says),
+                cut: "…",
+            }),
+            _ if link.is_some() => link.as_ref().map(|(ends, hint)| render::Strip {
+                title: ends,
+                detail: Some(hint),
+                cut: "…",
+            }),
+            _ if several.is_some() => several.as_ref().map(|(says, hint)| render::Strip {
+                title: says,
+                detail: Some(hint),
+                cut: "…",
+            }),
+            (Some(title), _) => Some(render::Strip {
+                title,
+                detail,
+                cut: "… d for the rest",
+            }),
+            (None, Some((ends, label))) => Some(render::Strip {
+                title: ends,
+                detail: Some(label),
+                cut: "…",
+            }),
+            (None, None) => None,
+        };
+        let with_detail: Vec<String> = flow
+            .nodes()
+            .filter(|n| titles.details.contains_key(&n.id))
+            .map(|n| n.id.clone())
+            .collect();
+        let mut drawing = render::in_area_with_strip(flow, *columns, *rows, strip, &with_detail);
+        fade_pending(&mut drawing, flow, &marked);
+        // What `s` would send, counted, in the colour the changes are drawn in.
+        let note = match changed.count() {
+            0 => None,
+            1 => Some("1 change · s sends".to_string()),
+            n => Some(format!("{n} changes · s sends")),
+        };
+        if let Some(note) = note {
+            let theme = flow.theme;
+            render::bar_note(&mut drawing, flow, &note, |along| {
+                crate::graph::fade(&theme, along)
+            });
+        }
+        if let Some(open) = editing.as_ref()
+            && let Typing::Detail(id) = &open.target
+        {
+            let name = titles.get(id).map_or(id.as_str(), String::as_str);
+            let title = format!(
+                " detail of {name} · {} saves · ctrl+r cancels ",
+                screen.saves
+            );
+            render::text_box(&mut drawing, flow, &title, &open.shown());
+        }
+        if screen.shows_keymap {
+            let keys: Vec<(&str, &str)> = screen
+                .keys
+                .iter()
+                .map(|(key, does)| (key.as_str(), does.as_str()))
+                .collect();
+            render::keymap(&mut drawing, flow, &keys);
+        }
+        let mode = mode_of(flow, editing.is_some(), screen.dragged.is_some());
+        // `<columns> <rows> <mode> <picture>`: packed cells, markup starting
+        // `<svg`, or rows starting `[`, neither of which base64 can.
+        let picture = match screen.picture {
+            Picture::Svg => {
+                let palette = flow.theme.palette();
+                render::svg::emit(
+                    &drawing,
+                    palette.text,
+                    palette.canvas_bg,
+                    render::svg::Fit::Fill {
+                        cell_aspect: screen.cell_aspect,
+                    },
+                )
+            }
+            // A grid of cells cannot say a character two cells wide, so a frame
+            // with one, a label in Chinese or an emoji, goes as text for as long
+            // as it holds one: a host tells the two apart by how a frame starts.
+            Picture::Cells if render::cells::holds(&drawing) => {
+                render::cells::emit(&drawing).base64
+            }
+            Picture::Runs | Picture::Cells => render::runs::emit(&drawing),
+        };
+        let area = drawing.area;
+        let frame = format!("{} {} {mode} {picture}", area.width, area.height);
+        if frame == screen.painted {
+            return;
+        }
+        screen.painted = frame;
+        let mut out = std::io::stdout().lock();
+        // A host reading lines wants each frame now, not when the pipe buffer fills.
+        let _ = writeln!(out, "{}", screen.painted);
+        let _ = out.flush();
     }
-    screen.painted = frame;
-    let mut out = std::io::stdout().lock();
-    // A host reading lines wants each frame now, not when the pipe buffer fills.
-    let _ = writeln!(out, "{}", screen.painted);
-    let _ = out.flush();
 }
 
 /// Turns the one selected edge to point the other way, and says whether it

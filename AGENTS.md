@@ -26,6 +26,7 @@ src/route.rs      edges routed around the nodes, from where the nodes are
 src/render/       geometry to pixels: text rows, or a packed cell grid
 src/canvas.rs     a live Flow behind a pane: lines in on a socket, frames out
 src/input.rs      the person's pointer and keys, handed to the canvas's flow
+src/keys.rs       what a key does on the canvas, and the keys bound to it
 src/main.rs       the CLI (`ligament --help`), and no logic of its own
 mod/              the Claude Code plugin; mod/skills/draw/ is when to draw
 site/             the website; its demo is recorded from the engine, never drawn

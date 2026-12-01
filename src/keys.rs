@@ -55,6 +55,33 @@ pub const ACTIONS: &[Action] = &[
     on_graph("select-next", "tab"),
 ];
 
+/// The key the canvas reads for the action `name`, so the canvas names a key
+/// nowhere but here. An action there is none of stops the build.
+pub const fn read_for(name: &str) -> &'static str {
+    let mut at = 0;
+    while at < ACTIONS.len() {
+        if is_same(ACTIONS[at].name.as_bytes(), name.as_bytes()) {
+            return ACTIONS[at].key;
+        }
+        at += 1;
+    }
+    panic!("no such action")
+}
+
+const fn is_same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < a.len() {
+        if a[at] != b[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
+
 /// What a row of the listing shows as its key.
 enum Shown {
     /// Not a key that is bound: a gesture, or keys the flow itself reads.

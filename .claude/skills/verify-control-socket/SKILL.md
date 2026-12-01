@@ -154,7 +154,7 @@ are held by the time they are answered.
 | `PostBegins`, InTurn | `posting` (578), the chain in `send` |
 | `AnswerArrives`, `AnswerLost`, Tries, Resend | `post` (775): `carried`, the `slice`, `POST_TRIES` (591) |
 | `Init` | `start` (922): `controlSeq`, `unsent`, `posting` and `listening` reset |
-| `ChildTakes`, Filter | `src/canvas.rs`: `serve` (1139), `request` (1163), `run` (837), the seq check (887), `commands` (1804) |
+| `ChildTakes`, Filter | `src/canvas.rs`: `serve` (1480), `request` (1504), `run` (1206), the seq check (1232), `commands` (2532) |
 
 **Sync commit: the one that adds this file.** The model was confirmed to
 describe the code above at that commit. Move it forward only after confirming

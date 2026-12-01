@@ -1264,6 +1264,17 @@ parent to ask after, so there the loop writes the host an empty line, which
 the host reads as nothing, and returns when the write fails: a host that is
 gone has closed the pipe (`is_hosted`).
 
+**The loop and its state.** `run` only receives: it drops a line whose number
+is not above the last applied, hands each other one to `Canvas::take`, and
+paints once after a post that changed something. `Canvas` holds everything
+else: the graph as opened, the flow, `Titles`, what is being typed
+(`editing`), where a link by key starts (`connecting`), `History`, the grid's
+size and the `Screen`. `Canvas::input` gives an event to whoever it belongs
+to, in this order: the host's keys (`for_the_host`), an open keymap, a link
+under way (`link_key`), a line being typed (`edit`), the canvas's own keys
+(`own_key`), and then the flow. Each key the canvas reads is named once, in
+`keys::ACTIONS`, and the constants here are read from it (`keys::read_for`).
+
 **Keys.** A key with no ctrl or alt is first offered to the canvas's own
 handling, then to rataflow:
 
