@@ -454,7 +454,9 @@ is a state diagram. Its one spelling:
    `state "title" as id`; a composite adds ` {`; a `diam` or `fork` adds a
    line `state id <<choice>>` or `<<fork>>`. A `[*]` is not declared.
 3. Before a composite's `}`, the transitions that touch its `[*]`, since `[*]`
-   means the composite it is written in.
+   means the composite it is written in, with a `--` before those of each
+   region after its first. Which region a state is in is not kept, so every
+   state is declared before the first `--`.
 4. Every other transition, `from --> to: label`, in the graph's order.
 5. `classDef`, then `class id name`, `style id …`, and each detail as a note
    over three lines (`note right of id`, the text, `end note`), the one form
@@ -465,8 +467,10 @@ holds what a state diagram cannot say: an edge that is undirected, two-way,
 dotted, thick or coloured; a shape other than `diam`, `fork` or a `[*]`'s; a
 label with a space at either end; a start with nothing leaving it or an end
 with nothing entering; a node shaped `start` or `stop` that is not the `[*]`
-the reader would make (id `<scope>_start`, title `●`, in that scope, no class,
-detail or colour); or a `[*]` tied to a state outside its composite, which
+the reader would make (id `<scope>_start`, or `<scope>_start2` and on for a
+later region, title `●`, in that scope, no class, detail or colour); a `[*]`
+tied to a `[*]` of another region; or a `[*]` tied to a state outside its
+composite, which
 mermaid would move inside. Every shape is one a flowchart's `@{ shape: }`
 knows, so the flowchart reads back too. A canvas makes plain states and
 directed transitions, so an edit falls back only by touching a `[*]`:

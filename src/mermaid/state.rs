@@ -23,9 +23,10 @@
 //! state are its detail, a node here having one line to show and one place for
 //! the rest.
 //!
-//! What has no place in a graph: `--`, which mermaid draws as a line between
-//! regions that run at once, and a note tied to no state. The states either
-//! side of a `--` are all drawn, each region with a start and end of its own.
+//! What has no place in a graph: a note tied to no state, and which region a
+//! state is in. `--`, which mermaid draws as a line between regions that run
+//! at once, is kept only as far as a `[*]` goes: the states either side of it
+//! are all drawn, and each region has a start and an end of its own.
 
 use super::{Later, Parsed, Token, declare, encode, finish, read_styling, unquote};
 use crate::graph::{Diagram, Direction, Edge, Error, Graph, Node};
@@ -413,20 +414,31 @@ fn describe(graph: &mut Graph, reader: &mut Reader, id: &str, text: String) {
     }
 }
 
-/// Whether a node is the `[*]` the reader makes for its composite, and which:
-/// the id, title and shape it gives one, and nothing a `[*]` cannot carry.
-fn pseudo_of(graph: &Graph, node: &Node) -> Option<&'static str> {
+/// Whether a node is a `[*]` the reader makes for its composite, and which:
+/// its side, and the region it stands in, counted from 0. It has the id,
+/// title and shape the reader gives one, and nothing a `[*]` cannot carry.
+fn pseudo_of(graph: &Graph, node: &Node) -> Option<(&'static str, usize)> {
     let scope = node.parent.as_deref().unwrap_or("root");
-    let side = match (node.shape.as_deref(), node.title.as_str()) {
-        (Some("start"), START) if node.id == format!("{scope}_start") => START,
-        (Some("stop"), END) if node.id == format!("{scope}_end") => END,
+    let (side, word) = match (node.shape.as_deref(), node.title.as_str()) {
+        (Some("start"), START) => (START, "start"),
+        (Some("stop"), END) => (END, "end"),
         _ => return None,
+    };
+    let numbered = node.id.strip_prefix(scope)?.strip_prefix('_')?;
+    // The number as `endpoint` writes it: none for a first region, and from
+    // 2 for the ones after.
+    let region = match numbered.strip_prefix(word)? {
+        "" => 0,
+        number => {
+            let nth: usize = number.parse().ok().filter(|nth| *nth >= 2)?;
+            (nth.to_string() == number).then_some(nth - 1)?
+        }
     };
     let is_bare = node.class.is_none()
         && node.detail.is_none()
         && node.paint.is_empty()
         && !graph.is_group(&node.id);
-    is_bare.then_some(side)
+    is_bare.then_some((side, region))
 }
 
 /// Writes `graph` as a state diagram, or nothing when a state diagram cannot
@@ -434,8 +446,9 @@ fn pseudo_of(graph: &Graph, node: &Node) -> Option<&'static str> {
 ///
 /// In the one spelling [`parse`] reads back as the text it came from, which
 /// the graph's hash rests on: states declared in nesting order, each
-/// composite closing on the transitions that touch its `[*]`, then every
-/// other transition, classes, styles and notes.
+/// composite closing on the transitions that touch its `[*]`, a `--` before
+/// those of each region after its first, then every other transition,
+/// classes, styles and notes.
 ///
 /// What a state diagram cannot say: an edge that is undirected, two-way,
 /// dotted, thick or coloured; a shape other than a choice or a fork; a start
@@ -444,7 +457,8 @@ fn pseudo_of(graph: &Graph, node: &Node) -> Option<&'static str> {
 pub(super) fn write(graph: &Graph) -> Option<String> {
     let edges = graph.edges();
     let node = |id: &str| graph.nodes.iter().find(|n| n.id == id);
-    let pseudo = |id: &str| node(id).and_then(|n| pseudo_of(graph, n));
+    let pseudo = |id: &str| node(id).and_then(|n| pseudo_of(graph, n).map(|(side, _)| side));
+    let region = |id: &str| node(id).and_then(|n| pseudo_of(graph, n).map(|(_, region)| region));
     let is_within = |id: &str, group: &str| {
         let mut at = node(id).and_then(|n| n.parent.as_deref());
         // A walk longer than the graph has met a cycle, which `check` refuses.
@@ -468,9 +482,9 @@ pub(super) fn write(graph: &Graph) -> Option<String> {
             return None;
         }
     }
-    // The composite each transition is written in: the one whose `[*]` it
-    // touches, since a `[*]` means the composite it stands in.
-    let mut scopes: Vec<Option<&str>> = Vec::with_capacity(edges.len());
+    // The composite each transition is written in, and the region of it: the
+    // ones whose `[*]` it touches, since a `[*]` means where it stands.
+    let mut scopes: Vec<(Option<&str>, usize)> = Vec::with_capacity(edges.len());
     for e in &edges {
         let is_plain = e.directed && !e.two_way && e.stroke.is_none() && e.paint.is_empty();
         let is_labelled = e
@@ -481,13 +495,14 @@ pub(super) fn write(graph: &Graph) -> Option<String> {
         {
             return None;
         }
-        let scope_of = |id: &str| pseudo(id).map(|_| node(id).and_then(|n| n.parent.as_deref()));
+        let scope_of =
+            |id: &str| region(id).map(|at| (node(id).and_then(|n| n.parent.as_deref()), at));
         let scope = match (scope_of(&e.from), scope_of(&e.to)) {
             (Some(from), Some(to)) if from != to => return None,
             (Some(scope), _) | (None, Some(scope)) => scope,
-            (None, None) => None,
+            (None, None) => (None, 0),
         };
-        if let Some(group) = scope {
+        if let (Some(group), _) = scope {
             let is_inside = |id: &str| pseudo(id).is_some() || is_within(id, group);
             if !is_inside(&e.from) || !is_inside(&e.to) {
                 return None;
@@ -497,15 +512,30 @@ pub(super) fn write(graph: &Graph) -> Option<String> {
     }
 
     let end = |id: &str| if pseudo(id).is_some() { "[*]" } else { id }.to_string();
+    // A scope's transitions, region by region. A region none of them is in
+    // still has its `--`, which is what numbers the ones after it.
     let transitions = |out: &mut String, scope: Option<&str>, pad: &str| {
-        for (e, _) in edges.iter().zip(&scopes).filter(|(_, s)| **s == scope) {
-            let label = e.label.as_deref().map(|l| format!(": {}", encode(l)));
-            out.push_str(&format!(
-                "{pad}{} --> {}{}\n",
-                end(&e.from),
-                end(&e.to),
-                label.unwrap_or_default()
-            ));
+        let within = || scopes.iter().filter(|(s, _)| *s == scope);
+        let Some(last) = within().map(|(_, region)| *region).max() else {
+            return;
+        };
+        for region in 0..=last {
+            if region > 0 {
+                out.push_str(&format!("{pad}--\n"));
+            }
+            for (e, _) in edges
+                .iter()
+                .zip(&scopes)
+                .filter(|(_, s)| **s == (scope, region))
+            {
+                let label = e.label.as_deref().map(|l| format!(": {}", encode(l)));
+                out.push_str(&format!(
+                    "{pad}{} --> {}{}\n",
+                    end(&e.from),
+                    end(&e.to),
+                    label.unwrap_or_default()
+                ));
+            }
         }
     };
 
@@ -825,6 +855,43 @@ mod tests {
         let back = whole(&written).unwrap();
         assert_eq!(back.to_mermaid(), written);
         assert_eq!(back.hash_of(), graph.hash_of());
+    }
+
+    #[test]
+    fn regions_go_out_with_their_own_starts_and_read_back_the_same() {
+        let graph = whole(
+            "stateDiagram-v2\n  state Both {\n    [*] --> a\n    a --> [*]\n    --\n    \
+             c --> d\n    --\n    [*] --> b: go\n    b --> [*]\n  }\n  [*] --> Both\n",
+        )
+        .unwrap();
+        let written = graph.to_mermaid();
+        assert_eq!(
+            written,
+            "stateDiagram-v2\n    direction TB\n    state Both {\n        a\n        c\n        \
+             d\n        b\n        [*] --> a\n        a --> [*]\n        --\n        --\n        \
+             [*] --> b: go\n        b --> [*]\n    }\n    c --> d\n    [*] --> Both\n"
+        );
+        let back = whole(&written).unwrap();
+        assert_eq!(back.to_mermaid(), written);
+        assert_eq!(back.hash_of(), graph.hash_of());
+    }
+
+    /// The reader and the writer are held to each other: a diagram one of
+    /// these tests reads whole is one the writer can say.
+    #[test]
+    fn every_diagram_read_here_goes_out_as_a_state_diagram() {
+        let regions =
+            "stateDiagram-v2\n  state Both {\n    [*] --> a\n    --\n    [*] --> b\n  }\n";
+        let nested = "stateDiagram-v2\n  [*] --> Active\n  state Active {\n    [*] --> x\n    \
+                      state Inner {\n      [*] --> y\n      --\n      [*] --> z\n      z --> [*]\n    }\n  }\n";
+        for source in [DOOR, regions, nested] {
+            let graph = whole(source).unwrap();
+            let written = graph.to_mermaid();
+            assert!(written.contains("stateDiagram-v2"), "{written}");
+            let back = whole(&written).unwrap();
+            assert_eq!(back.to_mermaid(), written);
+            assert_eq!(back.hash_of(), graph.hash_of());
+        }
     }
 
     #[test]
