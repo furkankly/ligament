@@ -33,11 +33,15 @@ jobs:
           - target: aarch64-unknown-linux-musl
             os: ubuntu-latest
             cross: true
+          # Both on an Intel machine, the Apple-silicon binary cross-compiled
+          # there: `macos-latest` is Apple silicon, and a job asking for one
+          # has waited fifteen minutes and been cancelled unstarted, where the
+          # Intel pool hands a machine out at once.
           - target: x86_64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
             cross: false
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
             cross: false
           - target: x86_64-pc-windows-msvc
             os: windows-latest
