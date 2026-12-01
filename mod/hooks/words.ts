@@ -187,7 +187,7 @@ export function outOfStep(answer: { exitCode: number; stdout: string }, version:
   if (answer.exitCode !== 0) {
     return (
       `ligament: the engine is older than the mod (${version}), and they ship together: ` +
-      'update the engine with `cargo install ligament`'
+      'update the engine with `cargo install ligament` or `brew upgrade ligament`'
     )
   }
   const note = /^note (.+)$/m.exec(answer.stdout)?.[1]

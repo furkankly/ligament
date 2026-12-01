@@ -64,7 +64,7 @@ pub fn out_of_step(theirs: &str) -> Option<String> {
         version.split('.').map(|part| part.parse().ok()).collect()
     };
     let said = format!("the engine is {VERSION} and the mod {theirs}, and they ship together");
-    let engine = "update the engine with `cargo install ligament`";
+    let engine = "update the engine with `cargo install ligament` or `brew upgrade ligament`";
     let the_mod = "update the mod with `claude plugin update ligament`";
     Some(match (parts(VERSION), parts(theirs)) {
         (Some(ours), Some(theirs)) if ours < theirs => format!("{said}: {engine}"),
