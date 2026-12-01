@@ -1,2 +1,14 @@
 /target
 node_modules/
+.DS_Store
+
+# The site builds here; its plates and recording are kept.
+/site/dist
+/site/.astro
+# The intro film's master is made from the running site by `pnpm film`; only its music is kept.
+/site/film/*
+!/site/film/track.mp3
+
+# A take of the session recording, and the frames it is rendered from.
+/site/art/session/take
+/site/art/session/frames

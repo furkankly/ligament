@@ -1,0 +1,75 @@
+---
+// The canvas: what it is to change a graph by hand, and a session in which someone did.
+import Docs from "../../layouts/Docs.astro";
+---
+
+<Docs
+  title="The canvas"
+  description="/graph opens a drawing as an editor beside the conversation: drag, connect, rename, group, and send what you changed back in your next prompt."
+>
+  <header class="page-head">
+    <p class="kicker">The canvas</p>
+    <h1>An editor beside the conversation.</h1>
+    <p class="lede"><code>/graph</code> opens the newest drawing in a pane, and <code>/graph login-request-path@2</code> opens any other version. It takes the mouse and the keys, and nothing you do there reaches the model until you send it.</p>
+  </header>
+
+  <section class="take" data-arrive>
+    <video class="take-video" controls muted loop playsinline preload="metadata" poster="/ligament-demo.jpg" width="1920" height="1526">
+      <source src="/ligament-demo.mp4" type="video/mp4" />
+      <a href="/ligament-demo.mp4">The recording</a>
+    </video>
+    <p class="take-note">A recorded Claude Code session. Asked how a request gets through a small login app, Claude answers with a graph. A step is added on the canvas and sent back as <b class="label" data-label>login-request-path@2</b>, Claude builds the next version on it, and a variant is then started from the first.</p>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Mouse and keys</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <dl class="pairs keys">
+        <div><dt><kbd>drag</kbd></dt><dd>Move a node, into a group or out of one. Pull from a handle to connect two.</dd></div>
+        <div><dt><kbd>a</kbd> <kbd>e</kbd> <kbd>r</kbd></dt><dd>Add a node from the selected one, connect from it, reverse an edge.</dd></div>
+        <div><dt><kbd>enter</kbd> <kbd>d</kbd></dt><dd>Rename a node or label an edge. Read or write the detail behind a node.</dd></div>
+        <div><dt><kbd>g</kbd> <kbd>m</kbd> <kbd>del</kbd></dt><dd>Group what is selected, select several, remove.</dd></div>
+        <div><dt><kbd>u</kbd> <kbd>U</kbd></dt><dd>Undo and redo.</dd></div>
+        <div><dt><kbd>+</kbd> <kbd>-</kbd> <kbd>f</kbd></dt><dd>Zoom and fit. In a terminal the wheel zooms where the pointer is.</dd></div>
+        <div><dt><kbd>?</kbd></dt><dd>Every key, listed on the canvas itself.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Sending an edit</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p><kbd>s</kbd> puts the graph in your prompt, with one line saying what you did to it. You still press enter, so you can add a sentence of your own first.</p>
+      <div class="carry">
+        <p><b data-label>login-request-path@2</b> — added `remember me`; connected `sessions Map` to `remember me` (parent login-request-path@1)</p>
+      </div>
+      <dl class="pairs">
+        <div><dt>What the line reports</dt><dd>What you added, renamed, connected, relabelled, regrouped or removed, and what was selected. Dragging is not reported, because moving a node does not change the graph.</dd></div>
+        <div><dt>Picking an option</dt><dd>The model can draw options as nodes and ask you to choose. Select one and send.</dd></div>
+        <div><dt>Your edit is a version</dt><dd>It is numbered like any other, with the version you opened as its parent, and the model builds on it.</dd></div>
+        <div><dt>What is sent</dt><dd>The whole graph and the line. If the conversation already holds that exact graph, only the line is sent.</dd></div>
+        <div><dt>If the text is changed before sending</dt><dd>The canvas is where a graph is edited. If the mermaid in the prompt is changed anyway, it is still numbered, and the line says it was edited by hand.</dd></div>
+      </dl>
+      <p>The engine writes the line by comparing the two versions. Apart from the <code>version=</code> and <code>parent=</code> on a graph's opening line, ligament changes nothing in what you send.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>How it runs</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>Everything else the engine does is a single call: text in, a drawing out. The canvas has state that cannot be saved between calls, such as a drag in progress or the undo history, so <code>/graph</code> starts a process that holds the graph for as long as the pane is open.</p>
+      <dl class="pairs">
+        <div><dt>In</dt><dd>Numbered lines, one action each. The mod resends any line that was not acknowledged and the canvas applies each number once, so a lost reply never drops a key or repeats an undo.</dd></div>
+        <div><dt>Out</dt><dd>A new frame, sent only when the drawing has changed.</dd></div>
+        <div><dt>Speed</dt><dd>About 1 ms a key. The canvas wakes when a line arrives and does not poll.</dd></div>
+        <div><dt>Checked</dt><dd>The exchange is specified in TLA+ and <a href="/docs/design/#tested">model-checked</a> over every order of sends, retries and lost answers.</dd></div>
+      </dl>
+    </div>
+  </section>
+</Docs>

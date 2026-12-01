@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ligament's card</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+    <style>
+      /* The card a link to the page unfurls as, 1200 by 630: the sentence, and the plate caught halfway into a
+         graph. `pnpm og` photographs it. */
+      html, body { width: 1200px; height: 630px; overflow: hidden; }
+      .card { display: grid; grid-template-columns: 1fr 392px; gap: 56px; align-items: center; height: 630px; padding: 0 72px; }
+      .card-copy { display: grid; gap: 30px; }
+      .card .wordmark { font-size: 2.125rem; gap: 14px; }
+      .card h1 { max-width: 12ch; font-size: 4.5rem; line-height: 0.98; letter-spacing: -0.025em; }
+      .card-foot { font-family: var(--mono); font-size: 1.125rem; color: var(--bone-dim); max-width: none; }
+      .card-foot b { font-weight: 400; background: var(--fade); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      .card .plate { margin: 0; width: 392px; }
+      .card .plate-sheet { opacity: 1; }
+      .card .plate-graph { opacity: 1; transform: rotate(-1.2deg); }
+      .card .plate-edges path { stroke-dashoffset: 0; }
+      .card .plate-heads, .card .plate-nodes, .card .plate-labels { opacity: 1; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="card-copy">
+        <span class="wordmark">
+          <svg viewBox="0 0 32 22" width="48" height="33" aria-hidden="true"><path d="M9 6C16 6 16 16 23 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" /><rect x="1.5" y="1.5" width="9" height="9" rx="2.5" fill="var(--ground)" stroke="var(--ember)" stroke-width="2" /><rect x="21.5" y="11.5" width="9" height="9" rx="2.5" fill="var(--ground)" stroke="var(--sky)" stroke-width="2" /></svg>
+          ligament
+        </span>
+        <h1>A graph your agent draws, that you can rewire and hand back.</h1>
+        <p class="card-foot">an open-source Claude Code mod · <b>ligament.furkankly.dev</b></p>
+      </div>
+      <figure class="plate">
+        <img class="plate-sheet" src="/src/plate/knee.webp" alt="" />
+        <svg class="plate-graph" viewBox="0 0 1000 1300" aria-hidden="true">
+          <g class="plate-edges" fill="none" stroke-linecap="round">
+            <path pathLength="1" d="M415 300H340Q326 300 326 314V866Q326 880 340 880H416" />
+            <path pathLength="1" d="M500 334V840" />
+            <path pathLength="1" d="M585 300H702Q716 300 716 314V840" />
+            <path pathLength="1" d="M500 914V994" />
+          </g>
+          <g class="plate-heads">
+            <path d="M425 880l-14 -8v16z" />
+            <path d="M500 848l-8 -14h16z" />
+            <path d="M716 848l-8 -14h16z" />
+            <path d="M500 1002l-8 -14h16z" />
+          </g>
+          <g class="plate-labels">
+            <rect x="239" y="573" width="174" height="38" rx="6" /><text x="326" y="600">collateral</text>
+            <rect x="428" y="443" width="144" height="38" rx="6" /><text x="500" y="470">cruciate</text>
+            <rect x="629" y="573" width="174" height="38" rx="6" /><text x="716" y="600">collateral</text>
+            <rect x="428" y="935" width="144" height="38" rx="6" /><text x="500" y="962">patellar</text>
+          </g>
+          <g class="plate-nodes">
+            <g><rect x="415" y="268" width="170" height="64" rx="12" /><text x="500" y="311">femur</text></g>
+            <g><rect x="425" y="848" width="150" height="64" rx="12" /><text x="500" y="891">tibia</text></g>
+            <g><rect x="631" y="848" width="170" height="64" rx="12" /><text x="716" y="891">fibula</text></g>
+            <g><rect x="406" y="1002" width="188" height="64" rx="12" /><text x="500" y="1045">patella</text></g>
+          </g>
+        </svg>
+      </figure>
+    </div>
+  </body>
+</html>

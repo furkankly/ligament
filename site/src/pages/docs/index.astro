@@ -1,0 +1,83 @@
+---
+// Install: the commands, how to tell it works, and what can be set.
+import Docs from "../../layouts/Docs.astro";
+---
+
+<Docs title="Install" description="Install ligament with Cargo, Homebrew or a prebuilt binary, add the Claude Code plugin, and the four options it takes.">
+  <header class="page-head">
+    <p class="kicker">Install</p>
+    <h1>Install ligament.</h1>
+    <p class="lede">Three commands, and the next graph Claude writes is drawn in the conversation. Everything runs on your machine.</p>
+  </header>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Install</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>You need Claude Code and a <a href="https://rustup.rs">Rust toolchain</a>.</p>
+      <pre class="shell"><code>cargo install ligament
+claude plugin marketplace add furkankly/claude-plugins
+claude plugin install ligament@furkankly</code></pre>
+      <p>The first line installs the engine, the program that lays out and draws graphs. The other two install the Claude Code plugin that runs it, from <a href="https://github.com/furkankly/claude-plugins">the marketplace</a> that lists it.</p>
+      <p>Without a Rust toolchain, the engine is installed one of these ways in place of the first line:</p>
+      <dl class="pairs">
+        <div><dt>Homebrew</dt><dd><code>brew install furkankly/tap/ligament</code>, on macOS and Linux.</dd></div>
+        <div><dt>A prebuilt binary</dt><dd>Every <a href="https://github.com/furkankly/ligament/releases">release</a> has archives for macOS, Linux and Windows. Unpack one and put <code>ligament</code> on your <code>PATH</code>.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Try it</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>Start Claude Code and ask how a request gets through your app, or ask for a diagram. The reply has a graph drawn in it. <code>/graph</code> opens that graph as a canvas, and <code>?</code> there lists its keys.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Options</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>Run <code>/plugin configure ligament</code> in Claude Code. All four are optional.</p>
+      <dl class="pairs">
+        <div><dt><code>binary</code></dt><dd>The engine the mod runs: a name on <code>PATH</code>, or a path. Defaults to <code>ligament</code>.</dd></div>
+        <div><dt><code>theme</code></dt><dd><code>auto</code> follows Claude Code's theme. <code>light</code> or <code>dark</code> forces one.</dd></div>
+        <div><dt><code>maxLabel</code></dt><dd>How many cells wide a label may be before it wraps, from 6 to 80. Defaults to 18.</dd></div>
+        <div><dt><code>carry</code></dt><dd>Whether a compaction adds the message that <a href="/docs/versions/">carries each graph's versions</a> over it. On by default.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Where it runs</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <dl class="pairs">
+        <div><dt>Claude Code, in a terminal</dt><dd>Drawings are in colour, and the canvas takes the mouse, the wheel and the keys.</dd></div>
+        <div><dt>The Claude desktop app</dt><dd>Graphs are drawn and the canvas works. The canvas is drawn as text there and the wheel does not zoom it, so use <kbd>+</kbd> and <kbd>-</kbd>.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>If something is off</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <dl class="pairs">
+        <div><dt>Mermaid source, no drawing</dt><dd>The mod could not run the engine. Check that <code>ligament --help</code> runs in the shell Claude Code was started from, or set <code>binary</code> to the full path.</dd></div>
+        <div><dt>A drawing with a line missing</dt><dd>That line could not be read, and it is named beside the drawing. <a href="/docs/syntax/">Syntax</a> lists what is read.</dd></div>
+        <div><dt>A list where a drawing should be</dt><dd>The graph is wider than the window. The list says how wide the window needs to be.</dd></div>
+        <div><dt>The wrong colours</dt><dd>Set <code>theme</code> to <code>light</code> or <code>dark</code>. ligament cannot detect a terminal's background colour.</dd></div>
+        <div><dt>A note that the engine and the mod differ</dt><dd>The two carry one version number and are updated together. The note says which one to update.</dd></div>
+        <div><dt>An older Claude Code</dt><dd>A mod needs Claude Code 2.1.287 or later. Check with <code>claude --version</code>.</dd></div>
+        <div><dt>Updating</dt><dd><code>cargo install ligament</code> again for the engine, or <code>brew upgrade ligament</code>, and <code>claude plugin update ligament</code> for the mod.</dd></div>
+      </dl>
+    </div>
+  </section>
+</Docs>

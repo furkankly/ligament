@@ -1,0 +1,29 @@
+---
+// A page of the docs: the list of them down the side, the page beside it, and the one before and after at its foot.
+import Base from "./Base.astro";
+import { DOCS } from "../consts";
+
+interface Props {
+  title: string;
+  description: string;
+}
+const { title, description } = Astro.props;
+const here = Astro.url.pathname.replace(/\/?$/, "/");
+const at = DOCS.findIndex((page) => page.href === here);
+const before = DOCS[at - 1], after = DOCS[at + 1];
+---
+
+<Base title={title} description={description}>
+  <div class="docs">
+    <nav class="docs-nav" aria-label="Docs">
+      {DOCS.map((page) => <a href={page.href} aria-current={page.href === here ? "page" : undefined}>{page.name}</a>)}
+    </nav>
+    <article class="docs-body">
+      <slot />
+      <p class="docs-turn">
+        {before ? <a href={before.href} rel="prev"><span>Before</span>{before.name}</a> : <span />}
+        {after && <a href={after.href} rel="next"><span>Next</span>{after.name}</a>}
+      </p>
+    </article>
+  </div>
+</Base>

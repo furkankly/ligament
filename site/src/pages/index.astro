@@ -1,0 +1,220 @@
+---
+// The first page: what ligament is, shown before it is said. The plate's bones come together as the page is
+// scrolled, are tied, and turn into the graph they always were.
+import { Image } from "astro:assets";
+import Base from "../layouts/Base.astro";
+import History from "../components/History.astro";
+import Demo from "../components/Demo.astro";
+import { REPO, STATECHART } from "../consts";
+import sheet from "../plate/knee-sheet.webp";
+import deep from "../plate/knee-deep.webp";
+import pit from "../plate/knee-pit.webp";
+import shin from "../plate/knee-shin.webp";
+import thigh from "../plate/knee-thigh.webp";
+import bands from "../plate/knee-bands.webp";
+import cap from "../plate/knee-cap.webp";
+
+// The plate's layers, from the back forward. Each is the whole plate's size with one thing drawn on it, so
+// stacked they are the engraving, and moved apart they are its parts.
+const layers = [
+  ["sheet", sheet],
+  ["pit", pit],
+  ["deep", deep],
+  ["shin", shin],
+  ["thigh", thigh],
+  ["bands", bands],
+  ["cap", cap],
+] as const;
+---
+
+<Base>
+  <section class="hero" data-scene>
+    <div class="hero-copy">
+      <h1>A graph your agent draws, that you can rewire and hand back.</h1>
+      <p class="lede">ligament is an open-source Claude Code mod. When an answer has a shape, <mark>the model says what is in it and ligament draws it</mark> in Claude Code. Open the drawing as a canvas with <code>/graph</code>, and <mark>what you change there goes back in your next prompt</mark>.</p>
+      <div class="actions">
+        <a class="button" href="/docs/">Install it</a>
+        <a class="link" href={REPO}>Read the source</a>
+      </div>
+      <div class="hero-install">
+        <pre class="shell"><code>cargo install ligament
+claude plugin marketplace add furkankly/claude-plugins
+claude plugin install ligament@furkankly</code></pre>
+        <button type="button" data-copy aria-label="Copy the install commands">Copy</button>
+      </div>
+      <p class="fine">It runs on your machine as part of Claude Code, and keeps nothing outside the conversation. MIT licensed.</p>
+    </div>
+
+    <div class="hero-track" data-track>
+      <div class="hero-stage" data-stage>
+        <div class="session">
+          <p class="bar"><svg class="claude-mark" aria-hidden="true"><use href="#claude"></use></svg>Claude Code</p>
+          <p class="session-said">what holds a knee together?</p>
+          <p class="session-reply">Four bones, and the ligaments that tie one to the next.</p>
+          <p class="session-label"><b data-label>knee@1</b> · 4 nodes, 4 edges</p>
+          <figure class="plate" aria-label="Claude's answer: the bones of a knee come together, are tied by ligaments, and turn into a node graph as you scroll">
+            <div class="plate-pane" aria-hidden="true"><pre class="drawn" data-drawing="knee"></pre></div>
+            <div class="plate-sheet">
+              {layers.map(([name, image]) => <Image class={`layer layer-${name}`} src={image} width={1000} alt="" loading="eager" />)}
+            </div>
+            <svg class="plate-graph" viewBox="0 0 1000 1300" aria-hidden="true">
+              <g class="plate-edges" fill="none" stroke-linecap="round">
+                <path pathLength="1" d="M415 300H340Q326 300 326 314V866Q326 880 340 880H416"></path>
+                <path pathLength="1" d="M500 334V840"></path>
+                <path pathLength="1" d="M585 300H702Q716 300 716 314V840"></path>
+                <path pathLength="1" d="M500 914V994"></path>
+              </g>
+              <g class="plate-heads">
+                <path d="M425 880l-14 -8v16z"></path>
+                <path d="M500 848l-8 -14h16z"></path>
+                <path d="M716 848l-8 -14h16z"></path>
+                <path d="M500 1002l-8 -14h16z"></path>
+              </g>
+              <g class="plate-labels">
+                <rect x="239" y="573" width="174" height="38" rx="6"></rect><text x="326" y="600">collateral</text>
+                <rect x="428" y="443" width="144" height="38" rx="6"></rect><text x="500" y="470">cruciate</text>
+                <rect x="629" y="573" width="174" height="38" rx="6"></rect><text x="716" y="600">collateral</text>
+                <rect x="428" y="935" width="144" height="38" rx="6"></rect><text x="500" y="962">patellar</text>
+              </g>
+              <g class="plate-nodes">
+                <g><rect x="415" y="268" width="170" height="64" rx="12"></rect><text x="500" y="311">femur</text></g>
+                <g><rect x="425" y="848" width="150" height="64" rx="12"></rect><text x="500" y="891">tibia</text></g>
+                <g><rect x="631" y="848" width="170" height="64" rx="12"></rect><text x="716" y="891">fibula</text></g>
+                <g><rect x="406" y="1002" width="188" height="64" rx="12"></rect><text x="500" y="1045">patella</text></g>
+              </g>
+            </svg>
+          </figure>
+        </div>
+        <p class="plate-caption"><span>You say what is tied to what. ligament decides where it goes.</span></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="split" id="why">
+    <div class="split-head">
+      <h2>Some answers are a graph, however they are written.</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>A lot of what you ask a coding agent is a workflow or a state machine: how a request gets through the app, what a deploy does in which order, a plan whose steps branch, which module calls which. An agent answers in prose, so <mark>you get the graph as a paragraph and draw it in your head</mark>.</p>
+      <div class="what-where">
+        <figure>
+          <figcaption>As a paragraph</figcaption>
+          <p class="wall">Every request goes through one handler. If it is not a POST, the login form is sent. If it is, the body is read and parsed and the password is checked, and what happens next depends on the result. A wrong password gets the login form again. A locked account gets a 423. A right one is recorded in the sessions map, and then a cookie is set and the page says signed in.</p>
+        </figure>
+        <figure>
+          <figcaption>As a graph</figcaption>
+          <pre class="drawn boxed small" data-drawing="first"></pre>
+        </figure>
+      </div>
+      <p>Both say the same nine things and how they connect. In the drawing you can see at once that the result has three ways out, and that two paths end at the login form.</p>
+      <p>It works in the other direction too. To change the paragraph you write another paragraph and hope it is read the way you meant. <mark>To change the graph you move one edge</mark>, and the model gets a graph back, with a line saying which edge.</p>
+    </div>
+  </section>
+
+  <section class="loop" id="loop">
+    <div class="loop-head">
+      <h2>Draw it, change it, send it back.</h2>
+      <p>An agent takes text in and gives text out. <mark>A graph you can rewire and hand back</mark> is a way to tell it something spatial without describing it.</p>
+    </div>
+    <Demo />
+    <a class="more" href="/docs/canvas/">The canvas and its keys</a>
+  </section>
+
+  <section class="split" id="line">
+    <div class="split-head">
+      <h2>The model says what. The engine decides where.</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p><mark>ligament leaves reasoning to the model and gives everything deterministic to code</mark>. A model is good at judging when prose would flatten something, and what a diagram of it should contain. It is unreliable at laying one out past a handful of nodes, numbering versions, or saying exactly what changed between two graphs. Those have one right answer, so the engine computes them, the same way every time, and each one can be tested.</p>
+      <div class="ledger">
+        <div>
+          <h3>Left to the model</h3>
+          <ul>
+            <li>Whether an answer is worth a graph</li>
+            <li>What is in it, and what each thing is called</li>
+            <li>Which earlier version it continues</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Done by the code</h3>
+          <ul>
+            <li>Where every box, line and label goes</li>
+            <li>What a version is called, and its number</li>
+            <li>The sentence saying what changed</li>
+            <li>What a compaction keeps</li>
+          </ul>
+        </div>
+      </div>
+      <p>The model is never asked for a coordinate, and the engine never decides whether a graph was warranted.</p>
+    </div>
+  </section>
+
+  <section class="split" id="reasons">
+    <div class="split-head">
+      <h2>What you can rely on.</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <dl class="pairs points">
+        <div><dt>The same source, the same picture</dt><dd>A graph holds no positions. Layout runs again on every draw, in about 3 ms, so a drawing can be rebuilt from its text anywhere. Dragging a node changes the view and not the graph.</dd></div>
+        <div><dt>A bad line doesn't break the drawing</dt><dd>If the model writes a line that can't be read, that line is skipped and reported next to the drawing. The rest is drawn as normal.</dd></div>
+        <div><dt>It always fits the window</dt><dd>A graph too wide for the window is turned on its side. If it is still too wide, it is shown as a plain list of its nodes and links, with a note saying how wide the window needs to be.</dd></div>
+        <div><dt>Nothing stored outside the conversation</dt><dd>No database, no file, no session state. Labels and history are read from the conversation itself, so what you can open is exactly what the model can see.</dd></div>
+        <div><dt>Your edit goes back whole</dt><dd>It is sent as the whole graph with one line saying what you changed, so the model has the graph in front of it and doesn't have to fetch it.</dd></div>
+        <div><dt>What changed is computed, not written by the model</dt><dd>The line saying what changed between two versions is produced by the engine, by comparing them. It uses one fixed grammar (added, renamed, connected, relabelled, regrouped, removed), and reports a change exactly when the graph's content differs.</dd></div>
+        <div><dt>Written as mermaid</dt><dd>Mermaid is the diagram text models already write, so the model has no new format to learn. Each connection is a single line, such as <code>a --&gt; b</code>, so the model can read a graph back as easily as it writes one.</dd></div>
+      </dl>
+      <p><mark>Each of these has a test that fails when it breaks</mark>: property tests, a set of graphs a model drew unasked, a TLA+ model of the canvas's messages, and scripts that drive a real Claude Code session.</p>
+      <a class="more" href="/docs/design/">The design, and how it is tested</a>
+    </div>
+  </section>
+
+  <section class="split" id="versions">
+    <div class="split-head">
+      <h2>A graph has a history.</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>Every drawing gets a label, <span class="label" data-label>login-request-path@4</span>, and names the version it was edited from, so <mark>your edits and the model's stand in one history</mark>. The model says which version it is building on. The engine numbers it.</p>
+      <History />
+      <dl class="pairs points">
+        <div><dt>Nothing is overwritten</dt><dd>Changing an old version makes a new one. Here <code>@4</code> was built on <code>@1</code>, and <code>@2</code> and <code>@3</code> are still there.</dd></div>
+        <div><dt>You and the model use the same labels</dt><dd>You open a version with <code>/graph login-request-path@2</code>. The model looks up the same version by the same label.</dd></div>
+        <div><dt>It survives a compaction</dt><dd>When a long conversation is compacted into a summary, ligament adds the history and the newest versions after it, newest first, within a budget of 20 KB. A version that doesn't fit is still listed by name and keeps its number.</dd></div>
+      </dl>
+      <a class="more" href="/docs/versions/">Versions, and what a compaction keeps</a>
+    </div>
+  </section>
+
+  <section class="loop" id="checked">
+    <div class="loop-head">
+      <h2>A model check, drawn as its states.</h2>
+      <p>One way to trust code an agent wrote is to check its design: a TLA+ model of the protocol or the flow, with every order of events tried. The result is a state machine, and <mark>ligament draws it with the states that break a rule, and the shortest path to them, in colour</mark>.</p>
+    </div>
+    <figure class="checked" data-arrive>
+      <pre class="drawn boxed" data-drawing="checked"></pre>
+      <figcaption>The messages between ligament's mod and its canvas, checked with the canvas's guard against repeats taken out. The path bordered in blue is the shortest one to the state in red, where a line is applied twice.</figcaption>
+    </figure>
+    <dl class="pairs points" data-arrive>
+      <div><dt>It reads what <code>/statechart</code> writes</dt><dd><a href={STATECHART}>pstack's <code>/statechart</code> skill</a> checks a TLA+ model and writes what it found as a state diagram. ligament draws that diagram in the conversation, and supplies the colours for its states, its broken rules and the path to each.</dd></div>
+      <div><dt>The chart is a graph like any other</dt><dd>It gets a version label and opens on the canvas with <code>/graph</code>. What you change there goes back to the model as a state diagram.</dd></div>
+      <div><dt>ligament's own canvas is checked this way</dt><dd>The messages between the mod and the canvas are modelled in TLA+. Three rules hold over every order of sends, retries and lost answers: no line is skipped, none is applied twice, and every line sent is applied. The real canvas process is then run against the model.</dd></div>
+    </dl>
+    <a class="more" href="/docs/syntax/#state-diagrams">State diagrams, and what is read from them</a>
+  </section>
+
+  <section class="close" id="film">
+    <video class="close-back" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1" data-backdrop>
+      <source src="/film/loop.mp4" type="video/mp4" />
+    </video>
+    <div class="close-copy" data-arrive>
+      <h2>Put a graph in your next conversation.</h2>
+      <div class="actions">
+        <a class="button" href="/docs/">Install it</a>
+        <button type="button" class="link" data-film>Watch the intro <span class="length">1:30</span></button>
+      </div>
+    </div>
+    <video class="film-player" controls preload="none" playsinline poster="/film/poster.jpg" width="1440" height="1080" hidden>
+      <source src="/film/ligament-intro.mp4" type="video/mp4" />
+      <a href="/film/ligament-intro.mp4">Download the video</a>
+    </video>
+  </section>
+</Base>

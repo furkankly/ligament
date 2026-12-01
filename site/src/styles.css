@@ -1,0 +1,1838 @@
+@import "@fontsource-variable/bodoni-moda/opsz.css";
+@import "@fontsource-variable/bodoni-moda/opsz-italic.css";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/400-italic.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+
+/* The whole face, not a subset: a drawing is box-drawing characters, and a subset leaves them to a fallback font
+   whose lines don't meet. */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../node_modules/jetbrains-mono/fonts/webfonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../node_modules/jetbrains-mono/fonts/webfonts/JetBrainsMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  /* A warm near-black, and bone in place of white. Ember is the colour of anything to press or follow. Sky is the
+     far end of the fade the tool draws on a version's label, and the two only meet as that fade: on a label, and on
+     a rule that ties two things. In the mark the two ends stand apart, a node each, with the tie between them. */
+  --ground: #15120f;
+  --raised: #1d1915;
+  --rule: #322b24;
+  --bone: #e9e1d0;
+  --bone-dim: #a89e8b;
+  --ember: #ff9a5c;
+  --sky: #5aa9ff;
+  --fade: linear-gradient(90deg, var(--ember), var(--sky));
+  /* The engine's own colours for a pane and a node, so a drawing on the page is the drawing in a terminal. */
+  --pane: #121212;
+  /* The plates' own colours, for what is drawn beside them in their manner: bone, the ink it is outlined in,
+     and the sanguine a ligament is tinted. */
+  --plate-bone: #f3ead6;
+  --plate-ink: #2a1c12;
+  --plate-sanguine: #cc957c;
+  --plate-sanguine-deep: #6a2a18;
+
+  --display: "Bodoni Moda Variable", "Bodoni 72", Didot, serif;
+  --body: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+
+  --page: 1240px;
+  --gutter: clamp(20px, 4vw, 48px);
+  /* A cell of the pane's dot grid: four columns by two rows of a 14px terminal. */
+  --grid: 33.6px;
+
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 32px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--bone);
+  background-color: var(--ground);
+  /* The pane's dot grid, under the whole page. */
+  background-image: radial-gradient(circle, #2a241e 1px, transparent 1.4px);
+  background-size: var(--grid) var(--grid);
+  font-family: var(--body);
+  font-size: 1.0625rem;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2 {
+  margin: 0;
+  font-family: var(--display);
+  /* A didone's hairlines thin out as its optical size goes up, and on a dark ground they vanish. So the cut meant
+     for smaller sizes is used large, with its sturdier thins. */
+  font-optical-sizing: none;
+  font-variation-settings: "opsz" 18;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: clamp(1.875rem, 3.2vw, 2.625rem);
+  line-height: 1.08;
+}
+
+p {
+  margin: 0;
+  max-width: 62ch;
+  text-wrap: pretty;
+}
+
+a {
+  color: inherit;
+  text-decoration-color: var(--ember);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.22em;
+}
+
+a:hover {
+  color: var(--ember);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ember);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+code,
+pre {
+  font-family: var(--mono);
+}
+
+code {
+  font-size: 0.88em;
+  color: var(--bone);
+}
+
+/* A command or a label in a sentence stays on one line, where the screen has the width for it. */
+@media (min-width: 561px) {
+  :not(pre) > code {
+    white-space: nowrap;
+  }
+}
+
+strong {
+  font-weight: 500;
+  color: var(--bone);
+}
+
+.skip {
+  position: absolute;
+  left: var(--gutter);
+  top: -60px;
+  z-index: 10;
+  padding: 8px 12px;
+  color: var(--ground);
+  background: var(--bone);
+}
+
+.skip:focus {
+  top: 12px;
+}
+
+/* The top of the page: the name and where to go. It scrolls away with the page. */
+.top {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 22px var(--gutter);
+}
+
+.wordmark {
+  font-variation-settings: "opsz" 18;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--display);
+  font-size: 1.5rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-decoration: none;
+}
+
+.wordmark:hover {
+  color: var(--bone);
+}
+
+.top nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 26px;
+  font-size: 0.9375rem;
+}
+
+.top nav a {
+  color: var(--bone-dim);
+  text-decoration: none;
+}
+
+.top nav a:hover,
+.top nav a[aria-current] {
+  color: var(--bone);
+}
+
+/* The page you are on is tied under, as a version's label is coloured. */
+.top nav a[aria-current] {
+  background: var(--fade) 0 100% / 100% 1.5px no-repeat;
+  padding-bottom: 3px;
+}
+
+main {
+  overflow-x: clip;
+}
+
+main > section,
+main > header {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+}
+
+/* The hero: the sentence stays put on the left while the plate, pinned on the right, turns from a joint into a
+   graph. --p is how far through that the scroll is, from 0 to 1. */
+.hero {
+  --p: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.82fr);
+  gap: clamp(32px, 6vw, 96px);
+}
+
+.hero-copy {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: min(100vh, 900px);
+  padding: 96px 0 72px;
+}
+
+.hero h1 {
+  max-width: 13ch;
+  font-size: clamp(2.75rem, 5.6vw, 4.75rem);
+  line-height: 0.98;
+  letter-spacing: -0.025em;
+}
+
+.lede {
+  margin-top: 28px;
+  max-width: 50ch;
+  font-size: 1.1875rem;
+  line-height: 1.55;
+  color: var(--bone-dim);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 28px;
+  margin-top: 36px;
+}
+
+.button {
+  /* A button and a link that looks like one are set alike. */
+  font: inherit;
+  border: 0;
+  cursor: pointer;
+  padding: 12px 22px;
+  color: var(--ground);
+  background: var(--ember);
+  border-radius: 6px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.button:hover {
+  color: var(--ground);
+  background: #ffb07f;
+}
+
+/* The install commands, where someone who has read one paragraph can already copy them. The button sits over
+   the box's corner and copies what the box holds. */
+.hero-install {
+  position: relative;
+  max-width: 50ch;
+  margin-top: 28px;
+  font-size: 1.1875rem;
+}
+
+.hero-install .shell {
+  padding-right: 72px;
+  font-size: 13px;
+}
+
+.hero-install button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 9px;
+  font: 500 12px/1.5 var(--body);
+  color: var(--bone-dim);
+  background: var(--ground);
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.hero-install button:hover,
+.hero-install button.is-done {
+  color: var(--bone);
+  border-color: var(--bone-dim);
+}
+
+@media (max-width: 520px) {
+  /* The longest command is 54 characters, which at this size is the width of a phone less its margins. */
+  .hero-install .shell {
+    padding: 34px 12px 12px;
+    font-size: 11px;
+  }
+}
+
+.fine {
+  margin-top: 18px;
+  font-size: 0.9375rem;
+  color: var(--bone-dim);
+}
+
+.hero-track {
+  height: 340vh;
+}
+
+.hero-stage {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  height: 100vh;
+  padding: 76px 0 12px;
+}
+
+/* Each part of the turn takes its own stretch of the scroll. */
+.hero-stage {
+  /* The bones come together, and are bound: the knee as a thing. */
+  --join: clamp(0, (var(--p) - 0.03) / 0.16, 1);
+  --bind: clamp(0, (var(--p) - 0.2) / 0.14, 1);
+  /* Then the same knee as a graph: its ties drawn over it, the paper gone, the engine's own drawing in its place. */
+  --tie: clamp(0, (var(--p) - 0.4) / 0.2, 1);
+  --lift: clamp(0, (var(--p) - 0.64) / 0.14, 1);
+  --leave: clamp(0, (var(--p) - 0.82) / 0.06, 1);
+  --settle: clamp(0, (var(--p) - 0.88) / 0.08, 1);
+}
+
+/* The plate is an answer in a Claude Code session, so the page says whose drawing this is before it says anything
+   about knees. */
+.session {
+  width: 100%;
+  padding-bottom: 14px;
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 1.32;
+  color: #c8c8c8;
+  background: var(--pane);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+
+.session p {
+  max-width: none;
+  margin: 0 2ch;
+}
+
+/* The top of a terminal window, and the one place Claude's own mark and colour stand. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 1ch;
+  height: 2.64em;
+  max-width: none;
+  margin: 0 0 12px !important;
+  padding: 0 2ch;
+  color: var(--bone-dim);
+  border-bottom: 1px solid var(--rule);
+}
+
+.claude-mark {
+  width: 1.2em;
+  height: 1.2em;
+  fill: #d97757;
+}
+
+.session-said {
+  color: #ffffff;
+}
+
+.session-said::before {
+  content: "❯ ";
+  color: #808080;
+}
+
+/* The answer is given as the ligaments are. */
+.session-reply {
+  padding: 1.32em 0 0.66em;
+  opacity: clamp(0, var(--bind) * 3, 1);
+}
+
+/* The round mark is the one Claude Code prints where a terminal has no record sign. A phone draws that sign as a
+   coloured emoji. */
+.session-reply::before {
+  content: "\25CF\FE0E\20";
+  color: #ffffff;
+}
+
+/* The version's label arrives with the drawing it names. */
+.session-label {
+  color: #808080;
+  opacity: var(--settle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.plate {
+  position: relative;
+  margin: 22px auto 18px;
+  width: min(100% - 10ch, (100vh - 372px) / 1.3, 540px);
+  aspect-ratio: 1000 / 1300;
+  container-type: inline-size;
+}
+
+.plate-sheet,
+.plate-graph,
+.plate-pane {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.plate-sheet {
+  opacity: calc(1 - var(--lift));
+  transform: rotate(-1.2deg);
+}
+
+/* The plate in its layers, each the whole plate's size with one thing on it. Apart they are four bones lying
+   near each other; --join brings them to where the engraving has them, and --bind draws what holds them there. */
+.layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  --apart: calc(1 - var(--join));
+}
+
+.layer-thigh {
+  transform: translateY(calc(var(--apart) * -10%)) rotate(calc(var(--apart) * -5deg));
+}
+
+.layer-shin {
+  transform: translateY(calc(var(--apart) * 8%)) rotate(calc(var(--apart) * 3deg));
+}
+
+.layer-cap {
+  transform: translate(calc(var(--apart) * 22%), calc(var(--apart) * 6%)) rotate(calc(var(--apart) * 24deg));
+}
+
+.layer-pit {
+  opacity: clamp(0, var(--join) * 4 - 3, 1);
+}
+
+.layer-deep {
+  opacity: var(--bind);
+}
+
+/* A ligament is drawn on from one bone to the other, top to bottom. */
+.layer-bands {
+  opacity: clamp(0, var(--bind) * 2, 1);
+  clip-path: inset(0 0 calc((1 - var(--bind)) * 62%) 0);
+}
+
+.plate-graph {
+  opacity: calc(1 - var(--leave));
+  /* Tilted with the sheet it is drawn over, and straight once the sheet has gone. */
+  transform: rotate(calc(-1.2deg * (1 - var(--lift))));
+  font-family: var(--mono);
+}
+
+.plate-edges path {
+  stroke: var(--ember);
+  stroke-width: 5;
+  stroke-dasharray: 1;
+  stroke-dashoffset: calc(1 - var(--tie));
+}
+
+.plate-heads {
+  fill: var(--ember);
+  opacity: clamp(0, var(--tie) * 8 - 7, 1);
+}
+
+.plate-nodes {
+  opacity: clamp(0, var(--tie) * 5, 1);
+}
+
+.plate-nodes rect {
+  fill: var(--pane);
+  stroke: var(--bone);
+  stroke-width: 3;
+}
+
+.plate-nodes text,
+.plate-labels text {
+  fill: var(--bone);
+  font-size: 34px;
+  text-anchor: middle;
+}
+
+.plate-labels {
+  opacity: clamp(0, var(--tie) * 4 - 3, 1);
+}
+
+.plate-labels rect {
+  fill: var(--pane);
+}
+
+.plate-labels text {
+  font-size: 25px;
+}
+
+/* What the engine draws for the same joint, on the page's own ground. */
+.plate-pane {
+  display: grid;
+  place-items: center;
+  opacity: var(--settle);
+}
+
+.plate-pane .drawn {
+  /* The knee is 38 columns of a face 0.6em wide, so this is the size at which it spans the plate and no more. */
+  font-size: min(100cqw / 23.4, 21px);
+}
+
+.plate-caption {
+  position: relative;
+  width: 100%;
+  height: 3.2em;
+  max-width: none;
+  font-family: var(--display);
+  font-style: italic;
+  font-size: 1.1875rem;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--bone-dim);
+}
+
+.plate-caption span {
+  position: absolute;
+  inset: 0;
+}
+
+/* The one line under the scene, said once the engine's own drawing stands there. */
+.plate-caption span {
+  opacity: clamp(0, (var(--p) - 0.87) / 0.05, 1);
+}
+
+/* A drawing: rows of text exactly as the engine gave them. The line height is the face's own, so box-drawing
+   lines meet from one row to the next. */
+.drawn,
+.source,
+.shell {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.32;
+  font-variant-ligatures: none;
+}
+
+.drawn {
+  color: #808080;
+  white-space: pre;
+}
+
+.boxed {
+  padding: 8px 12px;
+  background: var(--pane);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  overflow-x: auto;
+}
+
+.label {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* The loop: three steps beside a terminal that plays them. */
+.loop {
+  padding-top: clamp(72px, 12vh, 140px);
+}
+
+.loop-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 20px clamp(32px, 6vw, 96px);
+  align-items: end;
+  margin-bottom: 44px;
+}
+
+.loop-head p {
+  color: var(--bone-dim);
+}
+
+/* The three beats down the left and the session beside them. The pair may be wider than the page's column, a
+   session's window being a wide thing, and stands in the middle of the screen either way. */
+.loop-body {
+  --room: min(100vw - 2 * var(--gutter) - 16px, 1560px);
+  --beats: 270px;
+  --between: clamp(28px, 3vw, 48px);
+  display: grid;
+  grid-template-columns: var(--beats) auto;
+  justify-content: center;
+  align-items: start;
+  gap: 28px var(--between);
+  width: var(--room);
+  margin-inline: calc((100% - var(--room)) / 2);
+}
+
+.beats {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: beat;
+}
+
+.beat {
+  display: grid;
+  grid-template-columns: 2.2rem 1fr;
+  gap: 2px 0;
+  width: 100%;
+  padding: 16px 16px 18px 0;
+  color: var(--bone-dim);
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  font: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  counter-increment: beat;
+}
+
+.beat::before {
+  content: counter(beat) ".";
+  grid-row: span 2;
+  font-family: var(--display);
+  font-style: italic;
+  font-size: 1.375rem;
+  line-height: 1.25;
+  color: var(--bone-dim);
+}
+
+.beat strong {
+  font-size: 1.0625rem;
+  color: var(--bone-dim);
+}
+
+.beat[aria-current="step"] {
+  border-image: var(--fade) 1;
+}
+
+.beat[aria-current="step"] strong,
+.beat[aria-current="step"]::before,
+.beat:hover strong {
+  color: var(--bone);
+}
+
+.beat[aria-current="step"]::before {
+  color: var(--ember);
+}
+
+/* The session is shown whole and no larger than the window it is read in: as wide as there is room beside the
+   beats, or narrower where that would make it taller than the screen, and never set larger than a terminal's
+   own type. */
+.term-wrap {
+  --wide: calc(var(--cols) * 0.6 + 3.6);
+  position: relative;
+  container-type: inline-size;
+  width: min(var(--room) - var(--beats) - var(--between), (100vh - 240px) / (var(--rows) * 1.32 + 5) * var(--wide), 860px);
+  min-width: 0;
+}
+
+/* The terminal is always seen whole: on a narrow screen it is set smaller, never scrolled. */
+.term-scroll {
+  overflow: hidden;
+}
+
+/* A terminal as many columns wide as its recording, at whatever width it has: 0.6em is the face's advance. The
+   size is worked out inside the wrap, whose width it is measured against, and comes out a little under what the
+   width divides to, so a rounded-up letter never makes the terminal a pixel wider than its place. */
+.term-wrap {
+  --cols: 92;
+  --rows: 34;
+}
+
+.term-scroll,
+.replay {
+  --size: min(100cqw / var(--wide), 14px);
+}
+
+.term {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 1em;
+  font-family: var(--mono);
+  font-size: var(--size);
+  width: 100%;
+  line-height: 1.32;
+  font-variant-ligatures: none;
+  color: #c8c8c8;
+  background: var(--pane);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+/* The space round the screen is measured in the terminal's own type, so it shrinks with the screen on a phone. */
+.term > .bar {
+  margin-bottom: 0.86em !important;
+}
+
+/* The session's screens: rows of the terminal's own text, in the colours it had. */
+.take-screen {
+  position: relative;
+  margin: 0.66em 2ch 0;
+  overflow: hidden;
+}
+
+/* While input is being given the view moves in on where it is given, and out again after, without a jump. */
+.take-zoom {
+  position: relative;
+  transform-origin: 0 0;
+  transition: transform 0.65s cubic-bezier(0.65, 0, 0.35, 1);
+  will-change: transform;
+}
+
+.take {
+  height: calc(var(--rows) * 1.32em);
+  margin: 0;
+  white-space: pre;
+  overflow: hidden;
+  font: inherit;
+}
+
+.take > b {
+  display: block;
+  height: 1.32em;
+  font-weight: inherit;
+}
+
+.take i {
+  font-style: normal;
+}
+
+.take-screen .term-pointer {
+  left: calc(var(--x, 0) * 1ch);
+  top: calc(var(--y, 0) * 1.32em);
+}
+
+/* The conversation on the left and, once it is opened, the canvas in a pane on the right. */
+.term-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.term-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.term-log {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+  padding: 0 2ch;
+  overflow: hidden;
+}
+
+.term-log > * {
+  flex: none;
+  margin: 0 0 1.32em;
+  white-space: pre-wrap;
+}
+
+.term-log .said {
+  color: #ffffff;
+}
+
+.term-log .said::before {
+  content: "❯ ";
+  color: #808080;
+}
+
+.term-log .label-line {
+  margin-bottom: 0;
+  color: #808080;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.term-log .drawn {
+  font-size: inherit;
+}
+
+.term-prompt {
+  flex: none;
+  margin: 0 2ch;
+  padding: 0.5em 0;
+  border-block: 1px solid #3a3a3a;
+  color: #ffffff;
+  white-space: pre-wrap;
+}
+
+.term-caret {
+  color: #808080;
+}
+
+.term-prompt .dim {
+  color: #808080;
+}
+
+.term-cursor {
+  display: inline-block;
+  width: 1ch;
+  height: 1.1em;
+  vertical-align: text-bottom;
+  background: #c8c8c8;
+  animation: blink 1.1s steps(1) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+.term-pane {
+  position: relative;
+  flex: none;
+  width: calc(var(--pane) * 1ch + 4ch);
+  padding: 0 2ch;
+  border-left: 1px solid #3a3a3a;
+  overflow: hidden;
+}
+
+.term-pane[hidden] {
+  display: none;
+}
+
+.term-pane .drawn {
+  font-size: inherit;
+}
+
+/* The person's pointer, a cell at a time like the canvas hears it. */
+.term-pointer {
+  position: absolute;
+  left: calc(2ch + (var(--x, 0) + 0.5) * 1ch);
+  top: calc((var(--y, 0) + 0.5) * 1.32em);
+  width: 1.1em;
+  height: 1.1em;
+  background: var(--bone);
+  clip-path: polygon(0 0, 0 82%, 24% 62%, 42% 100%, 58% 92%, 40% 56%, 72% 56%);
+  filter: drop-shadow(0 0 1px #000);
+  transition: left 0.11s linear, top 0.11s linear;
+  opacity: 0;
+}
+
+.term-pointer.is-on {
+  opacity: 1;
+}
+
+.term-pointer.is-slow {
+  transition-duration: 0.5s;
+  transition-timing-function: ease-in-out;
+}
+
+.term-note {
+  margin-top: 14px;
+  max-width: 78ch;
+  font-size: 0.875rem;
+  color: var(--bone-dim);
+}
+
+/* Replay sits over the window's bar, where the eye already is, and fills in once the recording has run out. It
+   belongs to the wrap and not the terminal, so it stays put when a phone scrolls the terminal sideways. */
+.replay {
+  position: absolute;
+  top: 0.46em;
+  right: 1.5ch;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6ch;
+  padding: 0.2em 1.4ch;
+  color: var(--ember);
+  background: var(--pane);
+  border: 1px solid var(--ember);
+  border-radius: 999px;
+  font-family: var(--mono);
+  /* The terminal's own size, but never too small to press. */
+  font-size: max(var(--size), 11px);
+  line-height: 1.32;
+  cursor: pointer;
+}
+
+.replay svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+
+.replay:hover,
+.term-wrap.is-done .replay {
+  color: var(--ground);
+  background: var(--ember);
+}
+
+/* A section as a spread: what it is on the left, the matter on the right. */
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 24px clamp(32px, 6vw, 96px);
+  padding-top: clamp(88px, 14vh, 160px);
+}
+
+.split-head h2 {
+  position: sticky;
+  top: 40px;
+  max-width: 14ch;
+}
+
+.split-body {
+  display: grid;
+  gap: 24px;
+  min-width: 0;
+  color: var(--bone-dim);
+}
+
+.what-where {
+  display: grid;
+  gap: 20px;
+  margin: 8px 0;
+}
+
+/* A drawing stands in the middle of its box, as it does in a pane. */
+.what-where .drawn.boxed {
+  text-align: center;
+}
+
+/* Beside a paragraph, a graph is set no larger than the paragraph's own type looks. */
+#why .drawn.boxed {
+  font-size: 9.5px;
+}
+
+.what-where figure {
+  margin: 0;
+  min-width: 0;
+}
+
+.what-where figcaption {
+  margin-bottom: 8px;
+  font-family: var(--display);
+  font-style: italic;
+  font-size: 1.0625rem;
+  color: var(--bone);
+}
+
+/* The same flow as prose, set as an agent's reply would be. */
+.wall {
+  max-width: none;
+  padding: 14px 16px;
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 1.55;
+  color: #c8c8c8;
+  background: var(--pane);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+/* A drawing 83 columns wide, at the size that fits the column it is in. */
+.drawn.small {
+  font-size: 12px;
+}
+
+.source,
+.shell {
+  padding: 14px 16px;
+  color: var(--bone);
+  background: var(--raised);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  line-height: 1.55;
+  overflow-x: auto;
+}
+
+/* The carry's history rows, each hanging from its label so a long one wraps under its own text. */
+.carry {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  font-family: var(--mono);
+  font-size: 14px;
+  line-height: 1.55;
+  color: #c8c8c8;
+  background: var(--pane);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.carry p {
+  max-width: none;
+  padding-left: 2ch;
+  text-indent: -2ch;
+}
+
+/* A list as pairs: what it is on the left, what follows from it on the right, a line each. */
+.pairs {
+  margin: 0;
+}
+
+.pairs > div {
+  display: grid;
+  grid-template-columns: minmax(0, 14.5rem) minmax(0, 1fr);
+  gap: 2px 24px;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.pairs dt {
+  font-weight: 500;
+  color: var(--bone);
+}
+
+.pairs dd {
+  margin: 0;
+}
+
+/* On the first page a point is read as a sentence under its own heading, at the column's full width. Side by side
+   the sentence had a line of forty letters and the heading broke in two. */
+.pairs.points > div {
+  display: block;
+  padding: 18px 0 20px;
+}
+
+.pairs.points dt {
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.pairs.points dd {
+  max-width: 62ch;
+}
+
+/* The name: a plate across the page, and why. */
+.name {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+  gap: 24px clamp(32px, 5vw, 72px);
+  align-items: center;
+  padding-top: clamp(88px, 14vh, 160px);
+}
+
+.name-plate {
+  display: block;
+  width: 100%;
+  height: auto;
+  transform: rotate(0.8deg);
+}
+
+.name-copy {
+  display: grid;
+  gap: 18px;
+  color: var(--bone-dim);
+}
+
+.name-copy h2 {
+  color: var(--bone);
+}
+
+/* A recording of a session as it ran. */
+main > section.take {
+  padding-top: clamp(40px, 7vh, 72px);
+}
+
+.take-video {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 2052 / 1390;
+  background: var(--pane);
+  border-radius: 10px;
+}
+
+.take-note {
+  margin-top: 14px;
+  max-width: 78ch;
+  font-size: 0.875rem;
+  color: var(--bone-dim);
+}
+
+/* Two narrow figures side by side, where there is the room. */
+.pair-of-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+/* A graph listed is prose the engine wrote, so it is set as a terminal sets text. */
+.drawn.listed {
+  color: #c8c8c8;
+  font-size: 11px;
+}
+
+/* A key as the canvas draws one under its picture. */
+kbd {
+  display: inline-block;
+  padding: 0 0.6ch;
+  font-family: var(--mono);
+  font-size: 0.82em;
+  line-height: 1.6;
+  color: var(--bone);
+  background: var(--rule);
+  border-radius: 4px;
+}
+
+.pairs.keys > div {
+  grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr);
+}
+
+/* On a phone the keys take only the room they need, so what each does keeps a readable line. */
+@media (max-width: 560px) {
+  .pairs.keys > div {
+    grid-template-columns: minmax(0, 5.75rem) minmax(0, 1fr);
+    gap: 2px 14px;
+  }
+}
+
+/* The top of a page that is not the first: what it is about, said once and large. */
+.page-head {
+  display: grid;
+  gap: 22px;
+  padding-top: clamp(120px, 20vh, 200px) !important;
+}
+
+.kicker {
+  font-family: var(--mono);
+  font-size: 0.875rem;
+  background: var(--fade);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  width: fit-content;
+}
+
+.page-head h1 {
+  max-width: 16ch;
+  font-size: clamp(2.5rem, 5vw, 4.25rem);
+  line-height: 1;
+  letter-spacing: -0.025em;
+}
+
+.page-head .lede {
+  margin-top: 0;
+  max-width: 58ch;
+}
+
+/* At the foot of a part of the first page: the page that has the rest of it. */
+.more {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  margin-top: 8px;
+  color: var(--bone);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.more::after {
+  content: "";
+  width: 34px;
+  height: 1.5px;
+  background: var(--fade);
+  transition: width 0.25s;
+}
+
+.more:hover {
+  color: var(--bone);
+}
+
+.more:hover::after {
+  width: 56px;
+}
+
+/* A model check's chart: wide, so it has the page's full column, with what it shows said under it. */
+.checked {
+  margin: 0 0 36px;
+}
+
+.checked .drawn {
+  font-size: 12px;
+  text-align: center;
+}
+
+.checked figcaption {
+  max-width: 62ch;
+  margin-top: 12px;
+  font-size: 0.9375rem;
+  color: var(--bone-dim);
+}
+
+.loop > .pairs {
+  max-width: 760px;
+}
+
+.loop > .more {
+  margin-top: 28px;
+}
+
+/* The foot of a page: the next one, offered. */
+.onward {
+  display: grid;
+  gap: 6px;
+  max-width: var(--page);
+  margin: clamp(96px, 16vh, 180px) auto 0;
+  padding: 0 var(--gutter);
+  color: var(--bone-dim);
+  text-decoration: none;
+}
+
+.onward-says {
+  font-size: 0.9375rem;
+}
+
+.onward-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+  font-family: var(--display);
+  font-variation-settings: "opsz" 18;
+  font-size: clamp(2.25rem, 5vw, 3.75rem);
+  line-height: 1.05;
+  color: var(--bone);
+}
+
+.onward-name svg {
+  width: 1.1em;
+  height: 0.4em;
+  color: var(--ember);
+  transition: transform 0.25s;
+}
+
+.onward:hover .onward-name {
+  color: var(--bone);
+}
+
+.onward:hover .onward-name svg {
+  transform: translateX(10px);
+}
+
+.onward + .foot,
+main:has(.onward) + .foot {
+  margin-top: clamp(56px, 9vh, 96px);
+}
+
+/* The site's ground and the veil over it: the look of the place. A chain of engraved bones runs the length of
+   every page behind everything, tied joint by joint as the page is scrolled, and all of it is seen through one
+   soft, dark layer: near enough to make out, far enough that nothing written has to compete with it. */
+body {
+  position: relative;
+}
+
+.ground {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -2;
+  width: 100%;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.ground img {
+  position: absolute;
+  width: auto;
+  --in: 0;
+  --strong: 1;
+}
+
+/* A bone settles in from a little way off and a little turned. */
+.ground-bone {
+  transform: translate(-50%, -50%) rotate(calc(var(--turn) + (1 - var(--in)) * 14deg)) scale(calc(0.82 + var(--in) * 0.18));
+  opacity: calc(var(--in) * var(--strong) * 0.92);
+}
+
+/* A ligament is let out along its length, from the bone above to the one below. */
+.ground-band {
+  transform: translate(-50%, -50%) rotate(var(--turn));
+  clip-path: inset(0 0 calc((1 - var(--in)) * 100%) 0);
+  opacity: calc(clamp(0, var(--in) * 6, 1) * var(--strong));
+}
+
+/* A node: the box a drawing puts a thing in, in one of the two colours, over the ends of the bones that meet
+   at it. It is what makes a formation read as a graph. */
+.ground-node {
+  --in: 0;
+  --strong: 1;
+  position: absolute;
+  aspect-ratio: 1.45;
+  --ink: var(--ember);
+  border: 2.4px solid var(--ink);
+  border-radius: 28%;
+  /* Seen through the veil a hairline box is a dark gap, so a node is tinted with its colour to hold its shape. */
+  background: color-mix(in srgb, var(--ink) 34%, var(--ground));
+  transform: translate(-50%, -50%) scale(calc(0.5 + var(--in) * 0.5));
+  opacity: calc(clamp(0, var(--in) * 2.4, 1) * var(--strong));
+}
+
+.ground-node.is-sky {
+  --ink: var(--sky);
+}
+
+/* A thread from one thing to another: a hair of the tie's colour, hanging slack, drawn along its length as
+   the things it joins arrive and taken back as they go. */
+.ground-threads {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.ground-thread {
+  --in: 0;
+  fill: none;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: calc(1 - var(--in));
+  opacity: calc(var(--in) * 0.5);
+}
+
+.ground-thread.is-ember {
+  stroke: var(--ember);
+}
+
+.ground-thread.is-sky {
+  stroke: var(--sky);
+}
+
+.veil {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  /* Small things are lost under much blur: this is enough to set them back, and leaves a bone a bone. */
+  background: rgb(21 18 15 / 0.6);
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+
+/* The foot of the first page: the last thing said, over the film running silent and out of focus. The film
+   fades into the page above and below, and asked for it plays here in focus. */
+main > section.close {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  max-width: none;
+  min-height: min(110vh, 980px);
+  margin-top: 0;
+  padding: clamp(72px, 12vh, 140px) var(--gutter);
+  overflow: hidden;
+}
+
+/* The stretch of the film where the joint turns, twelve seconds on a loop, far enough out of focus to be
+   colour and movement only, and dimmed so the line over it always reads. */
+.close-back {
+  position: absolute;
+  top: 0;
+  left: -8%;
+  z-index: -1;
+  width: 116%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(28px) saturate(1.15) brightness(0.62);
+  /* The film starts from nothing at the section's very edge and thins in slowly, so it rises out of the page
+     and sinks back into it with no line where it begins. */
+  mask-image: linear-gradient(transparent, rgb(0 0 0 / 0.12) 12%, rgb(0 0 0 / 0.5) 30%, #000 46%, #000 56%, rgb(0 0 0 / 0.5) 72%, rgb(0 0 0 / 0.12) 90%, transparent);
+}
+
+.close-copy {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.close-copy h2 {
+  font-size: clamp(2.25rem, 4.6vw, 3.5rem);
+  max-width: 16ch;
+}
+
+.close-copy .actions {
+  justify-content: center;
+}
+
+button.link {
+  padding: 0;
+  font: inherit;
+  color: var(--bone);
+  background: none;
+  border: 0;
+  border-bottom: 1.5px solid var(--ember);
+  cursor: pointer;
+}
+
+/* Asked for, the film plays as large as its stretch of the page was tall, edge to edge and with no frame. */
+.film-player {
+  width: min(100%, calc(min(92vh, 820px) * 4 / 3));
+  height: auto;
+  aspect-ratio: 4 / 3;
+  background: #000;
+}
+
+/* While it plays, its stretch of the page is the film and nothing else. */
+main > section.close.is-playing {
+  min-height: 0;
+  padding: 0;
+}
+
+.film-player[hidden],
+.close.is-playing .close-copy,
+.close.is-playing .close-back {
+  display: none;
+}
+
+.close + .foot,
+main:has(.close) + .foot {
+  margin-top: 0;
+}
+
+/* Two short lists side by side: what is left to the model, and what the code does. */
+.ledger {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 clamp(20px, 3vw, 40px);
+  margin: 8px 0;
+  padding: 18px 20px 20px;
+  background: var(--pane);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.ledger h3 {
+  margin: 0 0 10px;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--ember);
+}
+
+.ledger div + div h3 {
+  color: var(--sky);
+}
+
+.ledger ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+  color: var(--bone);
+}
+
+/* Each thing is a point of its own, marked in its column's colour. */
+.ledger li {
+  position: relative;
+  padding-left: 18px;
+}
+
+.ledger li::before {
+  content: "";
+  position: absolute;
+  top: 0.56em;
+  left: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--ember);
+}
+
+.ledger div + div li::before {
+  background: var(--sky);
+}
+
+@media (max-width: 560px) {
+  .ledger {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+}
+
+/* The docs: the list of them down the side, and a page of them beside it in one column, a heading over what it
+   heads, since a page of reference is read down and not across. */
+.docs {
+  display: grid;
+  grid-template-columns: 168px minmax(0, 860px);
+  gap: clamp(32px, 6vw, 96px);
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: clamp(120px, 20vh, 200px) var(--gutter) 0;
+}
+
+.docs-nav {
+  position: sticky;
+  top: 40px;
+  align-self: start;
+  display: grid;
+  gap: 12px;
+  font-size: 0.9375rem;
+}
+
+.docs-nav a {
+  color: var(--bone-dim);
+  text-decoration: none;
+}
+
+.docs-nav a:hover,
+.docs-nav a[aria-current] {
+  color: var(--bone);
+}
+
+.docs-nav a[aria-current] {
+  background: var(--fade) 0 100% / 100% 1.5px no-repeat;
+  justify-self: start;
+  padding-bottom: 3px;
+}
+
+.docs-body > * {
+  max-width: none;
+  padding-inline: 0;
+}
+
+.docs .page-head {
+  padding-top: 0 !important;
+}
+
+.docs .split {
+  display: block;
+  padding-top: clamp(56px, 9vh, 96px);
+}
+
+.docs .split-head {
+  margin-bottom: 20px;
+}
+
+.docs-turn {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  max-width: none;
+  margin-top: clamp(72px, 12vh, 120px);
+  padding-top: 24px;
+  border-top: 1px solid var(--rule);
+}
+
+.docs-turn a {
+  display: grid;
+  gap: 4px;
+  color: var(--bone);
+  text-decoration: none;
+}
+
+.docs-turn a[rel="next"] {
+  text-align: right;
+}
+
+.docs-turn span {
+  font-size: 0.8125rem;
+  color: var(--bone-dim);
+}
+
+@media (max-width: 800px) {
+  .docs {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 40px;
+    padding-top: 132px;
+  }
+
+  .docs-nav {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 20px;
+  }
+}
+
+/* A graph's versions as a history: its name once, then a box a version, with a line to the one it was edited
+   from. The boxes stand at points of a field set in from the figure's edges, so the outer ones stay inside. */
+.history {
+  margin: 0;
+  padding: 16px 64px 60px;
+  background: var(--pane);
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+
+.history-name {
+  margin: 0 -44px 34px;
+  font: 700 0.8125rem/1.3 var(--mono);
+}
+
+.history-field {
+  position: relative;
+  max-width: 500px;
+  height: calc(var(--rows) * 104px);
+  margin: 0 auto;
+}
+
+.history svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* The field is stretched to its box, so a line keeps its weight by not scaling with it, and its dashes are then
+   counted in pixels: one dash longer than any line here, drawn back to show it. */
+.history path {
+  fill: none;
+  stroke: #8f887b;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 700;
+  stroke-dashoffset: 700;
+}
+
+.ver {
+  position: absolute;
+  transform: translate(-50%, -50%) scale(0.94);
+  opacity: 0;
+}
+
+.ver b {
+  display: block;
+  padding: 7px 13px;
+  font: 700 0.9375rem/1.3 var(--mono);
+  white-space: nowrap;
+  background: #1d1d1d;
+  border: 1.5px solid #6d675c;
+  border-radius: 9px;
+}
+
+/* The line ends in an arrowhead at the box it was drawn to. */
+.ver:not(.is-root)::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: -8px;
+  border: 5px solid transparent;
+  border-left: 8px solid #8f887b;
+  border-right: 0;
+  transform: translateY(-50%);
+}
+
+.ver i {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  font: italic 0.9375rem/1.2 var(--display);
+  color: var(--bone-dim);
+  white-space: nowrap;
+}
+
+/* The history is drawn in the order it was made: a line out to each version, then the version. */
+.is-here .history path {
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 1.6s cubic-bezier(0.3, 0, 0.6, 1) calc(var(--i) * 0.45s - 0.15s);
+}
+
+.is-here .history .ver {
+  opacity: 1;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.3s ease-out calc(var(--i) * 0.45s + 0.3s), transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) calc(var(--i) * 0.45s + 0.3s);
+}
+
+@media (max-width: 520px) {
+  .history {
+    padding-inline: 48px;
+  }
+
+  .history-name {
+    margin-inline: -32px;
+  }
+}
+
+/* The few phrases a page can be read by: set in the brighter of the two text colours, over a band of ember low on
+   the line. A link is never marked this way, so the two are not confused. */
+mark {
+  color: var(--bone);
+  background: linear-gradient(transparent 64%, rgb(255 154 92 / 0.2) 64%, rgb(255 154 92 / 0.2) 94%, transparent 94%);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* What is below the first screen arrives as it is reached. */
+[data-arrive] {
+  opacity: 0;
+  transform: translateY(22px);
+  transition: opacity 0.7s ease-out, transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+[data-arrive].is-here {
+  opacity: 1;
+  transform: none;
+}
+
+.length {
+  font-family: var(--mono);
+  font-size: 0.8em;
+  color: var(--bone-dim);
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 32px;
+  max-width: var(--page);
+  margin: clamp(96px, 16vh, 180px) auto 0;
+  padding: 28px var(--gutter) 48px;
+  border-top: 1px solid;
+  border-image: var(--fade) 1;
+  font-size: 0.9375rem;
+  color: var(--bone-dim);
+}
+
+@media (max-width: 900px) {
+  .hero,
+  .loop-head,
+  .loop-body,
+  .split,
+  .name {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .hero-copy {
+    position: static;
+    min-height: 0;
+    padding: 104px 0 8px;
+  }
+
+  .hero-track {
+    height: 300vh;
+  }
+
+  .split-head h2 {
+    position: static;
+    max-width: none;
+  }
+
+  /* On a narrow screen the beats stand over the session, which takes the width there is. */
+  .loop-body {
+    width: 100%;
+    margin-inline: 0;
+  }
+
+  .term-wrap {
+    width: min(100%, 860px);
+  }
+
+  .pairs > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .top {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .top nav {
+    justify-content: flex-start;
+    gap: 4px 18px;
+    font-size: 0.875rem;
+  }
+
+  .hero-copy {
+    padding-top: 132px;
+  }
+}
+
+/* Stillness for someone who asks for less motion, with `STILL` in src/scripts/site.ts. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .term-cursor {
+    animation: none;
+  }
+
+  .term-pointer {
+    transition: none;
+  }
+
+  [data-arrive] {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}

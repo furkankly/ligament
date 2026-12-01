@@ -1,0 +1,64 @@
+---
+// Versions: the history a graph has, and what a compaction keeps of it.
+import Docs from "../../layouts/Docs.astro";
+---
+
+<Docs
+  title="Versions"
+  description="Every drawing is a numbered version that names the one it was edited from, yours or the model's. The history lives in the conversation and survives a compaction."
+>
+  <header class="page-head">
+    <p class="kicker">Versions</p>
+    <h1>Every drawing is a numbered version.</h1>
+    <p class="lede">Each drawing gets a label, <span class="label" data-label>login-request-path@4</span>, and names the version it was edited from. You and the model use the same labels, and no version is overwritten.</p>
+  </header>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Continuing, going back, branching</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <pre class="drawn boxed" data-drawing="versions"></pre>
+      <dl class="pairs">
+        <div><dt><code>parent=login-request-path</code></dt><dd>The next version, built on the newest.</dd></div>
+        <div><dt><code>parent=login-request-path@1</code></dt><dd>A branch from an older version. Here <code>@4</code> was built on <code>@1</code>, alongside <code>@2</code> and <code>@3</code>.</dd></div>
+        <div><dt><code>s</code> on the canvas</dt><dd>Your edit, numbered like any other, with the version you opened as its parent.</dd></div>
+        <div><dt><code>/graph login-request-path@2</code></dt><dd>Opens that version. <code>/graph list</code> shows them all.</dd></div>
+        <div><dt>A resumed conversation</dt><dd>Has the same labels, because they are written in the messages themselves.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Who writes what</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>The model says which version a graph continues. The engine numbers it.</p>
+      <dl class="pairs">
+        <div><dt>The model writes</dt><dd>Only <code>parent=</code>: a graph's name to continue its newest version, or a full label to continue an exact one.</dd></div>
+        <div><dt>The engine writes</dt><dd>The version's label, into the reply when it is stored. After that the label is read from the message and never recomputed.</dd></div>
+        <div><dt>The next number</dt><dd>One past the highest the conversation holds for that graph. There is no counter for a resume to reset or for two sessions to race on.</dd></div>
+        <div><dt>A graph drawn again unchanged</dt><dd>It keeps its version. The engine compares what a graph contains, not how it is written.</dd></div>
+        <div><dt>A parent that doesn't exist</dt><dd>The <code>parent=</code> is removed and the graph starts a history of its own. Left in, the model would later read it as true.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>What a compaction keeps</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>When a long conversation is compacted into a summary, the graphs in its messages would be lost. ligament adds one message after the summary, starting with the history:</p>
+      <div class="carry" data-carry></div>
+      <dl class="pairs">
+        <div><dt>Drawn in full</dt><dd>Each version that has no later version built on it, here <span data-carried></span>, with its parent and its graph's <code>@1</code>.</dd></div>
+        <div><dt>Within 20 KB</dt><dd>The newest version always goes in, then the rest newest first. In a long history the middle rows are replaced by one row saying how many were left out.</dd></div>
+        <div><dt>What didn't fit</dt><dd>It is still listed by name and keeps its number, but it can no longer be opened. Asking for it returns a message saying so.</dd></div>
+        <div><dt>The next compaction</dt><dd>It reads this message back, so the history and its numbers carry on.</dd></div>
+      </dl>
+      <p>There is no archive outside the conversation. <a href="/docs/design/#record">Design</a> says why.</p>
+    </div>
+  </section>
+</Docs>

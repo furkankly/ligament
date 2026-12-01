@@ -1,0 +1,61 @@
+---
+// The recorded session's versions as a history: the graph's name, then a box a version, joined to the one it was
+// edited from, with who made it beneath. The versions and their parents are the session's own (art/session); only
+// the placing is done here, a column for each step from the first version and a row for each line of descent.
+import session from "../../art/session/session.json";
+import demo from "../demo.json";
+
+type Version = { version: string; parent?: string; by: string };
+const all = session.versions as Version[];
+const number = (label: string) => Number(label.slice(label.lastIndexOf("@") + 1));
+const kids = (label: string) => all.filter((one) => one.parent === label);
+const depth = (one: Version): number => { const up = all.find((other) => other.version === one.parent); return up ? depth(up) + 1 : 0; };
+
+// A version with nothing built on it takes the next row; one that was built on stands level with its first child.
+const rowOf = new Map<string, number>();
+let next = 0;
+const place = (one: Version): number => {
+  const under = kids(one.version).map(place);
+  const row = under.length ? under[0]! : next++;
+  rowOf.set(one.version, row);
+  return row;
+};
+all.filter((one) => !one.parent).forEach(place);
+
+const deep = Math.max(1, ...all.map(depth)), rows = Math.max(1, next - 1);
+const at = (one: Version) => ({ x: (depth(one) / deep) * 100, y: (rowOf.get(one.version)! / rows) * 100 });
+const faded = (label: string) => [...label].map((letter, i) => ({ letter, colour: demo.fade[Math.floor((i * demo.fade.length) / label.length)]! }));
+
+const boxes = all.map((one, i) => {
+  const who = one.by === "user" ? "you" : "Claude";
+  const cut = one.version.lastIndexOf("@");
+  const letters = faded(one.version);
+  // A version built on any but the one before it says which, since that is a branch.
+  const from = one.parent && number(one.parent) !== number(one.version) - 1 ? `, from @${number(one.parent)}` : "";
+  return { ...at(one), i, root: !one.parent, tail: letters.slice(cut), by: who + from };
+});
+const wires = all.filter((one) => one.parent).map((one, i) => {
+  const from = at(all.find((other) => other.version === one.parent)!), to = at(one);
+  const turn = (from.x + to.x) / 2;
+  return { i, d: from.y === to.y ? `M${from.x} ${from.y}H${to.x}` : `M${turn} ${from.y}V${to.y}H${to.x}` };
+});
+// The graph's name stands once over its versions, in the colours a label has up to its number.
+const first = all[0]!.version;
+const name = faded(first).slice(0, first.lastIndexOf("@"));
+const said = all.map((one) => `${one.version} by ${one.by === "user" ? "you" : "Claude"}${one.parent ? `, edited from ${one.parent}` : ""}`).join("; ");
+---
+
+<figure class="history" style={`--rows: ${rows}`} role="img" aria-label={`The versions of one graph: ${said}.`}>
+  <p class="history-name" aria-hidden="true">{name.map((l) => <span style={`color: ${l.colour}`}>{l.letter}</span>)}</p>
+  <div class="history-field" aria-hidden="true">
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+      {wires.map((wire) => <path d={wire.d} style={`--i: ${wire.i + 1}`} />)}
+    </svg>
+    {boxes.map((box) => (
+      <div class:list={["ver", { "is-root": box.root }]} style={`left: ${box.x}%; top: ${box.y}%; --i: ${box.i}`}>
+        <b>{box.tail.map((l) => <span style={`color: ${l.colour}`}>{l.letter}</span>)}</b>
+        <i>{box.by}</i>
+      </div>
+    ))}
+  </div>
+</figure>

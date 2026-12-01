@@ -1,0 +1,46 @@
+---
+title: "Canvas control socket: does every line reach the child?"
+---
+stateDiagram-v2
+  state "Legend" as legend {
+    lg0: broken
+    lg1: settled
+    lg2: moving
+    lg3: Breaks NoLineTwice
+    lg4: Path to the NoLineTwice bug
+  }
+  class lg0 pink
+  class lg1 teal
+  class lg2 yellow
+  class lg3 breaks
+  class lg4 bugPath
+  s0: nothing sent
+  s1: a post waiting its turn
+  s2: a post on its way
+  s3: child has every line
+  s4: child has every line, and the host knows
+  s5: a line was applied twice
+  [*] --> s0
+  s0 --> s1: the host sends lines
+  s1 --> s2: a post begins
+  s2 --> s3: the child takes a post and applies it
+  s3 --> s2: the host sends lines
+  s3 --> s3: a post goes unanswered
+  s3 --> s4: the answer reaches the host
+  s2 --> s1: the answer reaches the host
+  s3 --> s5: the child takes a post and applies it
+  s4 --> s1: the host sends lines
+  s2 --> s5: the child takes a post and applies it
+  classDef breaks fill:#ffecee,stroke:#e72e3b,stroke-width:2.5px,color:#cd2834
+  class s0 teal
+  class s0 bugPath
+  class s1 yellow
+  class s1 bugPath
+  class s2 yellow
+  class s2 bugPath
+  class s3 teal
+  class s3 bugPath
+  class s4 teal
+  class s5 pink
+  class s5 breaks
+  class s5 bugPath

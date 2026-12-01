@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ligament, the film</title>
+    <style>
+      /* One frame of the 4:3 film: 1440 by 1080, every scene laid over the last, and nothing moving unless seek() moves it. */
+      html, body { margin: 0; width: 1440px; height: 1080px; overflow: hidden; }
+      #stage { position: fixed; inset: 0; width: 1440px; height: 1080px; overflow: hidden; transform-origin: 50% 50%; }
+      .scene { position: absolute; inset: 0; visibility: hidden; }
+      .scene * { transition: none !important; animation: none !important; }
+      #stage p { max-width: none; margin: 0; }
+      .serif { font-family: var(--display); font-variation-settings: "opsz" 18; font-weight: 500; letter-spacing: -0.015em; }
+      .grain { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.07; mix-blend-mode: overlay; pointer-events: none; }
+      .shade { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 46%, transparent 52%, rgba(0, 0, 0, 0.5) 100%); pointer-events: none; }
+
+      /* Prose: a question, the paragraph that answers it, and the graph that was in it. */
+      .ask { position: absolute; left: 110px; top: 84px; font: 35px/1.3 var(--mono); color: #fff; }
+      .ask i { font-style: normal; color: #808080; }
+      .reply { position: absolute; left: 110px; top: 176px; width: 1230px; font: 35px/1.6 var(--mono); color: #b9b4aa; }
+      /* A thing is never broken over two lines of the paragraph, so its box can be drawn round it where it stands. */
+      .reply .n { white-space: nowrap; }
+      .chip { position: absolute; padding: 10px 20px; font: 28px/1.3 var(--mono); color: var(--bone); white-space: nowrap; transform: translate(-50%, -50%); border-radius: 12px; }
+      .chip::before { content: ""; position: absolute; inset: 0; border: 2px solid var(--bone); border-radius: 12px; background: #1d1d1d; opacity: var(--box, 0); z-index: -1; }
+      .wires { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .wires path { fill: none; stroke: #8f887b; stroke-width: 3; stroke-linejoin: round; stroke-dasharray: 1; }
+      .wires polygon { fill: #8f887b; }
+      .tag { position: absolute; padding: 1px 10px; font: 22px/1.3 var(--mono); color: var(--bone); background: var(--ground); transform: translate(-50%, -50%); }
+
+      /* A line of the story: alone in the middle of the frame, or under what is on it. */
+      .s-full, .s-low { z-index: 5; pointer-events: none; }
+      .s-full { display: grid; place-items: center; text-align: center; box-sizing: border-box; }
+      /* The leaf was made for the first cut's frame, so here it is drawn in narrower, whole: its torn sides are in
+         this frame as they are in that one. (Sliced into edges and a middle it showed a seam at each slice.) */
+      .s-full .leaf { position: absolute; left: 36px; top: 34px; width: 1368px; height: 1012px; background: url("/src/plate/leaf.webp") 0 0 / 100% 100% no-repeat; transform: rotate(-0.5deg); z-index: -1; }
+      .s-full p { text-wrap: balance; padding: 0 130px; font-size: 114px; line-height: 1.04; color: #2a1c12; }
+      .s-low p { position: absolute; left: 0; right: 0; bottom: 104px; text-align: center; font-size: 68px; line-height: 1.1; }
+
+      /* The plate, and the name. */
+      .lines { position: absolute; left: 150px; top: 330px; display: grid; gap: 40px; font-size: 96px; line-height: 1.04; }
+      /* The table the plate lies on, which the camera moves over. */
+      .world { position: absolute; inset: 0; }
+      .knee { position: absolute; inset: 0; width: 1920px; height: 1080px; }
+      .names { position: absolute; inset: 0; z-index: 2; }
+      .called { position: absolute; left: 0; top: 0; padding: 3px 11px; font: 17.3px/1.25 var(--mono); color: var(--bone); background: var(--pane); border-radius: 4px; white-space: nowrap; }
+      .far, .near { position: absolute; left: 0; right: 0; pointer-events: none; }
+      .far { top: 0; height: 400px; mask-image: linear-gradient(#000, #000 30%, transparent); }
+      .near { bottom: 0; height: 260px; mask-image: linear-gradient(transparent, #000 75%); }
+      .world img.sheet { filter: drop-shadow(9px 13px 9px rgba(28, 14, 4, 0.5)); }
+      .sheet, .over { position: absolute; left: 614px; top: 90px; width: 692px; height: 900px; }
+      .cut { position: absolute; inset: 0; width: 100%; height: 100%; }
+      .cut rect { fill: var(--pane); }
+      .over { font-family: var(--mono); }
+      .over .edges path { fill: none; stroke: var(--ember); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 1; }
+      .over .heads { fill: var(--ember); }
+      .over .nodes rect { fill: var(--pane); stroke: var(--bone); stroke-width: 3; }
+      .over .labels rect { fill: var(--pane); }
+      .over text { fill: var(--bone); font-size: 34px; text-anchor: middle; }
+      .over .labels text { font-size: 25px; }
+      .title { position: absolute; left: 0; right: 0; top: 400px; text-align: center; }
+      .title b { display: block; font-size: 190px; line-height: 1; letter-spacing: -0.025em; }
+      .title p { display: flex; justify-content: center; align-items: center; gap: 16px; margin-top: 34px !important; font: 34px/1.3 var(--mono); color: var(--bone-dim); }
+      .title p svg { width: 40px; height: 40px; fill: #d97757; }
+      .title p.by-line { margin-top: 22px !important; font-size: 28px; color: var(--bone); }
+
+      /* The loop: the recording, close to, over the three statements. */
+      #stage .term { position: absolute; left: 40px; top: 36px; width: 1360px; height: 868px; padding: 0; font-size: 12.6px; box-sizing: border-box; }
+      #stage .term .bar { font-size: 20px; height: 44px; margin-bottom: 8px !important; }
+      #stage .bar svg { width: 1.2em; height: 1.2em; }
+      #stage .take-screen { flex: 1; margin: 0; }
+      #stage .take-zoom { width: max-content; }
+      #stage .take { overflow: visible; }
+      #stage .term-pointer { left: calc((var(--x, 0) + 2.5) * 1ch); }
+      .beats3 { position: absolute; left: 0; right: 0; bottom: 56px; display: flex; justify-content: center; gap: 60px; font-size: 52px; line-height: 1; white-space: nowrap; }
+
+      /* The features: a statement over the thing itself. */
+      .claim { position: absolute; left: 90px; top: 78px; right: 90px; display: flex; flex-direction: column; gap: 22px; font-size: 78px; line-height: 1.04; }
+      .claim small { font: 31px/1.4 var(--body); letter-spacing: 0; color: var(--bone-dim); }
+      .code, .drawing { position: absolute; font: 23px/1.6 var(--mono); color: var(--bone); background: var(--raised); border: 1px solid var(--rule); border-radius: 12px; padding: 22px 26px; margin: 0; white-space: pre; font-variant-ligatures: none; }
+      .code { left: 90px; top: 452px; }
+      .drawing { right: 90px; top: 334px; padding: 14px 26px; font-size: 11.4px; line-height: 1.32; color: #808080; background: var(--pane); }
+      /* What arrives after the cut is in the colours a label has, so the eye goes to it as it comes. */
+      .aside, .claim small span { background: var(--fade); -webkit-background-clip: text; background-clip: text; color: transparent; }
+      #stage .aside { position: absolute; left: 96px; top: 892px; font-size: 50px; font-style: italic; font-weight: 400; padding: 0 6px 8px 0; }
+      .claim small span { display: inline-block; }
+      .graph-name { position: absolute; left: 96px; top: 392px; font: 700 36px/1.3 var(--mono); }
+      .wires path { stroke-width: 3; }
+      .ver { position: absolute; transform: translate(-50%, -50%); padding: 14px 30px; font: 700 46px/1.3 var(--mono); border: 2.5px solid #6d675c; border-radius: 14px; background: #1d1d1d; white-space: nowrap; }
+      #stage .ver::before { display: none; }
+      .by { position: absolute; transform: translate(-50%, 0); font-size: 34px; font-style: italic; color: var(--bone-dim); white-space: nowrap; }
+
+      /* A model check's chart, in a pane the view moves about in. */
+      .s-checked .claim small { text-wrap: balance; }
+      .s-checked .claim small span { display: block; width: fit-content; }
+      .chart { position: absolute; left: 90px; right: 90px; top: 344px; bottom: 150px; overflow: hidden; background: var(--pane); border: 1px solid var(--rule); border-radius: 12px; }
+      .chart-zoom { position: absolute; left: 0; top: 0; margin: 0; font: 12.6px/1.32 var(--mono); font-variant-ligatures: none; white-space: pre; color: #808080; transform-origin: 0 0; }
+
+      /* The end. */
+      .s-end { display: grid; place-items: center; text-align: center; }
+      .s-end svg { width: 170px; height: auto; display: block; margin: 0 auto; }
+      .s-end b { display: block; margin-top: 16px; font-size: 150px; line-height: 1; letter-spacing: -0.025em; }
+      .s-end p.serif { margin-top: 30px !important; font-size: 46px; font-style: italic; color: var(--bone-dim); }
+      .s-end p.where { margin-top: 12px !important; font: 26px/1.3 var(--mono); color: var(--bone-dim); }
+      .s-end p.site { margin-top: 48px !important; font-size: 36px; color: var(--bone); }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script type="module" src="./film.js"></script>
+  </body>
+</html>

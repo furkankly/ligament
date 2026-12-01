@@ -1,0 +1,5 @@
+{
+  "styled": "flowchart LR\n  req[request] --> auth{signed in?}\n  auth -->|yes| handler[handler]:::ours\n  auth -->|no| login[login page]:::theirs\n  handler --> db[(users db)]:::ours\n  classDef ours fill:#dbeafe,stroke:#2563eb,color:#1e3a8a\n  classDef theirs fill:#ffedd5,stroke:#ea580c,color:#7c2d12\n",
+  "grouped": "flowchart LR\n  subgraph ci [CI]\n    lint[lint]:::done --> test[test]:::doing --> build[build]\n  end\n  build --> stage[(staging)]\n  stage -.-> prod((prod))\n",
+  "states": "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Loading: fetch\n  Loading --> Ready: ok\n  Loading --> Failed: error\n  Failed --> Loading: retry\n  Ready --> [*]\n"
+}

@@ -1,0 +1,68 @@
+---
+// Using it: how a graph comes to be drawn, how to open one, and how the model reads one back.
+import Docs from "../../layouts/Docs.astro";
+---
+
+<Docs title="Using it" description="How a graph gets drawn in a Claude Code conversation, the forms of /graph, sending an edit back, and how the model looks up a version.">
+  <header class="page-head">
+    <p class="kicker">Using it</p>
+    <h1>How a graph is drawn, opened and sent back.</h1>
+    <p class="lede">A graph is drawn when the model writes one. <code>/graph</code> opens it for editing, and your edit goes back in your next prompt.</p>
+  </header>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>When a graph is drawn</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>Any fenced <code>mermaid</code> block in a message, the model's or yours, is drawn in place and labelled with its version.</p>
+      <p>The model writes one when an answer depends on how several things relate, or when you ask for a diagram. The <code>draw</code> skill, which comes with the mod, tells it when a graph helps and when a numbered list, a sentence or an indented tree is the better answer.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2><code>/graph</code></h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <dl class="pairs">
+        <div><dt><code>/graph</code></dt><dd>Opens the newest graph of the conversation as a canvas.</dd></div>
+        <div><dt><code>/graph login-request-path</code></dt><dd>Opens that graph's newest version.</dd></div>
+        <div><dt><code>/graph login-request-path@2</code></dt><dd>Opens that exact version.</dd></div>
+        <div><dt><code>/graph list</code></dt><dd>Lists every version the conversation holds, with its parent and a one-line description.</dd></div>
+        <div><dt><code>/graph path/to/file.mmd</code></dt><dd>Opens a graph from a file: mermaid, or ligament's own JSON.</dd></div>
+        <div><dt><code>/graph close</code></dt><dd>Closes the canvas. So does <kbd>q</kbd> on it.</dd></div>
+      </dl>
+      <p>Opening a second graph replaces the first. <a href="/docs/canvas/">The canvas</a> lists its keys.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Sending an edit back</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p><kbd>s</kbd> on the canvas puts the graph in your prompt, with one line saying what you changed, such as "connected <code>sessions Map</code> to <code>remember me</code>". You still press enter, so you can add a sentence of your own first.</p>
+      <p>The model can also draw options as nodes and ask you to pick one. Select it and send, and the line says which one you selected. <a href="/docs/canvas/">The canvas</a> has the details.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>How the model looks one up</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>The mod gives the model one tool, <code>graph</code>. Given a label such as <code>login-request-path@2</code>, or a graph's name for its newest version, it returns that version's mermaid. The model only needs it for an older version, since a graph that was just drawn or sent is already in the conversation.</p>
+      <p>The tool, <code>/graph</code> and <code>/graph list</code> all read the messages the model's next request is built from. A version that is no longer in the conversation cannot be opened by you or by the model, and asking for it returns a message saying it is gone.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>In plan mode</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>A plan whose steps branch or run in parallel is drawn as a graph, with <code>:::done</code>, <code>:::doing</code> and <code>:::failed</code> marking where it stands. As the work moves on, the model draws the next version with the last one as its parent.</p>
+    </div>
+  </section>
+</Docs>

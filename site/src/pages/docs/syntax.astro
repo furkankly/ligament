@@ -1,0 +1,148 @@
+---
+// Syntax: the mermaid that is read, what each part draws, and what is left out.
+import Docs from "../../layouts/Docs.astro";
+import { STATECHART } from "../../consts";
+// Three of the examples are the sources the recorded drawings were made from (art/record.mjs).
+import sources from "../../../art/sources.json";
+---
+
+<Docs title="Syntax" description="The mermaid ligament reads: flowcharts and state diagrams, links, labels, groups, shapes, classes, colour and the detail behind a node.">
+  <header class="page-head">
+    <p class="kicker">Syntax</p>
+    <h1>The mermaid that is read.</h1>
+    <p class="lede">ligament reads flowcharts and state diagrams as a model already writes them. You don't need to learn any of this to use it. This page is for when a drawing is not what you expected.</p>
+  </header>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>A graph</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <pre class="source">---
+title: Build
+---
+flowchart TB
+  parse[parse the file] --> check&#123;valid?&#125;
+  check -->|yes| build[build the graph]
+  check -->|no| fail[report the error]
+  build --> cache[(cache)]
+  parse --- log[audit log]
+  build:::done
+  %% parse: reads the source and hands back tokens</pre>
+      <dl class="pairs">
+        <div><dt><code>title:</code></dt><dd>Names the graph. <code>title: Login flow</code> makes <code>login-flow</code>, and its versions are numbered under that name.</dd></div>
+        <div><dt><code>flowchart TB</code>, <code>LR</code></dt><dd>Top to bottom, or left to right. <code>graph</code> is read the same. <code>BT</code> and <code>RL</code> too.</dd></div>
+        <div><dt><code>id[label]</code></dt><dd>A node. The id is how lines refer to it, the label is what is drawn. A label wraps at 18 cells.</dd></div>
+        <div><dt><code>%% id: text</code></dt><dd>The detail behind a node, for what does not fit in a label. The canvas shows it for the selected node, and <kbd>d</kbd> edits it.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Links</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <dl class="pairs">
+        <div><dt><code>--&gt;</code></dt><dd>Points from one node to another.</dd></div>
+        <div><dt><code>---</code></dt><dd>Joins two without pointing.</dd></div>
+        <div><dt><code>-.-&gt;</code> <code>-.-</code></dt><dd>Dotted, for what is optional or asynchronous.</dd></div>
+        <div><dt><code>==&gt;</code> <code>===</code></dt><dd>Thick, for the path that matters.</dd></div>
+        <div><dt><code>&lt;--&gt;</code></dt><dd>Points both ways. So do <code>&lt;-.-&gt;</code> and <code>&lt;==&gt;</code>.</dd></div>
+        <div><dt><code>--&gt;|label|</code></dt><dd>Labels a link. <code>-- label --&gt;</code> does the same.</dd></div>
+        <div><dt><code>a &amp; b --&gt; c</code></dt><dd>Fans in or out. <code>a --&gt; b --&gt; c</code> chains.</dd></div>
+        <div><dt><code>a --&gt; a</code></dt><dd>A link from a node back to itself is drawn as a loop on that node.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Groups</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <pre class="source">subgraph api [API]
+  auth --> session
+end
+api --> db[(users)]</pre>
+      <p>A <code>subgraph</code> draws a titled frame around the nodes first mentioned inside it. Groups nest, and a group's id is a node like any other, so a link can go to the whole group. A subgraph's own <code>direction</code> is not read.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Shapes and states</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <pre class="source">{sources.grouped.trimEnd()}</pre>
+      <pre class="drawn boxed small" data-drawing="grouped"></pre>
+      <p>A node's shape says what kind of thing it is, and is drawn as the weight of its border. A diamond drawn in text needs twice the rows of a box.</p>
+      <dl class="pairs">
+        <div><dt><code>[label]</code> <code>(label)</code></dt><dd>An ordinary node, in a rounded border.</dd></div>
+        <div><dt><code>&#123;label&#125;</code> <code>&#123;&#123;label&#125;&#125;</code></dt><dd>A decision, in a double border.</dd></div>
+        <div><dt><code>[(label)]</code></dt><dd>A store, in a thick border: a database, a queue, a document.</dd></div>
+        <div><dt><code>((label))</code></dt><dd>A start or a stop, in a block border.</dd></div>
+        <div><dt><code>id@&#123; shape: name &#125;</code></dt><dd>Any of mermaid's shape names. A shape ligament has no border for is kept in the source and drawn as an ordinary node.</dd></div>
+      </dl>
+      <p>A class says what state a node is in.</p>
+      <dl class="pairs">
+        <div><dt><code>:::done</code></dt><dd>✓ before the label.</dd></div>
+        <div><dt><code>:::doing</code></dt><dd>● before the label.</dd></div>
+        <div><dt><code>:::skipped</code></dt><dd>○ before the label.</dd></div>
+        <div><dt><code>:::failed</code></dt><dd>✗ before the label.</dd></div>
+        <div><dt>Any other class</dt><dd>Kept, and drawn plain unless a <code>classDef</code> colours it.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Colour</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <pre class="source">{sources.styled.trimEnd()}</pre>
+      <pre class="drawn boxed small" data-drawing="styled"></pre>
+      <dl class="pairs">
+        <div><dt><code>fill</code></dt><dd>The node's background.</dd></div>
+        <div><dt><code>stroke</code></dt><dd>Its border, or a link's line.</dd></div>
+        <div><dt><code>color</code></dt><dd>Its text, or a link's label.</dd></div>
+        <div><dt><code>style id stroke:…</code></dt><dd>Colours one node without a class.</dd></div>
+        <div><dt><code>linkStyle n stroke:…</code></dt><dd>Colours the link at that place in written order, counting from 0.</dd></div>
+        <div><dt>A group</dt><dd>Takes a colour on its frame. It has no fill, since links run through it.</dd></div>
+      </dl>
+      <p>A text colour with too little contrast against its background, whether a fill or the theme, is replaced by one that can be read. Other CSS properties are kept in the source and written back, but have no effect on the drawing.</p>
+    </div>
+  </section>
+
+  <section class="split" id="state-diagrams">
+    <div class="split-head">
+      <h2>State diagrams</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <div class="pair-of-figures">
+        <pre class="source">{sources.states.trimEnd()}</pre>
+        <pre class="drawn boxed small" data-drawing="states"></pre>
+      </div>
+      <p>States, <code>[*]</code> for start and end, labelled transitions, composite states, notes and classes are read. An edit made on the canvas comes back as a state diagram.</p>
+      <h3>A model check's chart</h3>
+      <p><a href={STATECHART}>pstack's <code>/statechart</code> skill</a> checks a TLA+ model and writes the result as a state diagram. The skill names each state's colour with a class and leaves the colour to its own renderer, so ligament supplies it. A state's text takes the hue of its phase, a state that breaks a rule has a red border, and the states on the shortest path to it have a blue one. ligament recognises such a chart by the legend the skill writes.</p>
+      <pre class="drawn boxed small" data-drawing="checked"></pre>
+      <p>This chart is the check of ligament's own canvas messages, run with the canvas's guard against repeats taken out, so one rule breaks.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>What is not read</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <dl class="pairs">
+        <div><dt>Other diagram types</dt><dd>Sequence, class, entity and the rest are left as source. They are not node graphs.</dd></div>
+        <div><dt>Longer arrows and other ends</dt><dd><code>----&gt;</code>, <code>--o</code>, <code>--x</code>. A line holding one is left out and named beside the drawing.</dd></div>
+        <div><dt>HTML in labels</dt><dd><code>&lt;br&gt;</code> reads as a space. <code>&lt;b&gt;</code> and <code>&lt;i&gt;</code> are dropped and their text kept.</dd></div>
+        <div><dt>Positions</dt><dd>A graph has none. Layout is worked out on every draw.</dd></div>
+      </dl>
+      <p>A line that cannot be read is left out, and the rest of the graph is still drawn. Only a source with nothing left to draw is refused.</p>
+    </div>
+  </section>
+</Docs>

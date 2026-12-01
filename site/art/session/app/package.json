@@ -1,0 +1,6 @@
+{
+  "name": "login-app",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node server.js" }
+}

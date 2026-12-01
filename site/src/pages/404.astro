@@ -1,0 +1,15 @@
+---
+// What an address with no page answers: the status is the host's, from this file being named 404, and the page
+// says where the pages are. It is kept out of search results and out of the sitemap.
+import Base from "../layouts/Base.astro";
+import { DOCS } from "../consts";
+---
+
+<Base title="Not found" description="There is no page at this address." index={false}>
+  <header class="page-head">
+    <p class="kicker">404</p>
+    <h1>There is no page here.</h1>
+    <p class="lede">The address may have changed. <a href="/">The first page</a> says what ligament is, and the docs are:</p>
+    <p class="lede">{DOCS.map((page, i) => <>{i > 0 && " · "}<a href={page.href}>{page.name}</a></>)}</p>
+  </header>
+</Base>

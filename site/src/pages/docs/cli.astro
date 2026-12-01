@@ -1,0 +1,83 @@
+---
+// The command line: the engine as a program of its own, for a pipe, a script or another host.
+import Docs from "../../layouts/Docs.astro";
+---
+
+<Docs title="Command line" description="The ligament binary on its own: render a graph as text, cells or SVG, hash and normalize one, and the subcommands a host uses for versions and the canvas.">
+  <header class="page-head">
+    <p class="kicker">Command line</p>
+    <h1>The ligament binary on its own.</h1>
+    <p class="lede">The mod is one client of the <code>ligament</code> binary, which also works in a pipe, a script or another host. Every subcommand reads a file, or stdin when given none.</p>
+  </header>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Drawing</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <pre class="shell"><code>ligament render flow.mmd
+ligament render --columns 80 flow.mmd
+ligament render --svg --theme light flow.mmd > flow.svg</code></pre>
+      <dl class="pairs">
+        <div><dt><code>--text</code></dt><dd>Rows of monospace text. The default.</dd></div>
+        <div><dt><code>--cells</code></dt><dd>A packed grid of characters and colours, for a host that draws cells.</dd></div>
+        <div><dt><code>--svg</code></dt><dd>One SVG, a picture of the same grid.</dd></div>
+        <div><dt><code>--columns N</code></dt><dd>The width available. A drawing wider than that is turned on its side and, if still too wide, printed as a list of nodes and links.</dd></div>
+        <div><dt><code>--hash</code></dt><dd>Puts the graph's content hash and a one-line description before the drawing.</dd></div>
+        <div><dt><code>--theme dark|light</code></dt><dd>The palette. Defaults to dark.</dd></div>
+        <div><dt><code>--max-label N</code></dt><dd>The width at which a label wraps, from 6 to 80. Defaults to 18.</dd></div>
+        <div><dt><code>--panel</code>, <code>--no-panel</code></dt><dd>Fill the drawing's own background, or leave the terminal's.</dd></div>
+      </dl>
+      <p>The source is mermaid, or ligament's own JSON graph: one starting with <code>&#123;</code> is JSON.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Naming and comparing</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <dl class="pairs">
+        <div><dt><code>ligament normalize</code></dt><dd>Prints a graph in its canonical form. Two texts that describe the same graph print identically.</dd></div>
+        <div><dt><code>ligament hash</code></dt><dd>The content hash, a one-line description of the graph, and any lines that were left out.</dd></div>
+        <div><dt><code>ligament look</code></dt><dd>ligament's own colours in a theme, for a host that draws a label in them.</dd></div>
+        <div><dt><code>ligament version</code></dt><dd>The engine's version. With <code>--mod V</code>, also which of the two to update when the mod's version differs.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>For a host</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>These take JSON on stdin and answer JSON. They are what the mod calls, and another host would call them the same way.</p>
+      <dl class="pairs">
+        <div><dt><code>ligament fences</code></dt><dd>Which parts of each message are graphs and which are prose, and, given the conversation, which version each graph is.</dd></div>
+        <div><dt><code>ligament lineage --freeze</code></dt><dd>Writes each version's label and exact parent into a reply as it is stored.</dd></div>
+        <div><dt><code>ligament lineage --mend</code></dt><dd>Numbers a canvas send as the prompt goes out.</dd></div>
+        <div><dt><code>ligament lineage --list</code></dt><dd>Every version in a conversation, in the order first drawn.</dd></div>
+        <div><dt><code>ligament lineage --show</code></dt><dd>The version a label or a graph's name stands for, and what the model is told of it.</dd></div>
+        <div><dt><code>ligament lineage --fill</code></dt><dd>The prompt a canvas send becomes, by label when the conversation already holds that graph.</dd></div>
+        <div><dt><code>ligament lineage --carry</code></dt><dd>The message a compaction should put after its summary, and what to tell the summarizer about it.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>The canvas</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <pre class="shell"><code>ligament canvas --listen /path/to/socket flow.mmd</code></pre>
+      <p>A process that keeps the graph open. Input is posted to a Unix socket as numbered lines, and frames come out on stdout whenever the drawing changes. With no path it makes a private directory for the socket and prints its location.</p>
+      <dl class="pairs">
+        <div><dt><code>--svg</code>, <code>--runs</code></dt><dd>Frames as SVG or as rows of coloured runs, for a host that does not draw cells.</dd></div>
+        <div><dt><code>--columns</code>, <code>--rows</code></dt><dd>The size of the pane.</dd></div>
+        <div><dt><code>--fit N</code></dt><dd>Lays the graph out the way <code>render --columns N</code> drew it.</dd></div>
+        <div><dt><code>--bind action=key,key</code></dt><dd>Changes the keys for an action, where a host keeps some for itself. Given once for each action.</dd></div>
+      </dl>
+      <p><code>ligament --help</code> has every flag and the exact shape of each JSON.</p>
+    </div>
+  </section>
+</Docs>

@@ -1,0 +1,139 @@
+---
+// Design: where the line between what the model decides and what the code does is drawn, what each side is held to,
+// and what was weighed and left out. Every number here was measured, and is in the tests or the corpus.
+import Docs from "../../layouts/Docs.astro";
+import { REPO } from "../../consts";
+---
+
+<Docs
+  title="Design"
+  description="What ligament leaves the model to decide, what it computes in code, the alternatives each choice was weighed against, and how the result is tested."
+>
+  <header class="page-head">
+    <p class="kicker">Design</p>
+    <h1>What the model decides, and what the code does.</h1>
+    <p class="lede">ligament leaves the model two decisions: whether an answer is worth a graph, and what goes in it. Anything with one right answer, such as where a box goes or what a version is numbered, is computed in code.</p>
+  </header>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Where the line is</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>A model draws a diagram unprompted when prose would flatten something, and it judges well when to. It cannot lay one out past a handful of nodes, count reliably, or say exactly what differs between two graphs. A layout engine can do those and cannot judge, so the work is split that way.</p>
+      <div class="ledger">
+        <div>
+          <h3>Left to the model</h3>
+          <ul>
+            <li>Whether an answer is worth a graph at all</li>
+            <li>What is in it, and what each thing is called</li>
+            <li>What a colour or a group means</li>
+            <li>Which earlier version this one continues</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Done by the code</h3>
+          <ul>
+            <li>Where every box, line and label goes</li>
+            <li>What a version is called, and its number</li>
+            <li>The sentence saying what changed</li>
+            <li>Whether two graphs are the same graph</li>
+            <li>What a compaction keeps</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Why the model reads and writes mermaid</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>The graph comes back to the model after you edit it, so the model has to read one as well as write one. What matters then is how much work it is to learn that <code>a</code> leads to <code>b</code>. For the same five-node graph:</p>
+      <dl class="pairs">
+        <div><dt>Mermaid, 161 bytes</dt><dd>One line says it: <code>a --&gt; b</code>. An edit is one line changed.</dd></div>
+        <div><dt>The drawing, 907 bytes</dt><dd>The edge is a run of box-drawing characters spread over several rows.</dd></div>
+        <div><dt>SVG, 5,385 bytes</dt><dd>The edge is a path whose end coordinates have to be matched against two rectangles.</dd></div>
+      </dl>
+      <p>So the <code>graph</code> tool answers the model with mermaid and never with the drawing. You get the drawing, and both come from the same source.</p>
+      <p>Mermaid was chosen because models already write it fluently, with no schema to carry in context. It is read once, at the edge of the engine, and nothing past the reader depends on it. That is why one graph can be drawn as text, as coloured cells or as SVG, and why another notation could replace mermaid later.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>Computed each time, not stored</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>Anything that can be worked out from the graph or the conversation is worked out each time it is needed, so there is no stored copy to go stale.</p>
+      <dl class="pairs">
+        <div><dt>Layout</dt><dd>A graph has no positions. Every drawing runs the layout again, in about 3 ms, so one source gives the same picture in a transcript, a pane or a pipe. Dragging a node on the canvas rearranges the view and is not recorded.</dd></div>
+        <div><dt>Identity</dt><dd>Two graphs are the same when a hash of their canonical text is the same. Reindenting or dragging a node changes nothing. Renaming a node does.</dd></div>
+        <div><dt>Numbering</dt><dd>A version's number is one past the highest the conversation holds for that graph. There is no counter to reset or race on.</dd></div>
+        <div><dt>The change line</dt><dd>The engine writes it by comparing the two versions. The model never does. It reports every kind of change the hash detects.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split" id="record">
+    <div class="split-head">
+      <h2>The conversation is the only record</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>ligament keeps no database, no file and no session state. Every lookup reads the messages the model's next request is built from, so what you can open or name is exactly what the model can see.</p>
+      <dl class="pairs">
+        <div><dt>A resume</dt><dd>Reads the same transcript and gets the same labels. Session state would be reset by a clear or a resume.</dd></div>
+        <div><dt>Two sessions in one repo</dt><dd>Cannot collide. With a store keyed by project, both would create <code>login-request-path@4</code>.</dd></div>
+        <div><dt>After a compaction</dt><dd>A version that was not carried over is still listed by name, and asking for it returns a message saying it is gone. A store would have answered with a graph and none of the reasoning around it, possibly from another session.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>When something can't be read</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <p>A graph arrives inside a reply, where an error message reaches nobody who can fix it. So as little as possible fails.</p>
+      <dl class="pairs">
+        <div><dt>A line that cannot be read</dt><dd>The line is skipped and named beside the drawing. The rest is drawn as normal.</dd></div>
+        <div><dt>A parent that doesn't exist</dt><dd>The <code>parent=</code> is removed and the graph starts a history of its own.</dd></div>
+        <div><dt>A drawing too wide</dt><dd>It is turned on its side. If it is still too wide, it is shown as a list of its nodes and links, with a note saying how wide the window needs to be.</dd></div>
+        <div><dt>A failed draw</dt><dd>It is never cached, so the draw is tried again the next time the message is shown.</dd></div>
+      </dl>
+      <pre class="drawn boxed small listed" data-drawing="listed"></pre>
+      <p>What the engine cannot accept is caught by the parser. An instruction telling the model not to write something does not stop it from writing it.</p>
+    </div>
+  </section>
+
+  <section class="split">
+    <div class="split-head">
+      <h2>What was left out, and why</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <dl class="pairs">
+        <div><dt>Sending only a label</dt><dd>A canvas edit could send just the version's name for the model to fetch. That costs more than the graph itself (the line, a tool call and its result), and the model may not fetch it. So the graph is sent in the message.</dd></div>
+        <div><dt>A size limit</dt><dd>The engine sets no limit on a graph's size, since the canvas can be panned. How much to draw is the model's decision.</dd></div>
+        <div><dt>Branch names and merges</dt><dd>A version that points at its parent is enough to hold a history. Names lead to conflicts, and to versions that have none.</dd></div>
+        <div><dt>Asking the model for JSON</dt><dd>A model writing JSON from memory gets field names wrong, and one wrong value rejects the whole document. A wrong mermaid line loses only that line.</dd></div>
+        <div><dt>Real diamonds and cylinders</dt><dd>A diamond needs six rows for a six-letter label, and a box needs three. A node's kind is shown by the weight of its border.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="split" id="tested">
+    <div class="split-head">
+      <h2>How it is tested</h2>
+    </div>
+    <div class="split-body" data-arrive>
+      <dl class="pairs">
+        <div><dt>Property tests</dt><dd>What the engine writes reads back as the same graph, for any graph it accepts. The change line says nothing changed exactly when the two hashes match.</dd></div>
+        <div><dt>A corpus</dt><dd>29 graphs a model drew unasked while answering 35 ordinary questions, with layout and routing cases beside them. None may have an edge through a node it does not join, a label over another, overlapping nodes or a cut label.</dd></div>
+        <div><dt>A model check</dt><dd>The lines between the mod and the canvas are specified in TLA+ and checked over every order of sends, retries and lost answers: no line skipped, none applied twice, every line sent applied. The real canvas process is then run against the model, including runs where answers are lost at random. ligament <a href="/docs/syntax/#state-diagrams">draws the check's chart</a> itself.</dd></div>
+        <div><dt>Real sessions</dt><dd>Scripts drive an actual Claude Code session and check what is on the screen: a graph drawn, versions labelled, a compaction survived, the canvas edited by mouse and key.</dd></div>
+      </dl>
+      <p>The <a href={`${REPO}/blob/main/docs/ARCHITECTURE.md`}>architecture notes</a> in the repository have more on each.</p>
+    </div>
+  </section>
+</Docs>

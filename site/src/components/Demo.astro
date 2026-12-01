@@ -1,0 +1,43 @@
+---
+// The loop, played: three beats beside the recorded session's own screens (art/session).
+---
+
+<div class="loop-body">
+  <ol class="beats">
+    <li>
+      <button type="button" class="beat" data-beat="0">
+        <strong>The model draws.</strong>
+        <span>Ask something that has structure and the reply comes with a graph, drawn in place and labelled with its version.</span>
+      </button>
+    </li>
+    <li>
+      <button type="button" class="beat" data-beat="1">
+        <strong>You change it.</strong>
+        <span><code>/graph</code> opens it as a canvas. Drag a node, add one, connect two, rename, remove.</span>
+      </button>
+    </li>
+    <li>
+      <button type="button" class="beat" data-beat="2">
+        <strong>You send it back.</strong>
+        <span><code>s</code> puts the graph in your prompt with a line saying what you changed. Add a sentence of your own, and the model builds on your version.</span>
+      </button>
+    </li>
+  </ol>
+  <div class="term-wrap">
+    <button type="button" class="replay" data-replay><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.9-4.2M13.6 1.6v3.2h-3.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg>Replay</button>
+    <div class="term-scroll">
+      <div class="term" role="group" aria-label="A recording of a Claude Code session: asked how a request gets through an app, the model answers with a graph; the person adds a step on the canvas and sends it back; the model builds the next version on it, and then starts a variant from the first.">
+        <p class="bar">
+          <svg class="claude-mark" aria-hidden="true"><use href="#claude"></use></svg>Claude Code
+        </p>
+        <div class="take-screen">
+          <div class="take-zoom" data-zoom>
+            <pre class="take" data-take></pre>
+            <i class="term-pointer" data-pointer></i>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="term-note">A real Claude Code session, recorded in the terminal.</p>
+  </div>
+</div>

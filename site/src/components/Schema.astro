@@ -1,0 +1,64 @@
+---
+// Structured data, as zoetrope's: SoftwareApplication, since ligament is a program someone installs and runs, with
+// its author and the site. A docs page adds where it sits under the site, which is what a search result shows in
+// place of the bare address.
+import { ABOUT, REPO, SITE } from "../consts";
+
+interface Props {
+  /** The page's own name and address, on a page that is not the first. */
+  page?: { name: string; url: string };
+}
+const { page } = Astro.props;
+
+const graph: Record<string, unknown>[] = [
+  {
+    "@type": "SoftwareApplication",
+    "@id": `${SITE}/#software`,
+    name: "ligament",
+    description: ABOUT,
+    keywords: "Claude Code, mermaid, diagram, flowchart, state diagram, graph, coding agent, terminal, canvas, plugin",
+    url: SITE,
+    applicationCategory: "DeveloperApplication",
+    operatingSystem: "macOS, Linux",
+    codeRepository: REPO,
+    license: "https://opensource.org/licenses/MIT",
+    author: { "@id": `${SITE}/#author` },
+    image: `${SITE}/og.png`,
+    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+  },
+  {
+    "@type": "Person",
+    "@id": `${SITE}/#author`,
+    name: "Furkan Kalaycioglu",
+    url: "https://furkankly.dev",
+    sameAs: ["https://github.com/furkankly", "https://x.com/furkanklyy", "https://bsky.app/profile/furkankly.dev"],
+  },
+  {
+    "@type": "WebSite",
+    "@id": `${SITE}/#website`,
+    url: SITE,
+    name: "ligament",
+    publisher: { "@id": `${SITE}/#author` },
+  },
+];
+if (page) {
+  graph.push({
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "ligament", item: `${SITE}/` },
+      { "@type": "ListItem", position: 2, name: "Docs", item: `${SITE}/docs/` },
+      // The docs' first page is the Docs entry itself.
+      ...(page.url === `${SITE}/docs/` ? [] : [{ "@type": "ListItem", position: 3, name: page.name, item: page.url }]),
+    ],
+  });
+}
+
+// A literal "</script>" inside the JSON would close the tag early, so the three characters that could spell one
+// are written as escapes.
+const json = JSON.stringify({ "@context": "https://schema.org", "@graph": graph })
+  .replace(/</g, "\\u003c")
+  .replace(/>/g, "\\u003e")
+  .replace(/&/g, "\\u0026");
+---
+
+<script type="application/ld+json" is:inline set:html={json} />

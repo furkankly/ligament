@@ -1,0 +1,30 @@
+{
+  "name": "ligament-site",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "typecheck": "tsc --noEmit",
+    "art": "node art/render.mjs",
+    "record": "node art/record.mjs",
+    "film": "node art/film.mjs",
+    "og": "node art/og.mjs",
+    "art:serve": "vite"
+  },
+  "dependencies": {
+    "@fontsource-variable/bodoni-moda": "^5.2.0",
+    "@fontsource/ibm-plex-sans": "^5.2.0",
+    "@vercel/analytics": "^2.0.1",
+    "jetbrains-mono": "^1.0.6"
+  },
+  "devDependencies": {
+    "@astrojs/sitemap": "^3.7.6",
+    "astro": "^7.4.13",
+    "playwright-core": "1.48.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.6"
+  }
+}
