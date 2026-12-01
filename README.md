@@ -130,6 +130,13 @@ outside the session.
 [Versions](https://ligament.furkankly.dev/docs/versions/) on the website has
 the whole of it.
 
+### A formal check's chart
+
+[pstack's `/statechart` skill](https://github.com/cursor/plugins/tree/main/pstack/skills/statechart)
+checks a design formally and writes what it found as mermaid. ligament draws
+those charts like any other graph, with what breaks and the path to it in
+colour.
+
 ### Options
 
 Set them with `/plugin configure ligament` in Claude Code. All four are
@@ -211,5 +218,5 @@ Pull requests are welcome.
 
 - [ratatui](https://github.com/ratatui/ratatui) for the terminal UI framework
 - [mermaid](https://mermaid.js.org) for the syntax models already write
-- [pstack](https://github.com/cursor/plugins) for the skills the verification here was made with
+- [pstack](https://github.com/cursor/plugins) for `/statechart`, whose charts ligament draws, and for the skills the verification here was made with
 - [everystate](https://github.com/mattzcarey/everystate) for the TLA+ model checker behind the canvas socket's check
