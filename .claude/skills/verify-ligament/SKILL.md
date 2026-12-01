@@ -33,8 +33,8 @@ $V doctor
 It checks, read-only:
 
 - Rex is reachable and `claude`, `jq`, `python3`, `perl` are on `PATH`.
-- The `ligament` on `PATH` is newer than every file in `src/`, `Cargo.toml`,
-  `Cargo.lock` and `../rataflow/src`. The mod runs that binary, not
+- The `ligament` on `PATH` is newer than every file in `src/`, `Cargo.toml`
+  and `Cargo.lock`. The mod runs that binary, not
   `target/`, so a stale one fails here with the files that are newer. Fix it
   with `cargo install --path .`.
 - `ligament render` draws a two-node graph.

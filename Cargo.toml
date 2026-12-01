@@ -13,10 +13,9 @@ categories = ["command-line-utilities", "visualization"]
 include = ["/src/**/*.rs", "/README.md", "/LICENSE"]
 
 [dependencies]
-# Path while the sibling-order fix is unreleased; a version once it lands.
 # `default-features = false` keeps the engine backend-free: nothing here opens a
 # terminal, so crossterm would be weight for no gain.
-rataflow = { path = "../rataflow", default-features = false, features = [
+rataflow = { version = "0.2", default-features = false, features = [
   "dagre",
 ] }
 # Pinned to what rataflow builds against: Buffer and Color cross the boundary,

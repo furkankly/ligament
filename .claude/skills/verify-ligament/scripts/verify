@@ -166,7 +166,7 @@ doctor)
   command -v claude >/dev/null && ok "claude $(claude --version 2>/dev/null | head -1)" || fail "claude not on PATH"
   for tool in jq python3 perl; do command -v "$tool" >/dev/null || fail "$tool not on PATH"; done
   if bin=$(command -v ligament); then
-    newer=$(find "$ROOT/src" "$ROOT/Cargo.toml" "$ROOT/Cargo.lock" "$ROOT/../rataflow/src" "$ROOT/../rataflow/Cargo.toml" \
+    newer=$(find "$ROOT/src" "$ROOT/Cargo.toml" "$ROOT/Cargo.lock" \
       -type f -newer "$bin" 2>/dev/null | head -5)
     [ -z "$newer" ] && ok "ligament at $bin is newer than every engine source" \
       || fail "ligament at $bin is older than: $(echo "$newer" | tr '\n' ' ')— run \`cargo install --path .\`"
