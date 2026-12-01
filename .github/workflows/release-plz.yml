@@ -87,7 +87,11 @@ jobs:
             echo "no release PR this run; nothing to move"
             exit 0
           fi
-          git fetch origin "$branch"
+          # The checkout keeps no credentials, so the token reads the branch
+          # as it writes it: a fetch from `origin` only works while anyone may
+          # read the repository.
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch "$remote" "$branch"
           git checkout -B "$branch" FETCH_HEAD
           scripts/mod-version --write
           if git diff --quiet -- mod; then
@@ -97,4 +101,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "chore(mod): give the mod the release's version" -- mod
-          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${branch}"
+          git push "$remote" "HEAD:${branch}"
