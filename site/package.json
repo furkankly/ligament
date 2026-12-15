@@ -15,16 +15,16 @@
     "art:serve": "vite"
   },
   "dependencies": {
-    "@fontsource-variable/bodoni-moda": "^5.2.0",
-    "@fontsource/ibm-plex-sans": "^5.2.0",
+    "@fontsource-variable/bodoni-moda": "^5.3.1",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
     "@vercel/analytics": "^2.0.1",
     "jetbrains-mono": "^1.0.6"
   },
   "devDependencies": {
-    "@astrojs/sitemap": "^3.7.6",
-    "astro": "^7.4.13",
-    "playwright-core": "1.48.2",
+    "@astrojs/sitemap": "^3.7.8",
+    "astro": "^7.5.1",
+    "playwright-core": "1.66.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.6"
+    "vite": "^8.4.2"
   }
 }
