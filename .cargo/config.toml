@@ -1,0 +1,5 @@
+# Windows does not come with the Visual C++ runtime, and without it a program
+# that asks for VCRUNTIME140.dll does not start. So the runtime goes into
+# ligament.exe, in every build: CI tests what a release ships.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

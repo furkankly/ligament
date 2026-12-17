@@ -86,6 +86,19 @@ jobs:
             cargo build --release --locked --target ${{ matrix.target }}
           fi
 
+      # The runner has the Visual C++ runtime and a clean Windows does not, so
+      # running the binary here would not show that it is missing.
+      - name: Check that the binary brings its own C runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/ligament.exe"
+          test -f "$bin"
+          if grep -qai 'vcruntime140' "$bin"; then
+            echo "::error::ligament.exe needs VCRUNTIME140.dll, which Windows does not come with; see .cargo/config.toml"
+            exit 1
+          fi
+
       - name: Prepare the archive
         shell: bash
         run: |
